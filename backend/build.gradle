@@ -1,0 +1,154 @@
+import compiler.NativeImageTask
+
+plugins {
+  id 'compiler.native-image'
+  id 'com.gradleup.shadow' version '9.3.1'
+}
+
+apply plugin: 'scala'
+apply plugin: 'application'
+
+version = '0.1.0-SNAPSHOT'
+
+dependencies {
+  implementation project(':shared')
+  implementation "org.scala-lang:scala3-library_${scalaMaj}:${scalaVer}"
+  implementation "org.scala-lang:scala3-compiler_${scalaMaj}:${scalaVer}"
+  implementation 'org.slf4j:slf4j-simple:2.0.17'
+  implementation "org.apache.pekko:pekko-actor_${scalaMaj}:${pekkoCore}"
+  implementation "org.apache.pekko:pekko-stream_${scalaMaj}:${pekkoCore}"
+  implementation "org.apache.pekko:pekko-http_${scalaMaj}:${pekkoHttp}"
+  implementation "org.apache.pekko:pekko-http-spray-json_${scalaMaj}:${pekkoHttp}"
+  implementation 'com.typesafe:config:1.4.3'
+  implementation 'com.zaxxer:HikariCP:5.1.0'
+  implementation 'com.h2database:h2:2.2.224'
+  implementation 'com.rometools:rome:2.1.0'
+  implementation "org.scala-lang.modules:scala-xml_${scalaMaj}:2.4.0"
+
+  testImplementation "org.scalatest:scalatest_${scalaMaj}:${scalaTestVer}"
+  testImplementation "org.scalactic:scalactic_${scalaMaj}:${scalaTestVer}"
+  testImplementation 'junit:junit:4.13.2'
+  testImplementation "org.scalatestplus:junit-4-13_${scalaMaj}:${scalaTestVer}.0"
+  testImplementation "org.apache.pekko:pekko-http-testkit_${scalaMaj}:${pekkoHttp}"
+  testImplementation "org.apache.pekko:pekko-stream-testkit_${scalaMaj}:${pekkoCore}"
+}
+
+application {
+  mainClass.set('press.backend.Main')
+}
+
+processResources {
+  duplicatesStrategy = DuplicatesStrategy.INCLUDE
+}
+
+sourceSets {
+  main {
+    java {
+      srcDir 'src/main/java'
+    }
+    resources {
+      srcDir 'src/main/resources'
+    }
+  }
+}
+
+tasks.register('mergeReferenceConf') {
+  description = 'Merges reference.conf fragments from Pekko JARs'
+  doLast {
+    def outputDir = file("${layout.buildDirectory.get()}/generated-resources")
+    outputDir.mkdirs()
+    def referenceConf = new StringBuilder()
+    def versionConf = new StringBuilder()
+    configurations.runtimeClasspath.each { jar ->
+      if (jar.name.contains('pekko')) {
+        def zipFile = new java.util.zip.ZipFile(jar)
+        try {
+          def refEntry = zipFile.getEntry('reference.conf')
+          if (refEntry) {
+            referenceConf.append(zipFile.getInputStream(refEntry).text).append('\n')
+          }
+          def verEntry = zipFile.getEntry('version.conf')
+          if (verEntry) {
+            versionConf.append(zipFile.getInputStream(verEntry).text).append('\n')
+          }
+        } finally {
+          zipFile.close()
+        }
+      }
+    }
+    file("${outputDir}/reference.conf").text = referenceConf.toString()
+    file("${outputDir}/version.conf").text = versionConf.toString()
+  }
+}
+
+sourceSets.main.resources.srcDirs += "${layout.buildDirectory.get()}/generated-resources"
+processResources.dependsOn mergeReferenceConf
+
+shadowJar {
+  archiveClassifier = ''
+  mergeServiceFiles()
+  manifest {
+    attributes 'Main-Class': 'press.backend.Main'
+    attributes 'App-Version': version
+  }
+}
+
+['startScripts', 'distZip', 'distTar', 'installDist'].each { taskName ->
+  tasks.named(taskName).configure { dependsOn tasks.shadowJar }
+}
+
+['startShadowScripts', 'assembleShadowDist', 'shadowDistZip', 'shadowDistTar', 'installShadowDist'].each { taskName ->
+  tasks.named(taskName).configure { dependsOn tasks.jar, tasks.shadowJar }
+}
+
+nativeImage {
+  dependsOn shadowJar
+  minHeap = 128
+  maxHeap = 256
+  maxNew = 64
+  parameters = [
+    NativeImageTask.Option.STATIC,
+    NativeImageTask.Option.MUSL,
+    NativeImageTask.Option.CPU
+  ]
+}
+
+test {
+  useJUnit()
+  testLogging {
+    events 'passed', 'skipped', 'failed'
+    showStandardStreams = false
+    exceptionFormat 'full'
+  }
+  afterSuite { desc, result ->
+    if (desc.parent == null) {
+      println "\nTest result: ${result.resultType}"
+      println "Tests: ${result.testCount}, succeeded: ${result.successfulTestCount}, failed: ${result.failedTestCount}"
+    }
+  }
+}
+
+def javaMajor = Integer.parseInt("${JavaVersion.current().majorVersion}")
+def javaOutputVersion = Math.max(11, javaMajor)
+
+def scalaCompilerParams = [
+  '-feature',
+  '-explain',
+  '-language:noAutoTupling',
+  '-Wconf:msg=Implicit parameters should be provided with a `using` clause:s',
+  '-Wnonunit-statement',
+  '-Wsafe-init',
+  '-Wunused:all',
+  '-Wvalue-discard',
+  "-Xunchecked-java-output-version:${javaOutputVersion}".toString()
+]
+
+tasks.withType(org.gradle.api.tasks.scala.ScalaCompile).configureEach {
+  scalaCompileOptions.deprecation = true
+  scalaCompileOptions.additionalParameters = scalaCompilerParams
+}
+
+tasks.named('compileTestScala').configure {
+  def testParams = scalaCompilerParams + ['-Wconf:any:s']
+  scalaCompileOptions.additionalParameters = testParams
+}

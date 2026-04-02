@@ -29,6 +29,7 @@ target. Design references: [CommaFeed](https://github.com/Athou/commafeed),
 
 ## Conventions
 
+- **JDK 25** for Gradle, tests, and local JVM runs (see [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) toolchain section).
 - API base path: `/rest/...` (CommaFeed-compatible layout).
 - JSON via **spray-json** (`pekko-http-spray-json`); entity JSON must match `press-api.yaml`.
 - Line length in authored docs and Scala: **120 characters** max where practical.

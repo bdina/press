@@ -1,0 +1,12 @@
+subprojects {
+  repositories {
+    mavenCentral()
+  }
+  ext {
+    scalaMaj = '3'
+    scalaVer = '3.8.1'
+    pekkoCore = '1.4.0'
+    pekkoHttp = '1.3.0'
+    scalaTestVer = '3.2.19'
+  }
+}

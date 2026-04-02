@@ -3,6 +3,13 @@
 Work is ordered so each phase produces a vertical slice or a hard boundary testable on its own. Small models should
 take **one phase** or a **single work item** within a phase.
 
+## JDK and build toolchain
+
+- **Java / JDK: 25** (`JAVA_HOME` and Gradle must run on JDK 25; matches Oracle GraalVM JDK 25 in the local
+  `graalvm-dev` image described in the repo `README.md`).
+- **Gradle**: version pinned via wrapper (8.x); if the wrapper fails on a newer JDK, bump Gradle per
+  [compatibility matrix](https://docs.gradle.org/current/userguide/compatibility.html) so JDK 25 is supported.
+
 ## Phase 0 — Gradle multi-module skeleton
 
 - [ ] Root `settings.gradle` with `press`, `shared`, `backend`, `frontend`.
@@ -27,7 +34,7 @@ take **one phase** or a **single work item** within a phase.
 | ROME (`com.rometools:rome` + `rome-modules` as needed) | pick current stable aligned with CommaFeed major |
 | scala-xml | 2.4.0 (Scala 3) |
 
-**Exit**: `./gradlew test` runs (empty or smoke), `backend` starts with health stub.
+**Exit**: `./gradlew test` runs on **JDK 25** (empty or smoke), `backend` starts with health stub.
 
 ## Phase 1 — Data and migrations
 

@@ -1,0 +1,68 @@
+package press.backend.service
+
+import java.util.UUID
+import press.backend.api.AuthUser
+import press.backend.api.dto.ApiError
+import press.backend.api.dto.ProfileModificationRequest
+import press.backend.api.dto.UserModel
+import press.backend.config.AppConfig
+import press.backend.repository.jdbc.JdbcUserRepository
+import press.backend.security.Passwords
+import javax.sql.DataSource
+import scala.util.Using
+import scala.util.boundary
+import scala.util.boundary.break
+
+object UserProfileService:
+  def get(ds: DataSource, auth: AuthUser): Option[UserModel] =
+    Using.resource(ds.getConnection): c =>
+      JdbcUserRepository.loadUserModel(c, auth.userId)
+
+  def save(
+    ds: DataSource,
+    cfg: AppConfig,
+    auth: AuthUser,
+    req: ProfileModificationRequest
+  ): Either[ApiError, Unit] =
+    boundary:
+      req.newPassword.filter(_.nonEmpty).foreach: p =>
+        if p.length < cfg.minimumPasswordLength then
+          break(
+            Left(
+              ApiError(
+                s"password must be at least ${cfg.minimumPasswordLength} characters",
+                Some("VALIDATION")
+              )
+            )
+          )
+      Using.resource(ds.getConnection): c =>
+        c.setAutoCommit(false)
+        try
+          JdbcUserRepository.findById(c, auth.userId) match
+            case None =>
+              c.rollback()
+              Left(ApiError("user not found", Some("NOT_FOUND")))
+            case Some(u) =>
+              if !Passwords.verify(req.currentPassword, u.passwordHash, u.salt) then
+                c.rollback()
+                Left(ApiError("current password is incorrect", Some("AUTH")))
+              else
+                req.email match
+                  case Some(em) =>
+                    val trimmed = em.trim
+                    if trimmed.nonEmpty && JdbcUserRepository.emailTakenByOther(c, trimmed, auth.userId) then
+                      c.rollback()
+                      break(Left(ApiError("email already in use", Some("VALIDATION"))))
+                    JdbcUserRepository.updateEmail(c, auth.userId, Option.when(trimmed.nonEmpty)(trimmed))
+                  case None => ()
+                req.newPassword.filter(_.nonEmpty).foreach: p =>
+                  val (h, s) = Passwords.hash(p)
+                  JdbcUserRepository.updatePassword(c, auth.userId, h, s)
+                if req.newApiKey.getOrElse(false) then
+                  JdbcUserRepository.setApiKey(c, auth.userId, Some(UUID.randomUUID.toString))
+                c.commit()
+                Right(())
+        catch
+          case e: Exception =>
+            c.rollback()
+            throw e

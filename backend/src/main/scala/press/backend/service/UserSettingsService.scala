@@ -1,0 +1,21 @@
+package press.backend.service
+
+import press.backend.api.AuthUser
+import press.backend.api.dto.ApiError
+import press.backend.api.dto.Settings
+import press.backend.repository.jdbc.JdbcUserSettingsRepository
+import javax.sql.DataSource
+import scala.util.Using
+
+object UserSettingsService:
+  def get(ds: DataSource, auth: AuthUser): Settings =
+    Using.resource(ds.getConnection): c =>
+      JdbcUserSettingsRepository.load(c, auth.userId).getOrElse(Settings.defaultStored)
+
+  def save(ds: DataSource, auth: AuthUser, body: Settings): Either[ApiError, Unit] =
+    Using.resource(ds.getConnection): c =>
+      if JdbcUserSettingsRepository.load(c, auth.userId).isEmpty then
+        Left(ApiError("user settings not found", Some("SETTINGS")))
+      else
+        JdbcUserSettingsRepository.save(c, body, auth.userId)
+        Right(())

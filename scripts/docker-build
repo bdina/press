@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+MEMORY="${MEMORY:-8gb}"
+GIT_PROJECT="${PWD##*/}"
+IMAGE="${IMAGE:-graalvm-dev}"
+TAG="${TAG:-latest}"
+
+run_docker() {
+  local it_flags="$1"
+  shift
+  docker run --name "${GIT_PROJECT}-build-$(date +%s)" \
+    -e JAVA_TOOL_OPTIONS="--sun-misc-unsafe-memory-access=allow" \
+    --network host \
+    ${it_flags} \
+    --rm \
+    -v "${PWD}:/git/${GIT_PROJECT}/" \
+    -w "/git/${GIT_PROJECT}" \
+    --memory="${MEMORY}" \
+    --device=/dev/dri:/dev/dri \
+    "${IMAGE}:${TAG}" \
+    "$@"
+}
+
+if [ "$#" -eq 0 ]; then
+  run_docker "-it"
+else
+  quoted=$(printf '%q ' "$@")
+  run_docker "-i" bash -lc "${quoted% }"
+fi

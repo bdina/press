@@ -1,0 +1,51 @@
+package press.backend
+
+import com.typesafe.config.ConfigFactory
+import org.junit.runner.RunWith
+import org.scalatest.funsuite.AnyFunSuite
+import org.scalatestplus.junit.JUnitRunner
+import press.backend.config.AppConfig
+import press.backend.db.DataSourceBuilder
+import press.backend.db.SchemaMigrationRunner
+import press.backend.repository.jdbc.JdbcUserRepository
+import scala.util.Using
+
+@RunWith(classOf[JUnitRunner])
+final class MigrationSpec extends AnyFunSuite:
+  private def testConfig(jdbcUrl: String) =
+    AppConfig(
+      ConfigFactory
+        .parseString(s"""press {
+        http.host = "127.0.0.1"
+        http.port = 0
+        jdbc.url = "$jdbcUrl"
+        jdbc.user = sa
+        jdbc.password = ""
+        allow-registrations = false
+        image-proxy-enabled = false
+        demo-account-enabled = false
+        app-version = "test"
+        }""")
+        .resolve()
+    )
+
+  test("V001 creates schema and version row"):
+    val cfg = testConfig("jdbc:h2:mem:press_migration_a;DB_CLOSE_DELAY=-1")
+    val ds = DataSourceBuilder.build(cfg)
+    SchemaMigrationRunner.run(ds)
+    Using.resource(ds.getConnection): c =>
+      assert(JdbcUserRepository.countUsers(c) == 0L)
+      val st = c.createStatement()
+      try
+        val rs = st.executeQuery("SELECT version FROM press_schema_version WHERE version = 1")
+        assert(rs.next())
+        assert(rs.getInt(1) == 1)
+      finally st.close()
+
+  test("second run is idempotent for existing schema"):
+    val cfg = testConfig("jdbc:h2:mem:press_migration_b;DB_CLOSE_DELAY=-1")
+    val ds = DataSourceBuilder.build(cfg)
+    SchemaMigrationRunner.run(ds)
+    SchemaMigrationRunner.run(ds)
+    Using.resource(ds.getConnection): c =>
+      assert(JdbcUserRepository.countUsers(c) == 0L)

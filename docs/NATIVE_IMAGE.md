@@ -39,7 +39,8 @@ If build fails with missing reflection:
 ## CI suggestion
 
 - **PR**: JVM tests only.
-- **Main / tag**: optional job `nativeImage` with GraalVM CE matrix (Java 17+ or 21 per toolchain).
+- **Main / tag**: optional job `nativeImage` with GraalVM for **JDK 25** (same major as the project toolchain; e.g.
+  GraalVM build matching `graalvm-dev`).
 
 ## Docker
 
