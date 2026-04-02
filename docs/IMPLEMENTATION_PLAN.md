@@ -10,6 +10,40 @@ take **one phase** or a **single work item** within a phase.
 - **Gradle**: version pinned via wrapper (8.x); if the wrapper fails on a newer JDK, bump Gradle per
   [compatibility matrix](https://docs.gradle.org/current/userguide/compatibility.html) so JDK 25 is supported.
 
+### Running Gradle / Scala without a local JDK (Docker)
+
+When the host has no JDK on `PATH` (common in CI sandboxes or minimal agents), run the wrapper from the
+**`graalvm-dev:latest`** image using the same pattern as `~/bin/docker-build`:
+
+1. **Wrapper script** (from the repository root, with `PWD` set to this repo):
+
+   ```bash
+   ~/bin/docker-build ./gradlew clean test --warning-mode all
+   ```
+
+   Defaults: `IMAGE=graalvm-dev`, `TAG=latest`, `MEMORY=8gb`. Override with `IMAGE=... TAG=... MEMORY=...` in the
+   environment if needed.
+
+2. **Equivalent `docker run`** (what the script expands to, for copy-paste or non-interactive agents):
+
+   ```bash
+   GIT_PROJECT="${PWD##*/}"
+   docker run --name "${GIT_PROJECT}-build-$(date +%s)" \
+     -e JAVA_TOOL_OPTIONS="--sun-misc-unsafe-memory-access=allow" \
+     --network host -i --rm \
+     -v "$PWD:/git/${GIT_PROJECT}/" \
+     -w "/git/${GIT_PROJECT}" \
+     --memory="${MEMORY:-8gb}" \
+     graalvm-dev:latest \
+     bash -lc './gradlew clean compileScala compileTestScala test --warning-mode all'
+   ```
+
+Use **`-i`** (not `-it`) when passing a non-interactive command so stdin is not a TTY. The image supplies JDK 25,
+Gradle (if not, the wrapper downloads it on first run), and Scala via Gradle’s Scala plugin.
+
+**Agents**: prefer this Docker flow for compile/test tasks instead of asking the user to install Java; document any
+new JVM flags or image name changes here.
+
 ## Phase 0 — Gradle multi-module skeleton
 
 - [ ] Root `settings.gradle` with `press`, `shared`, `backend`, `frontend`.
