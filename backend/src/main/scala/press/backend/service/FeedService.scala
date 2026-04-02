@@ -1,0 +1,214 @@
+package press.backend.service
+
+import press.backend.api.AuthUser
+import press.backend.api.dto.*
+import press.backend.feed.RssHttpFetch
+import press.backend.feed.RssParser
+import press.backend.repository.jdbc.JdbcFeedCategoryRepository
+import press.backend.repository.jdbc.JdbcFeedEntryRepository
+import press.backend.repository.jdbc.JdbcFeedEntryRepository.EntryScope
+import press.backend.repository.jdbc.JdbcFeedRepository
+import press.backend.repository.jdbc.JdbcFeedSubscriptionRepository
+import press.backend.repository.jdbc.JdbcFeedSubscriptionRepository.SubscriptionRow
+import java.time.Instant
+import javax.sql.DataSource
+import scala.util.Using
+
+object FeedService:
+  private val MaxLimit = 1000
+
+  def fetchInfo(req: FeedInfoRequest): Either[ApiError, FeedInfo] =
+    val url = req.url.trim
+    if url.isEmpty then Left(ApiError("url is required", Some("VALIDATION")))
+    else
+      RssHttpFetch.fetch(url) match
+        case Left(msg) => Left(ApiError(msg, Some("FETCH_FAILED")))
+        case Right(bytes) =>
+          RssParser.parse(bytes) match
+            case Left(msg) => Left(ApiError(msg, Some("PARSE_FAILED")))
+            case Right((ftitle, flink, _)) =>
+              Right(FeedInfo(url, ftitle.orElse(flink)))
+
+  def subscribe(ds: DataSource, auth: AuthUser, body: SubscribeRequest): Either[ApiError, Long] =
+    val title = body.title.trim
+    val url = body.url.trim
+    if title.isEmpty then Left(ApiError("title is required", Some("VALIDATION")))
+    else if url.isEmpty then Left(ApiError("url is required", Some("VALIDATION")))
+    else
+      parseCategoryId(body.categoryId) match
+        case Left(e) => Left(e)
+        case Right(catOpt) =>
+          val fetched =
+            RssHttpFetch.fetch(url) match
+              case Left(msg) => Left(ApiError(msg, Some("FETCH_FAILED")))
+              case Right(bytes) =>
+                RssParser.parse(bytes) match
+                  case Left(msg) => Left(ApiError(msg, Some("PARSE_FAILED")))
+                  case Right(triple) => Right(triple)
+          fetched match
+            case Left(e) => Left(e)
+            case Right((ft, fl, items)) =>
+              Using.resource(ds.getConnection): c =>
+                c.setAutoCommit(false)
+                try
+                  val catMissing = catOpt.exists: cid =>
+                    JdbcFeedCategoryRepository.findByIdForUser(c, auth.userId, cid).isEmpty
+                  if catMissing then
+                    c.rollback()
+                    Left(ApiError("category not found", Some("NOT_FOUND")))
+                  else
+                    val feedId =
+                      JdbcFeedRepository.findIdByRssUrl(c, url).getOrElse(JdbcFeedRepository.insertBare(c, url))
+                    if JdbcFeedSubscriptionRepository.userHasFeed(c, auth.userId, feedId) then
+                      c.rollback()
+                      Left(ApiError("already subscribed", Some("BAD_REQUEST")))
+                    else
+                      JdbcFeedRepository.updateAfterSuccessfulFetch(c, feedId, ft, fl, Instant.now())
+                      JdbcFeedEntryRepository.upsertFeedItems(c, feedId, items)
+                      val pos = JdbcFeedSubscriptionRepository.nextPosition(c, auth.userId, catOpt)
+                      val subId =
+                        JdbcFeedSubscriptionRepository.insert(c, auth.userId, feedId, catOpt, title, pos)
+                      c.commit()
+                      Right(subId)
+                catch
+                  case e: Exception =>
+                    c.rollback()
+                    throw e
+
+  def unsubscribe(ds: DataSource, auth: AuthUser, subscriptionId: Long): Either[ApiError, Unit] =
+    Using.resource(ds.getConnection): c =>
+      if JdbcFeedSubscriptionRepository.delete(c, auth.userId, subscriptionId) then Right(())
+      else Left(ApiError("subscription not found", Some("NOT_FOUND")))
+
+  def getSubscription(ds: DataSource, auth: AuthUser, subscriptionId: Long): Either[ApiError, Subscription] =
+    Using.resource(ds.getConnection): c =>
+      JdbcFeedSubscriptionRepository.findByIdForUser(c, auth.userId, subscriptionId) match
+        case None => Left(ApiError("subscription not found", Some("NOT_FOUND")))
+        case Some(row) =>
+          val unread = JdbcFeedSubscriptionRepository.unreadCountBySubscription(c, auth.userId)
+          Right(rowToSubscription(row, unread.getOrElse(subscriptionId, 0)))
+
+  def entries(
+      ds: DataSource,
+      auth: AuthUser,
+      subscriptionId: Long,
+      readType: Option[String],
+      newerThan: Option[Long],
+      offset: Int,
+      limit: Int,
+      order: Option[String],
+      keywords: Option[String]
+  ): Either[ApiError, Entries] =
+    val rt = readType.getOrElse("ALL").trim
+    val ord = order.getOrElse("DESC").trim
+    val lim = limit.min(MaxLimit).max(0)
+    val off = offset.max(0)
+    Using.resource(ds.getConnection): c =>
+      JdbcFeedSubscriptionRepository.findByIdForUser(c, auth.userId, subscriptionId) match
+        case None => Left(ApiError("subscription not found", Some("NOT_FOUND")))
+        case Some(sub) =>
+          val (rows, hasMore) = JdbcFeedEntryRepository.listEntries(
+            c,
+            auth.userId,
+            EntryScope.Category(List(subscriptionId)),
+            rt,
+            newerThan,
+            off,
+            lim + 1,
+            ord,
+            keywords,
+            None,
+            None
+          )
+          Right(
+            Entries(
+              name = Some(sub.title),
+              feedLink = None,
+              message = sub.feedMessage,
+              errorCount = Some(sub.errorCount),
+              offset = off,
+              limit = lim,
+              hasMore = hasMore,
+              timestamp = System.currentTimeMillis,
+              ignoredReadStatus = keywords.exists(_.trim.nonEmpty),
+              entries = rows
+            )
+          )
+
+  def markFeed(ds: DataSource, auth: AuthUser, req: MarkRequest): Either[ApiError, Unit] =
+    req.id.trim.toLongOption match
+      case None => Left(ApiError("invalid subscription id", Some("BAD_REQUEST")))
+      case Some(subId) =>
+        Using.resource(ds.getConnection): c =>
+          if JdbcFeedSubscriptionRepository.findByIdForUser(c, auth.userId, subId).isEmpty then
+            Left(ApiError("subscription not found", Some("NOT_FOUND")))
+          else
+            JdbcFeedEntryRepository.markScope(
+              c,
+              auth.userId,
+              EntryScope.Category(List(subId)),
+              req.read.getOrElse(true),
+              req.olderThan,
+              req.insertedBefore,
+              req.keywords,
+              req.excludedSubscriptions.filter(_.nonEmpty)
+            )
+            Right(())
+
+  def modify(ds: DataSource, auth: AuthUser, body: FeedModificationRequest): Either[ApiError, Unit] =
+    Using.resource(ds.getConnection): c =>
+      if JdbcFeedSubscriptionRepository.findByIdForUser(c, auth.userId, body.id).isEmpty then
+        Left(ApiError("subscription not found", Some("NOT_FOUND")))
+      else
+        parseCategoryUpdate(body.categoryId) match
+          case Left(e) => Left(e)
+          case Right(catField) =>
+            catField match
+              case Some(Some(cid)) =>
+                if JdbcFeedCategoryRepository.findByIdForUser(c, auth.userId, cid).isEmpty then
+                  Left(ApiError("category not found", Some("NOT_FOUND")))
+                else
+                  applyModify(c, auth.userId, body, catField)
+              case _ =>
+                applyModify(c, auth.userId, body, catField)
+
+  private def applyModify(
+      c: java.sql.Connection,
+      userId: Long,
+      body: FeedModificationRequest,
+      catField: Option[Option[Long]]
+  ): Either[ApiError, Unit] =
+    val titleField = body.name.map(_.trim).filter(_.nonEmpty)
+    if !JdbcFeedSubscriptionRepository.updateModify(c, userId, body.id, titleField, catField, body.position) then
+      Left(ApiError("subscription not found", Some("NOT_FOUND")))
+    else Right(())
+
+  private def rowToSubscription(s: SubscriptionRow, unread: Int): Subscription =
+    Subscription(
+      id = Some(s.id),
+      name = Some(s.title),
+      feedUrl = Some(s.rssUrl),
+      message = s.feedMessage,
+      errorCount = Some(s.errorCount),
+      lastRefresh = s.lastRefresh.map(JdbcFeedSubscriptionRepository.tsIso),
+      lastForceRefresh = s.lastForceRefresh.map(JdbcFeedSubscriptionRepository.tsIso),
+      unread = Some(unread),
+      categoryId = s.categoryId.map(_.toString),
+      position = Some(s.position),
+      filter = None
+    )
+
+  private def parseCategoryId(raw: Option[String]): Either[ApiError, Option[Long]] =
+    raw match
+      case None | Some("") | Some("all") => Right(None)
+      case Some(s) =>
+        s.trim.toLongOption.toRight(ApiError("invalid categoryId", Some("BAD_REQUEST"))).map(Some(_))
+
+  private def parseCategoryUpdate(raw: Option[String]): Either[ApiError, Option[Option[Long]]] =
+    raw match
+      case None => Right(None)
+      case Some(s) if s.trim.isEmpty || s.trim == "all" => Right(Some(None))
+      case Some(s) =>
+        s.trim.toLongOption
+          .toRight(ApiError("invalid categoryId", Some("BAD_REQUEST")))
+          .map(cid => Some(Some(cid)))

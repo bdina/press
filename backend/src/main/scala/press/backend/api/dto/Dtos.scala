@@ -186,3 +186,19 @@ final case class MarkRequest(
 )
 
 final case class IdRequest(id: Long)
+
+final case class FeedInfoRequest(url: String)
+
+final case class FeedInfo(url: String, title: Option[String])
+
+final case class SubscribeRequest(title: String, url: String, categoryId: Option[String])
+
+final case class FeedModificationRequest(
+    id: Long,
+    name: Option[String],
+    categoryId: Option[String],
+    position: Option[Int],
+    filter: Option[String],
+    pushNotificationsEnabled: Option[Boolean],
+    autoMarkAsReadAfterDays: Option[Int]
+)

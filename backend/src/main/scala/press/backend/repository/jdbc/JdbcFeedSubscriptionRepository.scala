@@ -20,6 +20,137 @@ object JdbcFeedSubscriptionRepository:
     lastRefresh: Option[Timestamp]
   )
 
+  def findByIdForUser(c: Connection, userId: Long, subscriptionId: Long): Option[SubscriptionRow] =
+    Using.resource(
+      c.prepareStatement(
+        """SELECT fs.id, fs.user_id, fs.feed_id, fs.category_id, fs.title, fs.position,
+          |fs.last_force_refresh, f.rss_url, f.message, f.error_count, f.last_refresh
+          |FROM feed_subscription fs
+          |JOIN feed f ON f.id = fs.feed_id
+          |WHERE fs.user_id = ? AND fs.id = ?""".stripMargin
+      )
+    ): st =>
+      st.setLong(1, userId)
+      st.setLong(2, subscriptionId)
+      Using.resource(st.executeQuery()): rs =>
+        if !rs.next() then None
+        else
+          val catRaw = rs.getLong(4)
+          val categoryId = if rs.wasNull() then None else Some(catRaw)
+          Some(
+            SubscriptionRow(
+              id = rs.getLong(1),
+              userId = rs.getLong(2),
+              feedId = rs.getLong(3),
+              categoryId = categoryId,
+              title = rs.getString(5),
+              position = rs.getInt(6),
+              lastForceRefresh = Option(rs.getTimestamp(7)),
+              rssUrl = rs.getString(8),
+              feedMessage = Option(rs.getString(9)).filter(_.nonEmpty),
+              errorCount = rs.getInt(10),
+              lastRefresh = Option(rs.getTimestamp(11)).filter(_ => !rs.wasNull())
+            )
+          )
+
+  def userHasFeed(c: Connection, userId: Long, feedId: Long): Boolean =
+    Using.resource(
+      c.prepareStatement("SELECT 1 FROM feed_subscription WHERE user_id = ? AND feed_id = ?")
+    ): st =>
+      st.setLong(1, userId)
+      st.setLong(2, feedId)
+      Using.resource(st.executeQuery()): rs =>
+        rs.next()
+
+  def nextPosition(c: Connection, userId: Long, categoryId: Option[Long]): Int =
+    val sql = categoryId match
+      case None =>
+        """SELECT COALESCE(MAX(position), -1) + 1 FROM feed_subscription
+          |WHERE user_id = ? AND category_id IS NULL""".stripMargin
+      case Some(_) =>
+        """SELECT COALESCE(MAX(position), -1) + 1 FROM feed_subscription
+          |WHERE user_id = ? AND category_id = ?""".stripMargin
+    Using.resource(c.prepareStatement(sql)): st =>
+      st.setLong(1, userId)
+      categoryId.foreach(st.setLong(2, _))
+      Using.resource(st.executeQuery()): rs =>
+        rs.next()
+        rs.getInt(1)
+
+  def insert(
+      c: Connection,
+      userId: Long,
+      feedId: Long,
+      categoryId: Option[Long],
+      title: String,
+      position: Int
+  ): Long =
+    Using.resource(
+      c.prepareStatement(
+        """INSERT INTO feed_subscription (user_id, feed_id, category_id, title, position)
+          |VALUES (?, ?, ?, ?, ?)""".stripMargin,
+        java.sql.Statement.RETURN_GENERATED_KEYS
+      )
+    ): st =>
+      st.setLong(1, userId)
+      st.setLong(2, feedId)
+      categoryId match
+        case None => st.setNull(3, java.sql.Types.BIGINT)
+        case Some(cid) => st.setLong(3, cid)
+      st.setString(4, title)
+      st.setInt(5, position)
+      st.executeUpdate()
+      Using.resource(st.getGeneratedKeys): k =>
+        k.next()
+        k.getLong(1)
+
+  def delete(c: Connection, userId: Long, subscriptionId: Long): Boolean =
+    Using.resource(
+      c.prepareStatement("DELETE FROM feed_subscription WHERE user_id = ? AND id = ?")
+    ): st =>
+      st.setLong(1, userId)
+      st.setLong(2, subscriptionId)
+      st.executeUpdate() > 0
+
+  def updateModify(
+      c: Connection,
+      userId: Long,
+      subscriptionId: Long,
+      title: Option[String],
+      categoryId: Option[Option[Long]],
+      position: Option[Int]
+  ): Boolean =
+    val sets = List.newBuilder[String]
+    title.foreach: _ =>
+      sets += "title = ?"
+    categoryId match
+      case None => ()
+      case Some(None) => sets += "category_id = NULL"
+      case Some(Some(_)) => sets += "category_id = ?"
+    position.foreach: _ =>
+      sets += "position = ?"
+    val parts = sets.result()
+    if parts.isEmpty then return true
+    val sql =
+      s"UPDATE feed_subscription SET ${parts.mkString(", ")} WHERE user_id = ? AND id = ?"
+    Using.resource(c.prepareStatement(sql)): st =>
+      var i = 1
+      title.foreach: t =>
+        st.setString(i, t)
+        i += 1
+      categoryId match
+        case Some(Some(cid)) =>
+          st.setLong(i, cid)
+          i += 1
+        case _ => ()
+      position.foreach: p =>
+        st.setInt(i, p)
+        i += 1
+      st.setLong(i, userId)
+      i += 1
+      st.setLong(i, subscriptionId)
+      st.executeUpdate() > 0
+
   def listByUser(c: Connection, userId: Long): List[SubscriptionRow] =
     Using.resource(
       c.prepareStatement(

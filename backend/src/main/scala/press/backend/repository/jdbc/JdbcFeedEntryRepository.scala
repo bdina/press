@@ -7,6 +7,168 @@ import press.backend.api.dto.Entry
 import scala.util.Using
 
 object JdbcFeedEntryRepository:
+  final case class FeedItemUpsert(
+      guid: String,
+      url: Option[String],
+      author: Option[String],
+      published: Option[Instant],
+      title: Option[String],
+      content: Option[String],
+      contentMime: Option[String]
+  )
+
+  def upsertFeedItems(c: Connection, feedId: Long, items: Seq[FeedItemUpsert]): Unit =
+    items.foreach(upsertOneFeedItem(c, feedId, _))
+
+  private def upsertOneFeedItem(c: Connection, feedId: Long, it: FeedItemUpsert): Unit =
+    val existingId = Using.resource(
+      c.prepareStatement("SELECT id FROM feed_entry WHERE feed_id = ? AND guid = ?")
+    ): st =>
+      st.setLong(1, feedId)
+      st.setString(2, it.guid)
+      Using.resource(st.executeQuery()): rs =>
+        if rs.next() then Some(rs.getLong(1)) else None
+    existingId match
+      case Some(entryId) =>
+        Using.resource(
+          c.prepareStatement(
+            """UPDATE feed_entry SET url = ?, author = ?, published = ? WHERE id = ?""".stripMargin
+          )
+        ): st =>
+          st.setString(1, it.url.orNull)
+          st.setString(2, it.author.orNull)
+          it.published match
+            case None => st.setNull(3, java.sql.Types.TIMESTAMP)
+            case Some(inst) => st.setTimestamp(3, Timestamp.from(inst))
+          st.setLong(4, entryId)
+          val _ = st.executeUpdate()
+          ()
+        val updContent = Using.resource(
+          c.prepareStatement(
+            """UPDATE feed_entry_content SET title = ?, content = ?, content_mime = ?
+              |WHERE entry_id = ?""".stripMargin
+          )
+        ): st =>
+          st.setString(1, it.title.orNull)
+          st.setString(2, it.content.orNull)
+          st.setString(3, it.contentMime.orNull)
+          st.setLong(4, entryId)
+          st.executeUpdate()
+        if updContent == 0 then
+          Using.resource(
+            c.prepareStatement(
+              """INSERT INTO feed_entry_content (entry_id, title, content, content_mime)
+                |VALUES (?, ?, ?, ?)""".stripMargin
+            )
+          ): st =>
+            st.setLong(1, entryId)
+            st.setString(2, it.title.orNull)
+            st.setString(3, it.content.orNull)
+            st.setString(4, it.contentMime.orNull)
+            val _ = st.executeUpdate()
+            ()
+      case None =>
+        val entryId = Using.resource(
+          c.prepareStatement(
+            """INSERT INTO feed_entry (feed_id, guid, url, author, published)
+              |VALUES (?, ?, ?, ?, ?)""".stripMargin,
+            java.sql.Statement.RETURN_GENERATED_KEYS
+          )
+        ): st =>
+          st.setLong(1, feedId)
+          st.setString(2, it.guid)
+          st.setString(3, it.url.orNull)
+          st.setString(4, it.author.orNull)
+          it.published match
+            case None => st.setNull(5, java.sql.Types.TIMESTAMP)
+            case Some(inst) => st.setTimestamp(5, Timestamp.from(inst))
+          st.executeUpdate()
+          Using.resource(st.getGeneratedKeys): k =>
+            k.next()
+            k.getLong(1)
+        Using.resource(
+          c.prepareStatement(
+            """INSERT INTO feed_entry_content (entry_id, title, content, content_mime)
+              |VALUES (?, ?, ?, ?)""".stripMargin
+          )
+        ): st =>
+          st.setLong(1, entryId)
+          st.setString(2, it.title.orNull)
+          st.setString(3, it.content.orNull)
+          st.setString(4, it.contentMime.orNull)
+          val _ = st.executeUpdate()
+          ()
+
+  def markEntryByStatusId(c: Connection, userId: Long, statusId: Long, read: Boolean): Boolean =
+    Using.resource(
+      c.prepareStatement(
+        "UPDATE feed_entry_status SET is_read = ? WHERE id = ? AND user_id = ?"
+      )
+    ): st =>
+      st.setBoolean(1, read)
+      st.setLong(2, statusId)
+      st.setLong(3, userId)
+      st.executeUpdate() > 0
+
+  def markEntryByEntryAndSubscription(
+      c: Connection,
+      userId: Long,
+      subscriptionId: Long,
+      entryId: Long,
+      read: Boolean
+  ): Boolean =
+    val ok = Using.resource(
+      c.prepareStatement(
+        """SELECT 1 FROM feed_subscription fs
+          |JOIN feed_entry fe ON fe.feed_id = fs.feed_id
+          |WHERE fs.id = ? AND fs.user_id = ? AND fe.id = ?""".stripMargin
+      )
+    ): st =>
+      st.setLong(1, subscriptionId)
+      st.setLong(2, userId)
+      st.setLong(3, entryId)
+      Using.resource(st.executeQuery()): rs =>
+        rs.next()
+    if !ok then return false
+    val existing = Using.resource(
+      c.prepareStatement(
+        """SELECT id FROM feed_entry_status
+          |WHERE user_id = ? AND subscription_id = ? AND entry_id = ?""".stripMargin
+      )
+    ): st =>
+      st.setLong(1, userId)
+      st.setLong(2, subscriptionId)
+      st.setLong(3, entryId)
+      Using.resource(st.executeQuery()): rs =>
+        if rs.next() then Some(rs.getLong(1)) else None
+    existing match
+      case Some(_) =>
+        Using.resource(
+          c.prepareStatement(
+            """UPDATE feed_entry_status SET is_read = ?
+              |WHERE user_id = ? AND subscription_id = ? AND entry_id = ?""".stripMargin
+          )
+        ): st =>
+          st.setBoolean(1, read)
+          st.setLong(2, userId)
+          st.setLong(3, subscriptionId)
+          st.setLong(4, entryId)
+          st.executeUpdate() > 0
+      case None =>
+        Using.resource(
+          c.prepareStatement(
+            """INSERT INTO feed_entry_status (user_id, subscription_id, entry_id, is_read, starred)
+              |VALUES (?, ?, ?, ?, FALSE)""".stripMargin
+          )
+        ): st =>
+          st.setLong(1, userId)
+          st.setLong(2, subscriptionId)
+          st.setLong(3, entryId)
+          st.setBoolean(4, read)
+          val _ = st.executeUpdate()
+          ()
+        true
+
   enum EntryScope:
     case All, Starred
     case Category(subscriptionIds: List[Long])

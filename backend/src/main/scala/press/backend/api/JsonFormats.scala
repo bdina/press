@@ -373,6 +373,56 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
 
   given RootJsonFormat[IdRequest] = jsonFormat1(IdRequest.apply)
 
+  given RootJsonFormat[FeedInfoRequest] = jsonFormat1(FeedInfoRequest.apply)
+
+  given RootJsonFormat[FeedInfo] = jsonFormat2(FeedInfo.apply)
+
+  given RootJsonFormat[SubscribeRequest] = jsonFormat3(SubscribeRequest.apply)
+
+  given RootJsonFormat[FeedModificationRequest] with
+    def read(json: JsValue): FeedModificationRequest =
+      val o = json.asJsObject.fields
+      val id = o.get("id").collect { case JsNumber(n) if n.isValidLong => n.longValue }.getOrElse(
+        throw DeserializationException("id required")
+      )
+      def strOpt(k: String) =
+        o.get(k).flatMap:
+          case JsNull => None
+          case JsString(s) => Some(s)
+          case _ => None
+      def intOpt(k: String) =
+        o.get(k).flatMap:
+          case JsNull => None
+          case JsNumber(n) if n.isValidInt => Some(n.intValue)
+          case _ => None
+      def boolOpt(k: String) =
+        o.get(k).flatMap:
+          case JsNull => None
+          case JsBoolean(b) => Some(b)
+          case _ => None
+      FeedModificationRequest(
+        id,
+        strOpt("name"),
+        strOpt("categoryId"),
+        intOpt("position"),
+        strOpt("filter"),
+        boolOpt("pushNotificationsEnabled"),
+        intOpt("autoMarkAsReadAfterDays")
+      )
+
+    def write(m: FeedModificationRequest): JsValue =
+      JsObject(
+        "id" -> JsNumber(m.id),
+        "name" -> m.name.map(JsString(_)).getOrElse(JsNull),
+        "categoryId" -> m.categoryId.map(JsString(_)).getOrElse(JsNull),
+        "position" -> m.position.map(JsNumber(_)).getOrElse(JsNull),
+        "filter" -> m.filter.map(JsString(_)).getOrElse(JsNull),
+        "pushNotificationsEnabled" ->
+          m.pushNotificationsEnabled.map(JsBoolean(_)).getOrElse(JsNull),
+        "autoMarkAsReadAfterDays" ->
+          m.autoMarkAsReadAfterDays.map(JsNumber(_)).getOrElse(JsNull)
+      )
+
   given RootJsonFormat[List[UnreadCount]] with
     private val ucFmt = summon[RootJsonFormat[UnreadCount]]
 

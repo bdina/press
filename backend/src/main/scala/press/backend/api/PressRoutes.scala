@@ -4,18 +4,24 @@ import org.apache.pekko.http.scaladsl.model.StatusCodes
 import org.apache.pekko.http.scaladsl.server.Directives.*
 import org.apache.pekko.http.scaladsl.server.Route
 import press.backend.api.dto.AddCategoryRequest
+import press.backend.api.dto.ApiError
 import press.backend.api.dto.CategoryModificationRequest
 import press.backend.api.dto.CollapseRequest
 import press.backend.api.dto.IdRequest
 import press.backend.api.dto.InitialSetupRequest
 import press.backend.api.dto.MarkRequest
+import press.backend.api.dto.FeedInfoRequest
+import press.backend.api.dto.FeedModificationRequest
 import press.backend.api.dto.ProfileModificationRequest
 import press.backend.api.dto.RegistrationRequest
 import press.backend.api.dto.ServerInfo
 import press.backend.api.dto.Settings
+import press.backend.api.dto.SubscribeRequest
 import press.backend.config.AppConfig
 import press.backend.repository.jdbc.JdbcUserRepository
 import press.backend.service.CategoryService
+import press.backend.service.EntryService
+import press.backend.service.FeedService
 import press.backend.service.InitialSetupService
 import press.backend.service.RegistrationService
 import press.backend.service.UserProfileService
@@ -141,6 +147,125 @@ object PressRoutes:
                   path("collapse"):
                     entity(as[CollapseRequest]): req =>
                       onSuccess(Future(blocking(CategoryService.collapseCategory(ds, auth, req)))):
+                        case Right(_) => complete(StatusCodes.OK)
+                        case Left(err) =>
+                          val sc = err.code match
+                            case Some("NOT_FOUND") => StatusCodes.NotFound
+                            case _ => StatusCodes.BadRequest
+                          complete((sc, err))
+              ),
+            pathPrefix("feed"):
+              concat(
+                post:
+                  path("fetch"):
+                    entity(as[FeedInfoRequest]): req =>
+                      onSuccess(Future(blocking(FeedService.fetchInfo(req)))):
+                        case Right(info) => complete(info)
+                        case Left(err) =>
+                          val sc = err.code match
+                            case Some("FETCH_FAILED") | Some("PARSE_FAILED") => StatusCodes.InternalServerError
+                            case _ => StatusCodes.BadRequest
+                          complete((sc, err)),
+                post:
+                  path("subscribe"):
+                    entity(as[SubscribeRequest]): req =>
+                      onSuccess(Future(blocking(FeedService.subscribe(ds, auth, req)))):
+                        case Right(subId) => complete(subId)
+                        case Left(err) =>
+                          val sc = err.code match
+                            case Some("FETCH_FAILED") | Some("PARSE_FAILED") =>
+                              StatusCodes.ServiceUnavailable
+                            case Some("NOT_FOUND") => StatusCodes.NotFound
+                            case _ => StatusCodes.BadRequest
+                          complete((sc, err)),
+                post:
+                  path("unsubscribe"):
+                    entity(as[IdRequest]): req =>
+                      onSuccess(Future(blocking(FeedService.unsubscribe(ds, auth, req.id)))):
+                        case Right(_) => complete(StatusCodes.OK)
+                        case Left(err) =>
+                          val sc = err.code match
+                            case Some("NOT_FOUND") => StatusCodes.NotFound
+                            case _ => StatusCodes.BadRequest
+                          complete((sc, err)),
+                get:
+                  path("entries"):
+                    parameters(
+                      "id",
+                      "readType".?,
+                      "newerThan".as[Long].?,
+                      "offset".as[Int].?(0),
+                      "limit".as[Int].?(20),
+                      "order".?,
+                      "keywords".?
+                    ): (id, readType, newerThan, offset, limit, order, keywords) =>
+                      id.toLongOption match
+                        case None =>
+                          complete((StatusCodes.BadRequest, ApiError("invalid id", Some("BAD_REQUEST"))))
+                        case Some(subId) =>
+                          onSuccess(
+                            Future(
+                              blocking(
+                                FeedService.entries(
+                                  ds,
+                                  auth,
+                                  subId,
+                                  readType,
+                                  newerThan,
+                                  offset,
+                                  limit,
+                                  order,
+                                  keywords
+                                )
+                              )
+                            )
+                          ):
+                            case Right(e) => complete(e)
+                            case Left(err) =>
+                              val sc = err.code match
+                                case Some("NOT_FOUND") => StatusCodes.NotFound
+                                case _ => StatusCodes.BadRequest
+                              complete((sc, err)),
+                get:
+                  path("get" / Segment): raw =>
+                    raw.toLongOption match
+                      case None =>
+                        complete((StatusCodes.BadRequest, ApiError("invalid id", Some("BAD_REQUEST"))))
+                      case Some(subId) =>
+                        onSuccess(Future(blocking(FeedService.getSubscription(ds, auth, subId)))):
+                          case Right(sub) => complete(sub)
+                          case Left(err) =>
+                            val sc = err.code match
+                              case Some("NOT_FOUND") => StatusCodes.NotFound
+                              case _ => StatusCodes.BadRequest
+                            complete((sc, err)),
+                post:
+                  path("modify"):
+                    entity(as[FeedModificationRequest]): req =>
+                      onSuccess(Future(blocking(FeedService.modify(ds, auth, req)))):
+                        case Right(_) => complete(StatusCodes.OK)
+                        case Left(err) =>
+                          val sc = err.code match
+                            case Some("NOT_FOUND") => StatusCodes.NotFound
+                            case _ => StatusCodes.BadRequest
+                          complete((sc, err)),
+                post:
+                  path("mark"):
+                    entity(as[MarkRequest]): req =>
+                      onSuccess(Future(blocking(FeedService.markFeed(ds, auth, req)))):
+                        case Right(_) => complete(StatusCodes.OK)
+                        case Left(err) =>
+                          val sc = err.code match
+                            case Some("NOT_FOUND") => StatusCodes.NotFound
+                            case _ => StatusCodes.BadRequest
+                          complete((sc, err))
+              ),
+            pathPrefix("entry"):
+              concat(
+                post:
+                  path("mark"):
+                    entity(as[MarkRequest]): req =>
+                      onSuccess(Future(blocking(EntryService.mark(ds, auth, req)))):
                         case Right(_) => complete(StatusCodes.OK)
                         case Left(err) =>
                           val sc = err.code match

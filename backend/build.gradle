@@ -31,6 +31,7 @@ dependencies {
   testImplementation "org.scalatestplus:junit-4-13_${scalaMaj}:${scalaTestVer}.0"
   testImplementation "org.apache.pekko:pekko-http-testkit_${scalaMaj}:${pekkoHttp}"
   testImplementation "org.apache.pekko:pekko-stream-testkit_${scalaMaj}:${pekkoCore}"
+  testImplementation 'com.squareup.okhttp3:mockwebserver:4.12.0'
 }
 
 application {
