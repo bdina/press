@@ -116,9 +116,9 @@ nativeImage {
 test {
   useJUnit()
   testLogging {
-    events 'passed', 'skipped', 'failed'
+    events = ['passed', 'skipped', 'failed']
     showStandardStreams = false
-    exceptionFormat 'full'
+    exceptionFormat = 'full'
   }
   afterSuite { desc, result ->
     if (desc.parent == null) {
