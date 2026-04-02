@@ -1,0 +1,105 @@
+# Implementation plan (phased)
+
+Work is ordered so each phase produces a vertical slice or a hard boundary testable on its own. Small models should
+take **one phase** or a **single work item** within a phase.
+
+## Phase 0 — Gradle multi-module skeleton
+
+- [ ] Root `settings.gradle` with `press`, `shared`, `backend`, `frontend`.
+- [ ] Apply patterns from [tablo2hdhomerun](https://github.com/bdina/tablo2hdhomerun): Scala 3 compiler flags,
+  `shadowJar`, `nativeImage` convention plugin in `buildSrc`, `git-version`, test logging.
+- [ ] `shared`: cross `jvm-js` if DTOs are shared; otherwise JVM-only `shared` for MVP with hand-maintained parity to
+  OpenAPI.
+- [ ] `backend`: `application` plugin, main class, `mergeReferenceConf` task for Pekko if needed.
+- [ ] `frontend`: Scala.js plugin (community Gradle plugin suitable for Scala 3), scalajs-react deps, fastLink JS for dev.
+
+**Pinned dependency coordinates** (bump only intentionally; mirror tablo2hdhomerun `build.gradle` ext block):
+
+| Artifact | Version |
+|----------|---------|
+| Scala 3 (`scala3-library_3`) | 3.8.1 |
+| Pekko Core (`pekko-actor-typed_3`, `pekko-stream_3`) | 1.4.0 |
+| Pekko HTTP (`pekko-http_3`, `pekko-http-spray-json_3`, testkits) | 1.3.0 |
+| ScalaTest (`scalatest_3`) | 3.2.19 |
+| SLF4J simple | 2.0.17 |
+| H2 (JDBC) | pick current stable 2.x |
+| HikariCP | pick current stable 5.x |
+| ROME (`com.rometools:rome` + `rome-modules` as needed) | pick current stable aligned with CommaFeed major |
+| scala-xml | 2.4.0 (Scala 3) |
+
+**Exit**: `./gradlew test` runs (empty or smoke), `backend` starts with health stub.
+
+## Phase 1 — Data and migrations
+
+- [ ] H2 JDBC URL default `jdbc:h2:./data/press` (document `MODE=PostgreSQL` only if you enable it for SQL portability).
+- [ ] Copy [db/V001__init.sql](db/V001__init.sql) to `backend/src/main/resources/db/migration/V001__init.sql` (same content).
+- [ ] Implement `SchemaMigrationRunner` plus `Jdbc*` repositories behind traits in `backend`.
+
+**Exit**: integration test creates schema, inserts fixture user in `press_user`, queries back.
+
+## Phase 2 — Auth and user lifecycle
+
+- [ ] `POST /rest/user/initialSetup` when DB has zero users.
+- [ ] Basic auth + optional API key verification directive.
+- [ ] `GET/POST /rest/user/settings`, `GET/POST /rest/user/profile`, registration if enabled.
+- [ ] Admin user management per OpenAPI (minimal subset).
+
+**Exit**: scripted login and settings round-trip test.
+
+## Phase 3 — Categories and subscription tree
+
+- [ ] `GET /rest/category/get`, unread counts, collapse, add/delete/modify.
+- [ ] `GET /rest/category/entries` with `all`, numeric id, `starred`, paging, keywords, tag.
+- [ ] `POST /rest/category/mark`.
+
+**Exit**: parity tests mirroring `CategoryIT` patterns from CommaFeed (see [TEST_STRATEGY.md](TEST_STRATEGY.md)).
+
+## Phase 4 — Feeds and entries
+
+- [ ] `POST /rest/feed/fetch`, subscribe (**synchronous initial fetch** before response; see [ARCHITECTURE.md](ARCHITECTURE.md)),
+  unsubscribe, get, entries (`readType` **ALL** / **UNREAD**), mark, refreshAll, modify (MVP fields only).
+- [ ] `GET/POST` entry mark, star, tags.
+- [ ] OPML import/export.
+- [ ] RSS proxy endpoints `entriesAsFeed` / `category/entriesAsFeed` if in OpenAPI.
+
+**Exit**: `FeedIT`-style integration with MockWebServer feeding static `rss.xml`.
+
+## Phase 5 — Feed refresh engine
+
+- [ ] Scheduler: periodic refresh with backoff on errors.
+- [ ] Streamed or batched fetch with per-host rate limits using Pekko Streams.
+- [ ] Persist `last_refresh`, `error_count`, last error message on `feed`.
+
+**Exit**: integration test waits for new items after mock feed body swap (Awaitility-style).
+
+## Phase 6 — Scala.js frontend MVP
+
+Minimum UX for MVP: multi-feed subscribe, list posts, mark read, toggle all vs unread.
+
+- [ ] **Routing** (e.g. `/#/login`, `/#/reader`, `/#/settings`): `Router.scala` + path definitions.
+- [ ] **ApiClient**: `fetch` with Basic auth header from stored credentials; base URL from config.
+- [ ] **Pages / components** (illustrative split):
+  - `LoginPage` → `initialSetup` or stored session; persists user + password for Basic (or token later).
+  - `ReaderLayout` — sidebar `SubscriptionTree` (`GET /rest/category/get`) + main `EntryList`.
+  - `EntryList` — calls `GET /rest/category/entries?id=all&readType=...` or per-feed `GET /rest/feed/entries`;
+    toggle `readType` **ALL** / **UNREAD** from UI (matches query param + user settings).
+  - `EntryRow` / `EntryDetail` — `POST /rest/entry/mark` with `read: true/false`.
+  - `AddFeedForm` — `POST /rest/feed/subscribe` with title + url.
+- [ ] **State**: start with React `useState` / props; add small global store only if drill props become painful.
+
+**Exit**: manual smoke: add two feeds, see items, mark one read, switch unread-only view.
+
+## Phase 7 — Native image and hardening
+
+- [ ] Follow [NATIVE_IMAGE.md](NATIVE_IMAGE.md); shadow JAR + native binary CI.
+- [ ] Contract test: OpenAPI examples validated against running server (optional schemathesis or Dredd).
+
+**Exit**: documented build command and known limitations.
+
+## Traceability
+
+| Phase | Primary doc |
+|-------|--------------|
+| 0–1 | [DATA_MODEL.md](DATA_MODEL.md), [db/V001__init.sql](db/V001__init.sql), [MIGRATIONS.md](MIGRATIONS.md) |
+| 2–4 | [API_CONTRACT.md](API_CONTRACT.md), [openapi/press-api.yaml](openapi/press-api.yaml) |
+| 5–7 | [ARCHITECTURE.md](ARCHITECTURE.md), [NATIVE_IMAGE.md](NATIVE_IMAGE.md), [TEST_STRATEGY.md](TEST_STRATEGY.md) |

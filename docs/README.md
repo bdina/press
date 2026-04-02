@@ -1,0 +1,35 @@
+# PRESS documentation
+
+**PRESS** (*Poor-man's RSS Easy Syndication Stack*) is a self-hosted RSS reader MVP, CommaFeed-inspired,
+implemented with Scala 3 (Pekko HTTP), Scala.js (scalajs-react), H2 via plain JDBC, and a GraalVM native-image
+target. Design references: [CommaFeed](https://github.com/Athou/commafeed),
+[tablo2hdhomerun Gradle/docs patterns](https://github.com/bdina/tablo2hdhomerun).
+
+## Reading order for implementers
+
+1. [ARCHITECTURE.md](ARCHITECTURE.md) — components, boundaries, streams, and auth.
+2. [DATA_MODEL.md](DATA_MODEL.md) — entities, tables, indexes, repository seams for CrispDb later.
+3. [db/V001__init.sql](db/V001__init.sql) — canonical H2 DDL (copy into backend resources when scaffolding).
+4. [MIGRATIONS.md](MIGRATIONS.md) — how schema versions are applied on startup.
+5. [API_CONTRACT.md](API_CONTRACT.md) — REST catalog and behavioral notes vs CommaFeed.
+6. [openapi/press-api.yaml](openapi/press-api.yaml) — **source of truth** for request/response shapes (OpenAPI 3.1).
+7. [TEST_STRATEGY.md](TEST_STRATEGY.md) — unit, integration, and optional E2E mirrors of CommaFeed tests.
+8. [NATIVE_IMAGE.md](NATIVE_IMAGE.md) — GraalVM constraints and CI/build expectations.
+9. [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) — phased work breakdown for small models.
+10. [DECISIONS/](DECISIONS/) — ADRs for locked-in choices.
+
+## Repository layout (target, not yet scaffolded)
+
+| Path | Role |
+|------|------|
+| `shared/` | Cross-compiled DTOs and validation-friendly types aligned with OpenAPI schemas. |
+| `backend/` | Pekko HTTP routes, services, JDBC repositories, refresh scheduler, OPML/feed adapters. |
+| `frontend/` | Scala.js UI consuming the documented API. |
+| `docs/` | Architecture, OpenAPI, usage, and ADRs. |
+
+## Conventions
+
+- API base path: `/rest/...` (CommaFeed-compatible layout).
+- JSON via **spray-json** (`pekko-http-spray-json`); entity JSON must match `press-api.yaml`.
+- Line length in authored docs and Scala: **120 characters** max where practical.
+- Indent: **2 spaces**; spaces only, no tabs.

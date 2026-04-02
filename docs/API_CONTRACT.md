@@ -1,0 +1,108 @@
+# API contract (MVP)
+
+All paths are relative to the server root. JSON request and response bodies are defined in
+[openapi/press-api.yaml](openapi/press-api.yaml).
+
+## Authentication
+
+- **HTTP Basic** (OpenAPI `basicAuth`) for authenticated routes, aligned with CommaFeed SmallRye OpenAPI defaults.
+- **Optional** `X-Press-Api-Key: <uuid>` treated as equivalent to Basic for API clients (CommaFeed `apiKey` parity).
+- **Initial setup** and **public** server info do not require auth.
+
+CommaFeed also supports form login and cookies; PRESS MVP should document the chosen cookie name once implemented.
+
+## Error representation
+
+- Prefer **`application/json`** error body `{ "error": "message", "code": "optional_machine_code" }` with appropriate
+  HTTP status.
+- Where CommaFeed returns **plain text** errors, PRESS may still use JSON for consistency; document any exceptions in
+  OpenAPI `description` fields.
+
+## Endpoint catalog
+
+### Server (`/rest/server`)
+
+| Method | Path | Auth | Notes |
+|--------|------|------|-------|
+| GET | `/rest/server/get` | none | `ServerInfo`: version, flags, `initialSetupRequired`. |
+| GET | `/rest/server/proxy` | user | `u` query: proxied image bytes if `imageProxyEnabled`. |
+
+### User (`/rest/user`)
+
+| Method | Path | Auth | Notes |
+|--------|------|------|-------|
+| POST | `/rest/user/initialSetup` | none | 400 if users already exist. |
+| POST | `/rest/user/register` | none | 400 if registrations disabled. |
+| GET | `/rest/user/settings` | user | |
+| POST | `/rest/user/settings` | user | Full replace or merge per OpenAPI. |
+| GET | `/rest/user/profile` | user | Includes `apiKey`, `admin` flag. |
+| POST | `/rest/user/profile` | user | Password change requires `currentPassword`. |
+| POST | `/rest/user/profile/deleteAccount` | user | 403 for last admin or demo policy. |
+
+Password reset endpoints are **optional** for MVP; include in OpenAPI only when `smtp` recovery is implemented.
+
+### Admin (`/rest/admin`)
+
+| Method | Path | Auth | Notes |
+|--------|------|------|-------|
+| POST | `/rest/admin/user/save` | admin | Create or update user. |
+| GET | `/rest/admin/user/get/{id}` | admin | |
+| GET | `/rest/admin/user/getAll` | admin | |
+| POST | `/rest/admin/user/delete` | admin | Cannot delete self. |
+| GET | `/rest/admin/metrics` | admin | Implementation-defined JSON. |
+
+### Category (`/rest/category`)
+
+| Method | Path | Auth | Notes |
+|--------|------|------|-------|
+| GET | `/rest/category/get` | user | Root tree: synthetic `all` node. |
+| GET | `/rest/category/entries` | user | `id`: category id, `all`, or `starred`. Query: `readType`, `newerThan`, `offset`,
+  `limit` (cap 1000), `order`, `keywords`, `excludedSubscriptionIds`, `tag`. |
+| GET | `/rest/category/entriesAsFeed` | user | RSS 2.0 XML. |
+| POST | `/rest/category/mark` | user | `MarkRequest`; `id` may be `all` or `starred`. |
+| POST | `/rest/category/add` | user | Returns new **Long** id (JSON number). |
+| POST | `/rest/category/delete` | user | `IdRequest`. |
+| POST | `/rest/category/modify` | user | `CategoryModificationRequest`. |
+| POST | `/rest/category/collapse` | user | `CollapseRequest`. |
+| GET | `/rest/category/unreadCount` | user | List of `UnreadCount`. |
+
+### Feed / subscription (`/rest/feed`)
+
+| Method | Path | Auth | Notes |
+|--------|------|------|-------|
+| GET | `/rest/feed/entries` | user | Subscription id as string query `id`. |
+| GET | `/rest/feed/entriesAsFeed` | user | RSS XML. |
+| POST | `/rest/feed/fetch` | user | `FeedInfoRequest` → `FeedInfo`. |
+| POST | `/rest/feed/subscribe` | user | Body or `GET` with `url` redirect (legacy). |
+| POST | `/rest/feed/unsubscribe` | user | `IdRequest`. |
+| GET | `/rest/feed/get/{id}` | user | `Subscription`. |
+| GET | `/rest/feed/favicon/{id}` | user | Raw bytes; `Cache-Control` if possible. |
+| POST | `/rest/feed/modify` | user | MVP: name, category, position; **filter** fields deferred unless in scope. |
+| POST | `/rest/feed/mark` | user | `MarkRequest` with subscription id string. |
+| GET | `/rest/feed/refreshAll` | user | 429 if cooldown (expose `forceRefreshCooldownDuration` in `ServerInfo`). |
+| POST | `/rest/feed/import` | user | `multipart/form-data` field `file`. |
+| GET | `/rest/feed/export` | user | OPML XML. |
+
+### Entry (`/rest/entry`)
+
+| Method | Path | Auth | Notes |
+|--------|------|------|-------|
+| POST | `/rest/entry/mark` | user | `id` is **entry status id** as string (CommaFeed). |
+| POST | `/rest/entry/markMultiple` | user | List of mark ops. |
+| POST | `/rest/entry/star` | user | `StarRequest` needs `feedId` (subscription id). |
+| GET | `/rest/entry/tags` | user | List of tag strings. |
+| POST | `/rest/entry/tag` | user | `TagRequest`. |
+
+## Behavioral notes
+
+- **`POST /rest/feed/subscribe`**: performs **initial feed fetch synchronously** in the same request before returning (CommaFeed
+  behavior) so the client can load entries immediately; on persistent fetch failure return an error and avoid committing an
+  orphan subscription (see [ARCHITECTURE.md](ARCHITECTURE.md)).
+- **Paging**: `limit+1` fetch to set `hasMore`; trim before response (CommaFeed pattern).
+- **`ignoredReadStatus`**: true when keywords, `starred` pseudo-category, or tag filter applies.
+- **Timestamps**: use epoch millis for API fields named `newerThan`, `olderThan`, `insertedBefore` where CommaFeed does.
+- **Demo account**: if enabled, restrict destructive ops (import) similar to CommaFeed.
+
+## Versioning
+
+- OpenAPI `info.version` tracks **API contract** version; server `ServerInfo.version` is **application release**.

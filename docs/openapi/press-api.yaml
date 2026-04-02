@@ -1,0 +1,887 @@
+openapi: 3.1.0
+info:
+  title: PRESS API
+  version: 0.1.0
+  description: |
+    Poor-man's RSS Easy Syndication Stack — MVP REST API aligned with CommaFeed paths.
+    JSON shapes use spray-json (pekko-http-spray-json) on the JVM; this spec is the contract.
+servers:
+  - url: /
+    description: Default server root
+security:
+  - basicAuth: []
+  - apiKey: []
+components:
+  securitySchemes:
+    basicAuth:
+      type: http
+      scheme: basic
+    apiKey:
+      type: apiKey
+      in: header
+      name: X-Press-Api-Key
+  schemas:
+    ApiError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+        code:
+          type: string
+    ServerInfo:
+      type: object
+      properties:
+        announcement:
+          type: string
+          nullable: true
+        version:
+          type: string
+        gitCommit:
+          type: string
+          nullable: true
+        allowRegistrations:
+          type: boolean
+        emailAddressRequired:
+          type: boolean
+        smtpEnabled:
+          type: boolean
+        demoAccountEnabled:
+          type: boolean
+        websocketEnabled:
+          type: boolean
+        websocketPingInterval:
+          type: integer
+          format: int64
+        treeReloadInterval:
+          type: integer
+          format: int64
+        forceRefreshCooldownDuration:
+          type: integer
+          format: int64
+        initialSetupRequired:
+          type: boolean
+        minimumPasswordLength:
+          type: integer
+        pushNotificationsEnabled:
+          type: boolean
+    InitialSetupRequest:
+      type: object
+      required: [name, password, email]
+      properties:
+        name:
+          type: string
+        password:
+          type: string
+        email:
+          type: string
+    RegistrationRequest:
+      type: object
+      required: [name, password, email]
+      properties:
+        name:
+          type: string
+        password:
+          type: string
+        email:
+          type: string
+    SharingSettings:
+      type: object
+      properties:
+        email: { type: boolean }
+        gmail: { type: boolean }
+        facebook: { type: boolean }
+        twitter: { type: boolean }
+        tumblr: { type: boolean }
+        pocket: { type: boolean }
+        instapaper: { type: boolean }
+        buffer: { type: boolean }
+    Settings:
+      type: object
+      properties:
+        readingMode:
+          type: string
+          enum: [ALL, UNREAD]
+        readingOrder:
+          type: string
+          enum: [ASC, DESC]
+        showRead: { type: boolean }
+        sharingSettings:
+          $ref: '#/components/schemas/SharingSettings'
+        scrollMarks: { type: boolean }
+        customCss: { type: string, nullable: true }
+        customJs: { type: string, nullable: true }
+        language: { type: string, nullable: true }
+        scrollSpeed: { type: integer, nullable: true }
+        scrollMode:
+          type: string
+          nullable: true
+        entriesToKeepOnTopWhenScrolling: { type: integer, nullable: true }
+        starIconDisplayMode:
+          type: string
+          nullable: true
+        externalLinkIconDisplayMode:
+          type: string
+          nullable: true
+        markAllAsReadConfirmation: { type: boolean }
+        markAllAsReadNavigateToNextUnread: { type: boolean }
+        customContextMenu: { type: boolean }
+        mobileFooter: { type: boolean }
+        unreadCountTitle: { type: boolean }
+        unreadCountFavicon: { type: boolean }
+        disablePullToRefresh: { type: boolean }
+        primaryColor: { type: string, nullable: true }
+    UserModel:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        email: { type: string, nullable: true }
+        enabled: { type: boolean }
+        apiKey: { type: string, nullable: true }
+        lastForceRefresh: { type: string, format: date-time, nullable: true }
+        admin: { type: boolean }
+        created: { type: string, format: date-time, nullable: true }
+        lastLogin: { type: string, format: date-time, nullable: true }
+    ProfileModificationRequest:
+      type: object
+      required: [currentPassword]
+      properties:
+        currentPassword: { type: string }
+        newPassword: { type: string, nullable: true }
+        email: { type: string, nullable: true }
+        newApiKey: { type: boolean }
+    AdminSaveUserRequest:
+      type: object
+      required: [name]
+      properties:
+        id: { type: integer, format: int64, nullable: true }
+        name: { type: string }
+        email: { type: string, nullable: true }
+        password: { type: string, nullable: true }
+        enabled: { type: boolean }
+        admin: { type: boolean }
+    IdRequest:
+      type: object
+      required: [id]
+      properties:
+        id: { type: integer, format: int64 }
+    AddCategoryRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        parentId: { type: string, nullable: true, description: Parent id or 'all' for root }
+    CategoryModificationRequest:
+      type: object
+      required: [id]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string, nullable: true }
+        parentId: { type: string, nullable: true }
+        position: { type: integer, nullable: true }
+    CollapseRequest:
+      type: object
+      required: [id, collapse]
+      properties:
+        id: { type: integer, format: int64 }
+        collapse: { type: boolean }
+    MarkRequest:
+      type: object
+      required: [id]
+      properties:
+        id:
+          type: string
+          description: Subscription id, category id, 'all', or 'starred' depending on route
+        read:
+          type: boolean
+          nullable: true
+          description: For /rest/entry/mark only; true = read, false = unread
+        olderThan: { type: integer, format: int64, nullable: true, description: Epoch millis }
+        insertedBefore: { type: integer, format: int64, nullable: true }
+        keywords: { type: string, nullable: true }
+        excludedSubscriptions:
+          type: array
+          items: { type: integer, format: int64 }
+          nullable: true
+    Subscription:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        feedUrl: { type: string }
+        message: { type: string, nullable: true }
+        errorCount: { type: integer }
+        lastRefresh: { type: string, format: date-time, nullable: true }
+        lastForceRefresh: { type: string, format: date-time, nullable: true }
+        unread: { type: integer }
+        categoryId: { type: string, nullable: true }
+        position: { type: integer, nullable: true }
+        filter: { type: string, nullable: true }
+    Category:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        expanded: { type: boolean }
+        position: { type: integer, nullable: true }
+        parentId: { type: string, nullable: true }
+        parentName: { type: string, nullable: true }
+        children:
+          type: array
+          items: { $ref: '#/components/schemas/Category' }
+        feeds:
+          type: array
+          items: { $ref: '#/components/schemas/Subscription' }
+    UnreadCount:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        unreadCount: { type: integer }
+    Entry:
+      type: object
+      properties:
+        id: { type: string, description: Feed entry status id for mark/star operations }
+        guid: { type: string, nullable: true }
+        title: { type: string, nullable: true }
+        url: { type: string, nullable: true }
+        read: { type: boolean }
+        starred: { type: boolean }
+        published: { type: integer, format: int64, description: Epoch millis, nullable }
+        updated: { type: integer, format: int64, nullable: true }
+        tags:
+          type: array
+          items: { type: string }
+        content: { type: string, nullable: true }
+        author: { type: string, nullable: true }
+        feedName: { type: string, nullable: true }
+        feedUrl: { type: string, nullable: true }
+        feedId: { type: integer, format: int64, description: Subscription id }
+        iconUrl: { type: string, nullable: true }
+    Entries:
+      type: object
+      properties:
+        name: { type: string, nullable: true }
+        feedLink: { type: string, nullable: true }
+        message: { type: string, nullable: true }
+        errorCount: { type: integer, nullable: true }
+        offset: { type: integer }
+        limit: { type: integer }
+        hasMore: { type: boolean }
+        timestamp: { type: integer, format: int64 }
+        ignoredReadStatus: { type: boolean }
+        entries:
+          type: array
+          items: { $ref: '#/components/schemas/Entry' }
+    FeedInfoRequest:
+      type: object
+      required: [url]
+      properties:
+        url: { type: string }
+    FeedInfo:
+      type: object
+      properties:
+        url: { type: string }
+        title: { type: string, nullable: true }
+    SubscribeRequest:
+      type: object
+      required: [title, url]
+      properties:
+        title: { type: string }
+        url: { type: string }
+        categoryId: { type: string, nullable: true }
+    FeedModificationRequest:
+      type: object
+      required: [id]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string, nullable: true }
+        categoryId: { type: string, nullable: true }
+        position: { type: integer, nullable: true }
+        filter: { type: string, nullable: true }
+        pushNotificationsEnabled: { type: boolean, nullable: true }
+        autoMarkAsReadAfterDays: { type: integer, nullable: true }
+    MultipleMarkRequest:
+      type: object
+      required: [requests]
+      properties:
+        requests:
+          type: array
+          items:
+            type: object
+            required: [id, read]
+            properties:
+              id: { type: string }
+              read: { type: boolean }
+    StarRequest:
+      type: object
+      required: [id, feedId, starred]
+      properties:
+        id: { type: string, description: Entry status id }
+        feedId: { type: integer, format: int64, description: Subscription id }
+        starred: { type: boolean }
+    TagRequest:
+      type: object
+      required: [entryId, tags]
+      properties:
+        entryId: { type: string }
+        tags:
+          type: array
+          items: { type: string }
+paths:
+  /rest/server/get:
+    get:
+      operationId: getServerInfo
+      summary: Get server info
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServerInfo' }
+  /rest/server/proxy:
+    get:
+      operationId: proxyImage
+      summary: Proxy remote image when enabled
+      parameters:
+        - name: u
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Image bytes
+          content:
+            image/png: { schema: { type: string, format: binary } }
+        '403': { description: Proxy disabled }
+        '503': { description: Upstream failure }
+  /rest/user/initialSetup:
+    post:
+      operationId: initialSetup
+      summary: Create first admin when no users exist
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InitialSetupRequest' }
+      responses:
+        '200': { description: OK }
+        '400': { description: Setup already completed }
+  /rest/user/register:
+    post:
+      operationId: register
+      summary: Register new user if allowed
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegistrationRequest' }
+      responses:
+        '200': { description: OK }
+        '400': { description: Validation or disabled registrations }
+  /rest/user/settings:
+    get:
+      operationId: getUserSettings
+      summary: Get settings
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Settings' }
+    post:
+      operationId: saveUserSettings
+      summary: Save settings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Settings' }
+      responses:
+        '200': { description: OK }
+  /rest/user/profile:
+    get:
+      operationId: getUserProfile
+      summary: Get profile
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserModel' }
+    post:
+      operationId: saveUserProfile
+      summary: Update profile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProfileModificationRequest' }
+      responses:
+        '200': { description: OK }
+        '400': { description: Invalid password or email taken }
+        '403': { description: Demo account locked }
+  /rest/user/profile/deleteAccount:
+    post:
+      operationId: deleteAccount
+      summary: Delete current user
+      responses:
+        '200': { description: OK }
+        '403': { description: Cannot delete demo or last admin }
+  /rest/admin/user/save:
+    post:
+      operationId: adminSaveUser
+      summary: Create or update a user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminSaveUserRequest' }
+      responses:
+        '200':
+          description: User id
+          content:
+            application/json:
+              schema: { type: integer, format: int64 }
+        '403':
+          description: Forbidden role change
+        '409':
+          description: Conflict
+  /rest/admin/user/get/{id}:
+    get:
+      operationId: adminGetUser
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserModel' }
+  /rest/admin/user/getAll:
+    get:
+      operationId: adminGetAllUsers
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/UserModel' }
+  /rest/admin/user/delete:
+    post:
+      operationId: adminDeleteUser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IdRequest' }
+      responses:
+        '200': { description: OK }
+        '403': { description: Cannot delete self }
+        '404': { description: Not found }
+  /rest/admin/metrics:
+    get:
+      operationId: adminMetrics
+      responses:
+        '200':
+          description: Metrics snapshot
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+  /rest/category/get:
+    get:
+      operationId: getCategoryTree
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Category' }
+  /rest/category/entries:
+    get:
+      operationId: getCategoryEntries
+      parameters:
+        - name: id
+          in: query
+          schema: { type: string }
+        - name: readType
+          in: query
+          schema: { type: string, enum: [ALL, UNREAD] }
+        - name: newerThan
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: offset
+          in: query
+          schema: { type: integer, default: 0 }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20 }
+        - name: order
+          in: query
+          schema: { type: string, enum: [ASC, DESC] }
+        - name: keywords
+          in: query
+          schema: { type: string }
+        - name: excludedSubscriptionIds
+          in: query
+          schema: { type: string }
+        - name: tag
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Entries' }
+        '404': { description: Category not found }
+  /rest/category/entriesAsFeed:
+    get:
+      operationId: getCategoryEntriesAsFeed
+      parameters:
+        - name: id
+          in: query
+          required: true
+          schema: { type: string }
+        - name: readType
+          in: query
+          schema: { type: string, enum: [ALL, UNREAD] }
+        - name: newerThan
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: offset
+          in: query
+          schema: { type: integer }
+        - name: limit
+          in: query
+          schema: { type: integer }
+        - name: order
+          in: query
+          schema: { type: string, enum: [ASC, DESC] }
+        - name: keywords
+          in: query
+          schema: { type: string }
+        - name: excludedSubscriptionIds
+          in: query
+          schema: { type: string }
+        - name: tag
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: RSS XML
+          content:
+            application/xml:
+              schema: { type: string }
+  /rest/category/mark:
+    post:
+      operationId: markCategoryEntries
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MarkRequest' }
+      responses:
+        '200': { description: OK }
+  /rest/category/add:
+    post:
+      operationId: addCategory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AddCategoryRequest' }
+      responses:
+        '200':
+          description: New category id
+          content:
+            application/json:
+              schema: { type: integer, format: int64 }
+  /rest/category/delete:
+    post:
+      operationId: deleteCategory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IdRequest' }
+      responses:
+        '200': { description: OK }
+        '404': { description: Not found }
+  /rest/category/modify:
+    post:
+      operationId: modifyCategory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CategoryModificationRequest' }
+      responses:
+        '200': { description: OK }
+  /rest/category/collapse:
+    post:
+      operationId: collapseCategory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CollapseRequest' }
+      responses:
+        '200': { description: OK }
+        '404': { description: Not found }
+  /rest/category/unreadCount:
+    get:
+      operationId: getUnreadCounts
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/UnreadCount' }
+  /rest/feed/entries:
+    get:
+      operationId: getFeedEntries
+      parameters:
+        - name: id
+          in: query
+          required: true
+          schema: { type: string }
+        - name: readType
+          in: query
+          schema: { type: string, enum: [ALL, UNREAD] }
+        - name: newerThan
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: offset
+          in: query
+          schema: { type: integer }
+        - name: limit
+          in: query
+          schema: { type: integer }
+        - name: order
+          in: query
+          schema: { type: string, enum: [ASC, DESC] }
+        - name: keywords
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Entries' }
+        '404': { description: Subscription not found }
+  /rest/feed/entriesAsFeed:
+    get:
+      operationId: getFeedEntriesAsFeed
+      parameters:
+        - name: id
+          in: query
+          required: true
+          schema: { type: string }
+        - name: readType
+          in: query
+          schema: { type: string, enum: [ALL, UNREAD] }
+        - name: newerThan
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: offset
+          in: query
+          schema: { type: integer }
+        - name: limit
+          in: query
+          schema: { type: integer }
+        - name: order
+          in: query
+          schema: { type: string, enum: [ASC, DESC] }
+        - name: keywords
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          content:
+            application/xml:
+              schema: { type: string }
+  /rest/feed/fetch:
+    post:
+      operationId: fetchFeed
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FeedInfoRequest' }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FeedInfo' }
+        '500': { description: Fetch failed }
+  /rest/feed/subscribe:
+    post:
+      operationId: subscribePost
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SubscribeRequest' }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { type: integer, format: int64, description: Subscription id }
+        '503': { description: Subscribe failed }
+    get:
+      operationId: subscribeGetRedirect
+      parameters:
+        - name: url
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '307':
+          description: Temporary redirect after subscribe attempt
+  /rest/feed/unsubscribe:
+    post:
+      operationId: unsubscribe
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IdRequest' }
+      responses:
+        '200': { description: OK }
+        '404': { description: Unknown subscription }
+  /rest/feed/get/{id}:
+    get:
+      operationId: getSubscription
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Subscription' }
+        '404': { description: Not found }
+  /rest/feed/favicon/{id}:
+    get:
+      operationId: getFavicon
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: Icon bytes
+          content:
+            '*/*':
+              schema: { type: string, format: binary }
+        '404': { description: Not found }
+  /rest/feed/modify:
+    post:
+      operationId: modifyFeed
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FeedModificationRequest' }
+      responses:
+        '200': { description: OK }
+        '400': { description: Invalid filter expression }
+  /rest/feed/mark:
+    post:
+      operationId: markFeedEntries
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MarkRequest' }
+      responses:
+        '200': { description: OK }
+  /rest/feed/refreshAll:
+    get:
+      operationId: refreshAllFeeds
+      responses:
+        '200': { description: Queued }
+        '429': { description: Too soon / cooldown }
+  /rest/feed/import:
+    post:
+      operationId: importOpml
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '200': { description: OK }
+        '403': { description: Demo account }
+  /rest/feed/export:
+    get:
+      operationId: exportOpml
+      responses:
+        '200':
+          content:
+            application/xml:
+              schema: { type: string }
+  /rest/entry/mark:
+    post:
+      operationId: markEntry
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MarkRequest'
+      responses:
+        '200': { description: OK }
+  /rest/entry/markMultiple:
+    post:
+      operationId: markEntriesMultiple
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MultipleMarkRequest' }
+      responses:
+        '200': { description: OK }
+  /rest/entry/star:
+    post:
+      operationId: starEntry
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StarRequest' }
+      responses:
+        '200': { description: OK }
+  /rest/entry/tags:
+    get:
+      operationId: listTags
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { type: string }
+  /rest/entry/tag:
+    post:
+      operationId: tagEntry
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TagRequest' }
+      responses:
+        '200': { description: OK }
