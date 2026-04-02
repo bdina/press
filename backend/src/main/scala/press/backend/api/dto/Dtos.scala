@@ -106,3 +106,83 @@ final case class ProfileModificationRequest(
 )
 
 final case class RegistrationRequest(name: String, password: String, email: String)
+
+final case class Subscription(
+  id: Option[Long],
+  name: Option[String],
+  feedUrl: Option[String],
+  message: Option[String],
+  errorCount: Option[Int],
+  lastRefresh: Option[String],
+  lastForceRefresh: Option[String],
+  unread: Option[Int],
+  categoryId: Option[String],
+  position: Option[Int],
+  filter: Option[String]
+)
+
+final case class Category(
+  id: String,
+  name: String,
+  expanded: Boolean,
+  position: Option[Int],
+  parentId: Option[String],
+  parentName: Option[String],
+  children: List[Category],
+  feeds: List[Subscription]
+)
+
+final case class UnreadCount(id: Long, unreadCount: Int)
+
+final case class Entry(
+  id: String,
+  guid: Option[String],
+  title: Option[String],
+  url: Option[String],
+  read: Boolean,
+  starred: Boolean,
+  published: Option[Long],
+  updated: Option[Long],
+  tags: List[String],
+  content: Option[String],
+  author: Option[String],
+  feedName: Option[String],
+  feedUrl: Option[String],
+  feedId: Option[Long],
+  iconUrl: Option[String]
+)
+
+final case class Entries(
+  name: Option[String],
+  feedLink: Option[String],
+  message: Option[String],
+  errorCount: Option[Int],
+  offset: Int,
+  limit: Int,
+  hasMore: Boolean,
+  timestamp: Long,
+  ignoredReadStatus: Boolean,
+  entries: List[Entry]
+)
+
+final case class AddCategoryRequest(name: String, parentId: Option[String])
+
+final case class CategoryModificationRequest(
+  id: Long,
+  name: Option[String],
+  parentId: Option[String],
+  position: Option[Int]
+)
+
+final case class CollapseRequest(id: Long, collapse: Boolean)
+
+final case class MarkRequest(
+  id: String,
+  read: Option[Boolean],
+  olderThan: Option[Long],
+  insertedBefore: Option[Long],
+  keywords: Option[String],
+  excludedSubscriptions: Option[List[Long]]
+)
+
+final case class IdRequest(id: Long)

@@ -4,6 +4,7 @@ import org.apache.pekko.http.scaladsl.marshallers.sprayjson.SprayJsonSupport
 import press.backend.api.dto.*
 import spray.json.DefaultJsonProtocol
 import spray.json.DeserializationException
+import spray.json.JsArray
 import spray.json.JsBoolean
 import spray.json.JsNull
 import spray.json.JsNumber
@@ -147,3 +148,246 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
         "minimumPasswordLength" -> JsNumber(s.minimumPasswordLength),
         "pushNotificationsEnabled" -> JsBoolean(s.pushNotificationsEnabled)
       )
+
+  private def optStrField(o: Map[String, JsValue], k: String): Option[String] =
+    o.get(k).flatMap:
+      case JsNull => None
+      case JsString(s) => Some(s)
+      case _ => None
+
+  private def optLongField(o: Map[String, JsValue], k: String): Option[Long] =
+    o.get(k).flatMap:
+      case JsNull => None
+      case JsNumber(n) if n.isValidLong => Some(n.longValue)
+      case _ => None
+
+  private def optIntField(o: Map[String, JsValue], k: String): Option[Int] =
+    o.get(k).flatMap:
+      case JsNull => None
+      case JsNumber(n) if n.isValidInt => Some(n.intValue)
+      case _ => None
+
+  private def readSubscriptionJson(json: JsValue): Subscription =
+    val o = json.asJsObject.fields
+    Subscription(
+      id = optLongField(o, "id"),
+      name = optStrField(o, "name"),
+      feedUrl = optStrField(o, "feedUrl"),
+      message = optStrField(o, "message"),
+      errorCount = optIntField(o, "errorCount"),
+      lastRefresh = optStrField(o, "lastRefresh"),
+      lastForceRefresh = optStrField(o, "lastForceRefresh"),
+      unread = optIntField(o, "unread"),
+      categoryId = optStrField(o, "categoryId"),
+      position = optIntField(o, "position"),
+      filter = optStrField(o, "filter")
+    )
+
+  private def readCategoryJson(json: JsValue): Category =
+    val o = json.asJsObject.fields
+    val children = o.get("children") match
+      case Some(JsArray(elems)) => elems.toList.map(readCategoryJson)
+      case _ => Nil
+    val feeds = o.get("feeds") match
+      case Some(JsArray(elems)) => elems.toList.map(readSubscriptionJson)
+      case _ => Nil
+    Category(
+      id = o.get("id").collect { case JsString(s) => s }.getOrElse(
+        throw DeserializationException("category id required")
+      ),
+      name = o.get("name").collect { case JsString(s) => s }.getOrElse(""),
+      expanded = o.get("expanded").collect { case JsBoolean(b) => b }.getOrElse(true),
+      position = optIntField(o, "position"),
+      parentId = optStrField(o, "parentId"),
+      parentName = optStrField(o, "parentName"),
+      children = children,
+      feeds = feeds
+    )
+
+  given RootJsonFormat[Subscription] with
+    def read(json: JsValue): Subscription =
+      readSubscriptionJson(json)
+
+    def write(s: Subscription): JsValue =
+      JsObject(
+        "id" -> s.id.map(JsNumber(_)).getOrElse(JsNull),
+        "name" -> s.name.map(JsString(_)).getOrElse(JsNull),
+        "feedUrl" -> s.feedUrl.map(JsString(_)).getOrElse(JsNull),
+        "message" -> s.message.map(JsString(_)).getOrElse(JsNull),
+        "errorCount" -> s.errorCount.map(JsNumber(_)).getOrElse(JsNull),
+        "lastRefresh" -> s.lastRefresh.map(JsString(_)).getOrElse(JsNull),
+        "lastForceRefresh" -> s.lastForceRefresh.map(JsString(_)).getOrElse(JsNull),
+        "unread" -> s.unread.map(JsNumber(_)).getOrElse(JsNull),
+        "categoryId" -> s.categoryId.map(JsString(_)).getOrElse(JsNull),
+        "position" -> s.position.map(JsNumber(_)).getOrElse(JsNull),
+        "filter" -> s.filter.map(JsString(_)).getOrElse(JsNull)
+      )
+
+  given RootJsonFormat[Category] with
+    private val subFmt = summon[RootJsonFormat[Subscription]]
+
+    def read(json: JsValue): Category =
+      readCategoryJson(json)
+
+    def write(c: Category): JsValue =
+      JsObject(
+        "id" -> JsString(c.id),
+        "name" -> JsString(c.name),
+        "expanded" -> JsBoolean(c.expanded),
+        "position" -> c.position.map(JsNumber(_)).getOrElse(JsNull),
+        "parentId" -> c.parentId.map(JsString(_)).getOrElse(JsNull),
+        "parentName" -> c.parentName.map(JsString(_)).getOrElse(JsNull),
+        "children" -> JsArray(c.children.map(write).toVector),
+        "feeds" -> JsArray(c.feeds.map(subFmt.write).toVector)
+      )
+
+  given RootJsonFormat[UnreadCount] = jsonFormat2(UnreadCount.apply)
+
+  private def readEntryJson(json: JsValue): Entry =
+    val o = json.asJsObject.fields
+    val tags = o.get("tags") match
+      case Some(JsArray(elems)) =>
+        elems.toList.flatMap:
+          case JsString(s) => Some(s)
+          case _ => None
+      case _ => Nil
+    Entry(
+      id = o.get("id").collect { case JsString(s) => s }.getOrElse(
+        throw DeserializationException("entry id required")
+      ),
+      guid = optStrField(o, "guid"),
+      title = optStrField(o, "title"),
+      url = optStrField(o, "url"),
+      read = o.get("read").collect { case JsBoolean(b) => b }.getOrElse(false),
+      starred = o.get("starred").collect { case JsBoolean(b) => b }.getOrElse(false),
+      published = optLongField(o, "published"),
+      updated = optLongField(o, "updated"),
+      tags = tags,
+      content = optStrField(o, "content"),
+      author = optStrField(o, "author"),
+      feedName = optStrField(o, "feedName"),
+      feedUrl = optStrField(o, "feedUrl"),
+      feedId = optLongField(o, "feedId"),
+      iconUrl = optStrField(o, "iconUrl")
+    )
+
+  private def readEntriesJson(json: JsValue): Entries =
+    val o = json.asJsObject.fields
+    val ent = o.get("entries") match
+      case Some(JsArray(elems)) => elems.toList.map(readEntryJson)
+      case _ => Nil
+    Entries(
+      name = optStrField(o, "name"),
+      feedLink = optStrField(o, "feedLink"),
+      message = optStrField(o, "message"),
+      errorCount = optIntField(o, "errorCount"),
+      offset = o.get("offset").collect { case JsNumber(n) if n.isValidInt => n.intValue }.getOrElse(0),
+      limit = o.get("limit").collect { case JsNumber(n) if n.isValidInt => n.intValue }.getOrElse(0),
+      hasMore = o.get("hasMore").collect { case JsBoolean(b) => b }.getOrElse(false),
+      timestamp =
+        o.get("timestamp").collect { case JsNumber(n) if n.isValidLong => n.longValue }.getOrElse(0L),
+      ignoredReadStatus =
+        o.get("ignoredReadStatus").collect { case JsBoolean(b) => b }.getOrElse(false),
+      entries = ent
+    )
+
+  given RootJsonFormat[Entry] with
+    def read(json: JsValue): Entry =
+      readEntryJson(json)
+
+    def write(e: Entry): JsValue =
+      JsObject(
+        "id" -> JsString(e.id),
+        "guid" -> e.guid.map(JsString(_)).getOrElse(JsNull),
+        "title" -> e.title.map(JsString(_)).getOrElse(JsNull),
+        "url" -> e.url.map(JsString(_)).getOrElse(JsNull),
+        "read" -> JsBoolean(e.read),
+        "starred" -> JsBoolean(e.starred),
+        "published" -> e.published.map(JsNumber(_)).getOrElse(JsNull),
+        "updated" -> e.updated.map(JsNumber(_)).getOrElse(JsNull),
+        "tags" -> JsArray(e.tags.map(JsString(_)).toVector),
+        "content" -> e.content.map(JsString(_)).getOrElse(JsNull),
+        "author" -> e.author.map(JsString(_)).getOrElse(JsNull),
+        "feedName" -> e.feedName.map(JsString(_)).getOrElse(JsNull),
+        "feedUrl" -> e.feedUrl.map(JsString(_)).getOrElse(JsNull),
+        "feedId" -> e.feedId.map(JsNumber(_)).getOrElse(JsNull),
+        "iconUrl" -> e.iconUrl.map(JsString(_)).getOrElse(JsNull)
+      )
+
+  given RootJsonFormat[Entries] with
+    def read(json: JsValue): Entries =
+      readEntriesJson(json)
+
+    def write(e: Entries): JsValue =
+      val entFmt = summon[RootJsonFormat[Entry]]
+      JsObject(
+        "name" -> e.name.map(JsString(_)).getOrElse(JsNull),
+        "feedLink" -> e.feedLink.map(JsString(_)).getOrElse(JsNull),
+        "message" -> e.message.map(JsString(_)).getOrElse(JsNull),
+        "errorCount" -> e.errorCount.map(JsNumber(_)).getOrElse(JsNull),
+        "offset" -> JsNumber(e.offset),
+        "limit" -> JsNumber(e.limit),
+        "hasMore" -> JsBoolean(e.hasMore),
+        "timestamp" -> JsNumber(e.timestamp),
+        "ignoredReadStatus" -> JsBoolean(e.ignoredReadStatus),
+        "entries" -> JsArray(e.entries.map(entFmt.write).toVector)
+      )
+
+  given RootJsonFormat[AddCategoryRequest] = jsonFormat2(AddCategoryRequest.apply)
+
+  given RootJsonFormat[CategoryModificationRequest] = jsonFormat4(CategoryModificationRequest.apply)
+
+  given RootJsonFormat[CollapseRequest] = jsonFormat2(CollapseRequest.apply)
+
+  given RootJsonFormat[MarkRequest] with
+    def read(json: JsValue): MarkRequest =
+      val o = json.asJsObject.fields
+      val id = o.get("id").collect { case JsString(s) => s }.getOrElse(
+        throw DeserializationException("id required")
+      )
+      val readOpt = o.get("read").flatMap:
+        case JsBoolean(b) => Some(b)
+        case JsNull => None
+        case _ => None
+      val olderThan = o.get("olderThan").collect { case JsNumber(n) if n.isValidLong => n.longValue }
+      val insertedBefore = o.get("insertedBefore").collect { case JsNumber(n) if n.isValidLong => n.longValue }
+      val keywords = o.get("keywords").collect { case JsString(s) => s }
+      val excl = o.get("excludedSubscriptions").collect:
+        case JsArray(elems) =>
+          elems.toList.flatMap:
+            case JsNumber(n) if n.isValidLong => Some(n.longValue)
+            case _ => None
+      MarkRequest(id, readOpt, olderThan, insertedBefore, keywords, excl)
+
+    def write(m: MarkRequest): JsValue =
+      JsObject(
+        "id" -> JsString(m.id),
+        "read" -> m.read.map(JsBoolean(_)).getOrElse(JsNull),
+        "olderThan" -> m.olderThan.map(JsNumber(_)).getOrElse(JsNull),
+        "insertedBefore" -> m.insertedBefore.map(JsNumber(_)).getOrElse(JsNull),
+        "keywords" -> m.keywords.map(JsString(_)).getOrElse(JsNull),
+        "excludedSubscriptions" -> m.excludedSubscriptions
+          .map(xs => JsArray(xs.map(JsNumber(_)).toVector))
+          .getOrElse(JsNull)
+      )
+
+  given RootJsonFormat[IdRequest] = jsonFormat1(IdRequest.apply)
+
+  given RootJsonFormat[List[UnreadCount]] with
+    private val ucFmt = summon[RootJsonFormat[UnreadCount]]
+
+    def write(xs: List[UnreadCount]): JsValue =
+      JsArray(xs.map(ucFmt.write).toVector)
+
+    def read(json: JsValue): List[UnreadCount] =
+      json match
+        case JsArray(elems) => elems.toList.map(ucFmt.read)
+        case _ => throw DeserializationException("array of UnreadCount expected")
+
+  given RootJsonFormat[Long] with
+    def write(n: Long): JsValue = JsNumber(n)
+
+    def read(json: JsValue): Long =
+      json match
+        case JsNumber(n) if n.isValidLong => n.longValue
+        case _ => throw DeserializationException("Long expected")
