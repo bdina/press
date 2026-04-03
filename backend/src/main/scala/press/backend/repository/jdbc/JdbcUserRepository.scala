@@ -148,6 +148,85 @@ object JdbcUserRepository:
       Using.resource(st.executeQuery()): rs =>
         rs.next()
 
+  def nameTakenByOther(c: Connection, name: String, exceptUserId: Long): Boolean =
+    findByName(c, name.trim).exists(_.id != exceptUserId)
+
+  def countAdminUsers(c: Connection): Long =
+    Using.resource(c.createStatement()): st =>
+      Using.resource(st.executeQuery("SELECT COUNT(*) FROM user_role WHERE role = 'ADMIN'")): rs =>
+        rs.next()
+        rs.getLong(1)
+
+  def listAllUserModels(c: Connection): List[UserModel] =
+    Using.resource(c.createStatement()): st =>
+      Using.resource(
+        st.executeQuery(
+          """SELECT u.id, u.name, u.email, u.disabled, u.api_key, u.last_force_refresh, u.created, u.last_login,
+            |EXISTS (SELECT 1 FROM user_role r WHERE r.user_id = u.id AND r.role = 'ADMIN') AS admin_flag
+            |FROM press_user u ORDER BY u.id""".stripMargin
+        )
+      ): rs =>
+        val b = List.newBuilder[UserModel]
+        while rs.next() do
+          b += UserModel(
+            id = rs.getLong(1),
+            name = rs.getString(2),
+            email = Option(rs.getString(3)).filter(_.nonEmpty),
+            enabled = !rs.getBoolean(4),
+            apiKey = Option(rs.getString(5)).filter(_.nonEmpty),
+            lastForceRefresh = Option(rs.getTimestamp(6)).map(tsIso),
+            admin = rs.getBoolean(9),
+            created = Option(rs.getTimestamp(7)).map(tsIso),
+            lastLogin = Option(rs.getTimestamp(8)).map(tsIso)
+          )
+        b.result()
+
+  def updateUserIdentity(
+    c: Connection,
+    userId: Long,
+    name: String,
+    email: Option[String],
+    disabled: Boolean
+  ): Unit =
+    Using.resource(
+      c.prepareStatement("UPDATE press_user SET name = ?, email = ?, disabled = ? WHERE id = ?")
+    ): st =>
+      st.setString(1, name)
+      email match
+        case Some(e) => st.setString(2, e)
+        case None => st.setNull(2, Types.VARCHAR)
+      st.setBoolean(3, disabled)
+      st.setLong(4, userId)
+      (st.executeUpdate(): Unit)
+
+  def setUserAdmin(c: Connection, userId: Long, admin: Boolean): Unit =
+    if admin then
+      if !isAdmin(c, userId) then insertRole(c, userId, "ADMIN")
+    else
+      Using.resource(
+        c.prepareStatement("DELETE FROM user_role WHERE user_id = ? AND role = 'ADMIN'")
+      ): st =>
+        st.setLong(1, userId)
+        (st.executeUpdate(): Unit)
+
+  def deletePressUser(c: Connection, userId: Long): Boolean =
+    Using.resource(c.prepareStatement("DELETE FROM press_user WHERE id = ?")): st =>
+      st.setLong(1, userId)
+      st.executeUpdate() > 0
+
+  def adminMetricCounts(c: Connection): (Long, Long) =
+    val userCount =
+      Using.resource(c.createStatement()): st =>
+        Using.resource(st.executeQuery("SELECT COUNT(*) FROM press_user")): rs =>
+          rs.next()
+          rs.getLong(1)
+    val feedCount =
+      Using.resource(c.createStatement()): st =>
+        Using.resource(st.executeQuery("SELECT COUNT(*) FROM feed")): rs =>
+          rs.next()
+          rs.getLong(1)
+    (userCount, feedCount)
+
   private def readAuthRow(rs: java.sql.ResultSet): StoredUserAuth =
     StoredUserAuth(
       id = rs.getLong(1),

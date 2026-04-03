@@ -105,6 +105,17 @@ final case class ProfileModificationRequest(
   newApiKey: Option[Boolean] = None
 )
 
+final case class AdminSaveUserRequest(
+  id: Option[Long],
+  name: String,
+  email: Option[String],
+  password: Option[String],
+  enabled: Option[Boolean],
+  admin: Option[Boolean]
+)
+
+final case class AdminMetricsSnapshot(users: Long, feeds: Long)
+
 final case class RegistrationRequest(name: String, password: String, email: String)
 
 final case class Subscription(

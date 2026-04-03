@@ -11,8 +11,12 @@ then **`nativeImage`** Gradle task from `buildSrc` (`compiler.native-image` plug
 ## Build flow
 
 1. `./gradlew shadowJar` — fat jar with service descriptors merged.
-2. `./gradlew nativeImage` — invokes `native-image` with options from `NativeImageTask` (static/musl/cpu flags as in
-   tablo2hdhomerun **unless** PRESS needs dynamic libc for H2/JNI — validate on first green build).
+2. `./gradlew nativeImage` — invokes `native-image` with options from `NativeImageTask`. Default is **dynamic glibc**
+   (no `--static` / musl) so H2 and JNI behave reliably. For static musl (tablo2hdhomerun-style), run
+   `./gradlew nativeImage -Ppress.native.staticMusl=true` once you have validated it in your environment.
+
+Bundled Graal metadata: `backend/src/main/resources/META-INF/native-image/press.backend/` (`native-image.properties`,
+`reflect-config.json` for H2). Extend if the tracing agent reports missing reflection.
 
 ## Known risk areas
 
@@ -38,9 +42,9 @@ If build fails with missing reflection:
 
 ## CI suggestion
 
-- **PR**: JVM tests only.
-- **Main / tag**: optional job `nativeImage` with GraalVM for **JDK 25** (same major as the project toolchain; e.g.
-  GraalVM build matching `graalvm-dev`).
+- **PR**: JVM tests only (`.github/workflows/ci.yml` `test` job).
+- **Main / master push**: `native-image` job with `graalvm/setup-graalvm` (JDK 25 + `native-image` component); uploads
+  the `backend` executable from `backend/build/` (and JDK-produced `lib*.so` peers when using the default dynamic link).
 
 ## Docker
 

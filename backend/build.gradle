@@ -8,8 +8,6 @@ plugins {
 apply plugin: 'scala'
 apply plugin: 'application'
 
-version = '0.1.0-SNAPSHOT'
-
 dependencies {
   implementation project(':shared')
   implementation "org.scala-lang:scala3-library_${scalaMaj}:${scalaVer}"
@@ -42,9 +40,14 @@ tasks.named('run', JavaExec).configure {
   standardInput = System.in
 }
 
+def pressAppVersionForResources = version.toString()
+
 processResources {
   duplicatesStrategy = DuplicatesStrategy.INCLUDE
   dependsOn ':frontend:link'
+  filesMatching('application.conf') {
+    filter { String line -> line.replace('@press.app-version@', pressAppVersionForResources) }
+  }
   from("${project(':frontend').layout.buildDirectory.get()}/tmp/link/js") {
     into 'public/assets'
     rename { String n ->
@@ -118,11 +121,10 @@ nativeImage {
   minHeap = 128
   maxHeap = 256
   maxNew = 64
-  parameters = [
-    NativeImageTask.Option.STATIC,
-    NativeImageTask.Option.MUSL,
-    NativeImageTask.Option.CPU
-  ]
+  if (project.findProperty('press.native.staticMusl') == 'true')
+    parameters = [NativeImageTask.Option.STATIC, NativeImageTask.Option.MUSL, NativeImageTask.Option.CPU]
+  else
+    parameters = []
 }
 
 test {

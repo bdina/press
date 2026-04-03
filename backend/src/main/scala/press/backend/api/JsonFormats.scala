@@ -100,6 +100,50 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
 
   given RootJsonFormat[UserModel] = jsonFormat9(UserModel.apply)
 
+  given RootJsonFormat[List[UserModel]] with
+    private val um = summon[RootJsonFormat[UserModel]]
+    def write(xs: List[UserModel]): JsValue =
+      JsArray(xs.map(um.write).toVector)
+    def read(json: JsValue): List[UserModel] =
+      json match
+        case JsArray(elems) => elems.toList.map(um.read)
+        case _ => throw DeserializationException("Expected JSON array of users")
+
+  given RootJsonFormat[AdminMetricsSnapshot] = jsonFormat2(AdminMetricsSnapshot.apply)
+
+  given RootJsonFormat[AdminSaveUserRequest] with
+    def read(json: JsValue): AdminSaveUserRequest =
+      val o = json.asJsObject.fields
+      val n = o.get("name").collect { case JsString(s) => s }.getOrElse(
+        throw DeserializationException("name required")
+      )
+      val id = o.get("id").flatMap:
+        case JsNull => None
+        case JsNumber(num) if num.isValidLong => Some(num.longValue)
+        case _ => None
+      val email = o.get("email") match
+        case None => None
+        case Some(JsNull) => Some("")
+        case Some(JsString(s)) => Some(s)
+        case _ => None
+      val password = o.get("password").flatMap:
+        case JsNull => None
+        case JsString(s) => Some(s)
+        case _ => None
+      val enabled = o.get("enabled").collect { case JsBoolean(b) => b }
+      val admin = o.get("admin").collect { case JsBoolean(b) => b }
+      AdminSaveUserRequest(id, n, email, password, enabled, admin)
+
+    def write(r: AdminSaveUserRequest): JsValue =
+      JsObject(
+        "id" -> r.id.map(JsNumber(_)).getOrElse(JsNull),
+        "name" -> JsString(r.name),
+        "email" -> r.email.map(JsString(_)).getOrElse(JsNull),
+        "password" -> r.password.map(JsString(_)).getOrElse(JsNull),
+        "enabled" -> r.enabled.map(JsBoolean(_)).getOrElse(JsNull),
+        "admin" -> r.admin.map(JsBoolean(_)).getOrElse(JsNull)
+      )
+
   given RootJsonFormat[ProfileModificationRequest] with
     def read(json: JsValue): ProfileModificationRequest =
       val o = json.asJsObject.fields

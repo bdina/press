@@ -1,0 +1,15 @@
+[
+  {
+    "name": "org.h2.Driver",
+    "methods": [{ "name": "<init>", "parameterTypes": [] }]
+  },
+  {
+    "name": "org.h2.engine.Engine",
+    "allDeclaredConstructors": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "org.h2.util.JdbcUtils",
+    "allDeclaredMethods": true
+  }
+]

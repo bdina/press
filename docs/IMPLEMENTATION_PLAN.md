@@ -51,8 +51,8 @@ install Java or relying on a personal `~/bin/docker-build` copy; document any ne
 - [x] Root `settings.gradle` with `press`, `shared`, `backend`, `frontend`.
 - [x] Apply patterns from [tablo2hdhomerun](https://github.com/bdina/tablo2hdhomerun): Scala 3 compiler flags,
   `shadowJar`, `nativeImage` convention plugin in `buildSrc`, test logging.
-- [ ] `git-version` (or equivalent) for artifact version from git; backend still uses fixed `0.1.0-SNAPSHOT` in
-  `build.gradle`.
+- [x] `git-version` (or equivalent) for artifact version from git; `application.conf` `app-version` is substituted from
+  `project.version` at resource processing time.
 - [x] `shared`: cross `jvm-js` if DTOs are shared; otherwise JVM-only `shared` for MVP with hand-maintained parity to
   OpenAPI.
 - [x] `backend`: `application` plugin, main class, `mergeReferenceConf` task for Pekko if needed.
@@ -87,7 +87,7 @@ install Java or relying on a personal `~/bin/docker-build` copy; document any ne
 - [x] `POST /rest/user/initialSetup` when DB has zero users.
 - [x] Basic auth + optional API key verification directive.
 - [x] `GET/POST /rest/user/settings`, `GET/POST /rest/user/profile`, registration if enabled.
-- [ ] Admin user management per OpenAPI (minimal subset).
+- [x] Admin user management per OpenAPI (minimal subset).
 
 **Exit**: scripted login and settings round-trip test.
 
@@ -143,7 +143,7 @@ Minimum UX for MVP: multi-feed subscribe, list posts, mark read, toggle all vs u
 
 ## Phase 7 — Native image and hardening
 
-- [ ] Follow [NATIVE_IMAGE.md](NATIVE_IMAGE.md); shadow JAR + native binary CI.
+- [x] Follow [NATIVE_IMAGE.md](NATIVE_IMAGE.md); shadow JAR + native binary CI on `main`/`master` pushes.
 - [ ] Contract test: OpenAPI examples validated against running server (optional schemathesis or Dredd).
 
 **Exit**: documented build command and known limitations.

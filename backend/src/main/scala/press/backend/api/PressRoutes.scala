@@ -9,8 +9,10 @@ import org.apache.pekko.http.scaladsl.server.AuthenticationFailedRejection
 import org.apache.pekko.http.scaladsl.server.Directives.*
 import org.apache.pekko.http.scaladsl.server.RejectionHandler
 import org.apache.pekko.http.scaladsl.server.Route
+import org.apache.pekko.http.scaladsl.server.directives.SecurityDirectives.authorize
 import org.apache.pekko.stream.Materializer
 import org.apache.pekko.util.ByteString
+import press.backend.api.dto.AdminSaveUserRequest
 import press.backend.api.dto.AddCategoryRequest
 import press.backend.api.dto.ApiError
 import press.backend.api.dto.CategoryModificationRequest
@@ -30,6 +32,7 @@ import press.backend.api.dto.SubscribeRequest
 import press.backend.api.dto.TagRequest
 import press.backend.config.AppConfig
 import press.backend.repository.jdbc.JdbcUserRepository
+import press.backend.service.AdminUserService
 import press.backend.service.CategoryService
 import press.backend.service.EntryService
 import press.backend.service.FeedService
@@ -449,6 +452,52 @@ object PressRoutes:
                             case _ => StatusCodes.BadRequest
                           complete((sc, err))
               ),
+            pathPrefix("admin"):
+              authorize(auth.isAdmin):
+                concat(
+                  pathPrefix("user"):
+                    concat(
+                      post:
+                        path("save"):
+                          entity(as[AdminSaveUserRequest]): req =>
+                            onSuccess(Future(blocking(AdminUserService.save(ds, cfg, auth, req)))):
+                              case Right(id) => complete(id)
+                              case Left(err) =>
+                                val sc = err.code match
+                                  case Some("FORBIDDEN_ROLE") => StatusCodes.Forbidden
+                                  case Some("CONFLICT") => StatusCodes.Conflict
+                                  case Some("NOT_FOUND") => StatusCodes.NotFound
+                                  case _ => StatusCodes.BadRequest
+                                complete((sc, err)),
+                      get:
+                        path("get" / LongNumber): uid =>
+                          onSuccess(Future(blocking(AdminUserService.getUser(ds, uid)))):
+                            case Right(m) => complete(m)
+                            case Left(err) =>
+                              val sc = err.code match
+                                case Some("NOT_FOUND") => StatusCodes.NotFound
+                                case _ => StatusCodes.BadRequest
+                              complete((sc, err)),
+                      get:
+                        path("getAll"):
+                          import JsonFormats.given
+                          complete(blocking(AdminUserService.listUsers(ds))),
+                      post:
+                        path("delete"):
+                          entity(as[IdRequest]): req =>
+                            onSuccess(Future(blocking(AdminUserService.deleteUser(ds, auth, req.id)))):
+                              case Right(_) => complete(StatusCodes.OK)
+                              case Left(err) =>
+                                val sc = err.code match
+                                  case Some("FORBIDDEN_ROLE") => StatusCodes.Forbidden
+                                  case Some("NOT_FOUND") => StatusCodes.NotFound
+                                  case _ => StatusCodes.BadRequest
+                                complete((sc, err))
+                    ),
+                  get:
+                    path("metrics"):
+                      complete(blocking(AdminUserService.metrics(ds)))
+                ),
             pathPrefix("user"):
               concat(
                 path("settings"):

@@ -1,0 +1,96 @@
+package press.backend
+
+import com.typesafe.config.ConfigFactory
+import org.apache.pekko.http.scaladsl.model.ContentTypes
+import org.apache.pekko.http.scaladsl.model.HttpEntity
+import org.apache.pekko.http.scaladsl.model.StatusCodes
+import org.apache.pekko.http.scaladsl.model.headers.BasicHttpCredentials
+import org.apache.pekko.http.scaladsl.server.Route
+import org.apache.pekko.http.scaladsl.testkit.ScalatestRouteTest
+import org.junit.runner.RunWith
+import org.scalatest.funsuite.AnyFunSuite
+import org.scalatest.matchers.should.Matchers
+import org.scalatestplus.junit.JUnitRunner
+import press.backend.api.JsonFormats.given
+import press.backend.api.PressRoutes
+import press.backend.api.dto.AdminMetricsSnapshot
+import press.backend.api.dto.UserModel
+import press.backend.config.AppConfig
+import press.backend.db.DataSourceBuilder
+import press.backend.db.SchemaMigrationRunner
+import spray.json.*
+
+@RunWith(classOf[JUnitRunner])
+final class AdminUserRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
+
+  private def routeWithDs(memName: String): (Route, javax.sql.DataSource) =
+    val cfg = AppConfig(
+      ConfigFactory
+        .parseString(s"""press {
+        http.host = "127.0.0.1"
+        http.port = 0
+        jdbc.url = "jdbc:h2:mem:${memName};DB_CLOSE_DELAY=-1"
+        jdbc.user = sa
+        jdbc.password = ""
+        allow-registrations = true
+        image-proxy-enabled = false
+        demo-account-enabled = false
+        app-version = "test"
+        }""")
+        .resolve()
+    )
+    val ds = DataSourceBuilder.build(cfg)
+    SchemaMigrationRunner.run(ds)
+    given org.apache.pekko.actor.ActorSystem = system
+    given scala.concurrent.ExecutionContext = system.dispatcher
+    (PressRoutes.build(ds, cfg), ds)
+
+  test("admin user routes require admin; save, get, getAll, delete, metrics"):
+    val (route, _) = routeWithDs("press_admin_routes")
+    Post(
+      "/rest/user/initialSetup",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"admin","password":"secret12","email":"a@b.c"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    Post(
+      "/rest/user/register",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"plain","password":"secret12","email":"p@b.c"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    val plainCreds = BasicHttpCredentials("plain", "secret12")
+    Get("/rest/admin/user/getAll") ~> addCredentials(plainCreds) ~> route ~> check:
+      status shouldBe StatusCodes.Forbidden
+    val adminCreds = BasicHttpCredentials("admin", "secret12")
+    Get("/rest/admin/user/getAll") ~> addCredentials(adminCreds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      val arr = responseAs[String].parseJson.asInstanceOf[JsArray]
+      arr.elements.size shouldBe 2
+    var bobId = 0L
+    Post(
+      "/rest/admin/user/save",
+      HttpEntity(
+        ContentTypes.`application/json`,
+        """{"name":"bob","password":"secret12","email":"bob@b.c","enabled":true,"admin":false}"""
+      )
+    ) ~> addCredentials(adminCreds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      bobId = responseAs[Long]
+    Get(s"/rest/admin/user/get/$bobId") ~> addCredentials(adminCreds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      responseAs[UserModel].name shouldBe "bob"
+    Get("/rest/admin/metrics") ~> addCredentials(adminCreds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      responseAs[AdminMetricsSnapshot].users should be >= 3L
+    Post(
+      "/rest/admin/user/save",
+      HttpEntity(
+        ContentTypes.`application/json`,
+        """{"id":1,"name":"admin","email":"a@b.c","enabled":true,"admin":false}"""
+      )
+    ) ~> addCredentials(adminCreds) ~> route ~> check:
+      status shouldBe StatusCodes.Forbidden
+    Post(
+      "/rest/admin/user/delete",
+      HttpEntity(ContentTypes.`application/json`, s"""{"id":$bobId}""")
+    ) ~> addCredentials(adminCreds) ~> route ~> check:
+      status shouldBe StatusCodes.OK

@@ -1,3 +1,21 @@
+def pressGitVersion = {
+  try {
+    def proc = ['git', 'describe', '--tags', '--always', '--dirty=-dirty'].execute(null, rootDir)
+    proc.waitFor()
+    if (proc.exitValue() != 0)
+      return null
+    def t = proc.text?.trim()
+    return (t != null && !t.isEmpty()) ? t : null
+  } catch (Throwable ignored) {
+    return null
+  }
+}()
+
+allprojects {
+  group = 'press'
+  version = pressGitVersion ?: '0.1.0-SNAPSHOT'
+}
+
 subprojects {
   repositories {
     mavenCentral()
