@@ -5,6 +5,13 @@ import java.sql.Timestamp
 import java.time.Instant
 import scala.util.Using
 
+final case class SubscribedFeedRow(
+  id: Long,
+  rssUrl: String,
+  errorCount: Int,
+  lastRefresh: Option[Instant]
+)
+
 object JdbcFeedRepository:
   def findIdByRssUrl(c: Connection, rssUrl: String): Option[Long] =
     Using.resource(c.prepareStatement("SELECT id FROM feed WHERE rss_url = ?")): st =>
@@ -45,10 +52,31 @@ object JdbcFeedRepository:
       st.executeUpdate()
       ()
 
+  def listSubscribedFeeds(c: Connection): Seq[SubscribedFeedRow] =
+    Using.resource(
+      c.prepareStatement(
+        """SELECT f.id, f.rss_url, f.error_count, f.last_refresh
+          |FROM feed f
+          |WHERE EXISTS (SELECT 1 FROM feed_subscription fs WHERE fs.feed_id = f.id)""".stripMargin
+      )
+    ): st =>
+      Using.resource(st.executeQuery()): rs =>
+        val b = Seq.newBuilder[SubscribedFeedRow]
+        while rs.next() do
+          val lr =
+            Option(rs.getTimestamp(4)).map(ts => ts.toInstant)
+          b += SubscribedFeedRow(
+            id = rs.getLong(1),
+            rssUrl = rs.getString(2),
+            errorCount = rs.getInt(3),
+            lastRefresh = lr
+          )
+        b.result()
+
   def recordFetchFailure(c: Connection, feedId: Long, message: String): Unit =
     Using.resource(
       c.prepareStatement(
-        """UPDATE feed SET message = ?, error_count = error_count + 1
+        """UPDATE feed SET message = ?, error_count = error_count + 1, last_refresh = CURRENT_TIMESTAMP
           |WHERE id = ?""".stripMargin
       )
     ): st =>

@@ -170,30 +170,33 @@ object FeedService:
           )
           Right(RssXmlBuilder.build(sub.title, Some(sub.rssUrl), rows))
 
+  def refreshSingleFeed(ds: DataSource, feedId: Long, rssUrl: String): Unit =
+    RssHttpFetch.fetch(rssUrl) match
+      case Left(msg) =>
+        Using.resource(ds.getConnection): c =>
+          JdbcFeedRepository.recordFetchFailure(c, feedId, msg)
+      case Right(bytes) =>
+        RssParser.parse(bytes) match
+          case Left(msg) =>
+            Using.resource(ds.getConnection): c =>
+              JdbcFeedRepository.recordFetchFailure(c, feedId, msg)
+          case Right((ft, fl, items)) =>
+            Using.resource(ds.getConnection): c =>
+              c.setAutoCommit(false)
+              try
+                JdbcFeedRepository.updateAfterSuccessfulFetch(c, feedId, ft, fl, Instant.now())
+                JdbcFeedEntryRepository.upsertFeedItems(c, feedId, items)
+                c.commit()
+              catch
+                case e: Exception =>
+                  c.rollback()
+                  throw e
+
   def refreshAll(ds: DataSource, auth: AuthUser): Either[ApiError, Unit] =
     val subs =
       Using.resource(ds.getConnection)(c => JdbcFeedSubscriptionRepository.listByUser(c, auth.userId))
     subs.foreach: sub =>
-      RssHttpFetch.fetch(sub.rssUrl) match
-        case Left(msg) =>
-          Using.resource(ds.getConnection): c =>
-            JdbcFeedRepository.recordFetchFailure(c, sub.feedId, msg)
-        case Right(bytes) =>
-          RssParser.parse(bytes) match
-            case Left(msg) =>
-              Using.resource(ds.getConnection): c =>
-                JdbcFeedRepository.recordFetchFailure(c, sub.feedId, msg)
-            case Right((ft, fl, items)) =>
-              Using.resource(ds.getConnection): c =>
-                c.setAutoCommit(false)
-                try
-                  JdbcFeedRepository.updateAfterSuccessfulFetch(c, sub.feedId, ft, fl, Instant.now())
-                  JdbcFeedEntryRepository.upsertFeedItems(c, sub.feedId, items)
-                  c.commit()
-                catch
-                  case e: Exception =>
-                    c.rollback()
-                    throw e
+      refreshSingleFeed(ds, sub.feedId, sub.rssUrl)
     Right(())
 
   def markFeed(ds: DataSource, auth: AuthUser, req: MarkRequest): Either[ApiError, Unit] =

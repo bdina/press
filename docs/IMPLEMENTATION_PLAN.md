@@ -109,11 +109,15 @@ install Java or relying on a personal `~/bin/docker-build` copy; document any ne
 
 ## Phase 5 — Feed refresh engine
 
-- [ ] Scheduler: periodic refresh with backoff on errors.
-- [ ] Streamed or batched fetch with per-host rate limits using Pekko Streams.
-- [ ] Persist `last_refresh`, `error_count`, last error message on `feed`.
+- [x] Scheduler: periodic refresh with backoff on errors (`FeedRefreshScheduler`, `press.refresh` in
+  `application.conf`).
+- [x] Streamed or batched fetch with per-host rate limits using Pekko Streams (`groupBy` host + `throttle` per
+  substream, `mapAsyncUnordered` parallelism).
+- [x] Persist `last_refresh`, `error_count`, last error message on `feed` (failures now bump `last_refresh` so backoff
+  uses time since last attempt).
 
-**Exit**: integration test waits for new items after mock feed body swap (Awaitility-style).
+**Exit**: integration test waits for new items after mock feed body swap (`FeedRefreshSchedulerSpec`, ScalaTest
+`eventually`).
 
 ## Phase 6 — Scala.js frontend MVP
 
