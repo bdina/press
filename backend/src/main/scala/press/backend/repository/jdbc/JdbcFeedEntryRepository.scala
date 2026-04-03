@@ -414,3 +414,137 @@ object JdbcFeedEntryRepository:
       runInsert()
       runUpdate()
     else runUpdate()
+
+  def findEntryIdByStatusId(c: Connection, userId: Long, statusId: Long): Option[Long] =
+    Using.resource(
+      c.prepareStatement(
+        "SELECT entry_id FROM feed_entry_status WHERE id = ? AND user_id = ?"
+      )
+    ): st =>
+      st.setLong(1, statusId)
+      st.setLong(2, userId)
+      Using.resource(st.executeQuery()): rs =>
+        if rs.next() then Some(rs.getLong(1)) else None
+
+  def entryVisibleToUser(c: Connection, userId: Long, entryId: Long): Boolean =
+    Using.resource(
+      c.prepareStatement(
+        """SELECT 1 FROM feed_entry fe
+          |JOIN feed_subscription fs ON fs.feed_id = fe.feed_id AND fs.user_id = ?
+          |WHERE fe.id = ?""".stripMargin
+      )
+    ): st =>
+      st.setLong(1, userId)
+      st.setLong(2, entryId)
+      Using.resource(st.executeQuery()): rs =>
+        rs.next()
+
+  def setStarredByStatusId(
+      c: Connection,
+      userId: Long,
+      subscriptionId: Long,
+      statusId: Long,
+      starred: Boolean
+  ): Boolean =
+    Using.resource(
+      c.prepareStatement(
+        """UPDATE feed_entry_status SET starred = ?
+          |WHERE id = ? AND user_id = ? AND subscription_id = ?""".stripMargin
+      )
+    ): st =>
+      st.setBoolean(1, starred)
+      st.setLong(2, statusId)
+      st.setLong(3, userId)
+      st.setLong(4, subscriptionId)
+      st.executeUpdate() > 0
+
+  def setStarredForUserSubEntry(
+      c: Connection,
+      userId: Long,
+      subscriptionId: Long,
+      entryId: Long,
+      starred: Boolean
+  ): Boolean =
+    val ok = Using.resource(
+      c.prepareStatement(
+        """SELECT 1 FROM feed_subscription fs
+          |JOIN feed_entry fe ON fe.feed_id = fs.feed_id
+          |WHERE fs.id = ? AND fs.user_id = ? AND fe.id = ?""".stripMargin
+      )
+    ): st =>
+      st.setLong(1, subscriptionId)
+      st.setLong(2, userId)
+      st.setLong(3, entryId)
+      Using.resource(st.executeQuery()): rs =>
+        rs.next()
+    if !ok then return false
+    val existing = Using.resource(
+      c.prepareStatement(
+        """SELECT id FROM feed_entry_status
+          |WHERE user_id = ? AND subscription_id = ? AND entry_id = ?""".stripMargin
+      )
+    ): st =>
+      st.setLong(1, userId)
+      st.setLong(2, subscriptionId)
+      st.setLong(3, entryId)
+      Using.resource(st.executeQuery()): rs =>
+        if rs.next() then Some(rs.getLong(1)) else None
+    existing match
+      case Some(sid) =>
+        Using.resource(
+          c.prepareStatement("UPDATE feed_entry_status SET starred = ? WHERE id = ?")
+        ): st =>
+          st.setBoolean(1, starred)
+          st.setLong(2, sid)
+          st.executeUpdate() > 0
+      case None =>
+        Using.resource(
+          c.prepareStatement(
+            """INSERT INTO feed_entry_status (user_id, subscription_id, entry_id, is_read, starred)
+              |VALUES (?, ?, ?, FALSE, ?)""".stripMargin
+          )
+        ): st =>
+          st.setLong(1, userId)
+          st.setLong(2, subscriptionId)
+          st.setLong(3, entryId)
+          st.setBoolean(4, starred)
+          st.executeUpdate()
+          ()
+        true
+
+  def deleteTagsForUserEntry(c: Connection, userId: Long, entryId: Long): Unit =
+    Using.resource(
+      c.prepareStatement("DELETE FROM feed_entry_tag WHERE user_id = ? AND entry_id = ?")
+    ): st =>
+      st.setLong(1, userId)
+      st.setLong(2, entryId)
+      st.executeUpdate()
+      ()
+
+  def replaceTagsForUserEntry(c: Connection, userId: Long, entryId: Long, tags: Seq[String]): Unit =
+    deleteTagsForUserEntry(c, userId, entryId)
+    tags.foreach: t =>
+      val s = t.trim
+      if s.nonEmpty then
+        Using.resource(
+          c.prepareStatement(
+            "INSERT INTO feed_entry_tag (user_id, entry_id, tag) VALUES (?, ?, ?)"
+          )
+        ): st =>
+          st.setLong(1, userId)
+          st.setLong(2, entryId)
+          st.setString(3, s)
+          st.executeUpdate()
+          ()
+
+  def listDistinctTagsForUser(c: Connection, userId: Long): List[String] =
+    Using.resource(
+      c.prepareStatement(
+        "SELECT DISTINCT tag FROM feed_entry_tag WHERE user_id = ? ORDER BY LOWER(tag)"
+      )
+    ): st =>
+      st.setLong(1, userId)
+      Using.resource(st.executeQuery()): rs =>
+        val b = List.newBuilder[String]
+        while rs.next() do b += rs.getString(1)
+        b.result()

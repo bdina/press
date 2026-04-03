@@ -6,6 +6,7 @@ import press.backend.repository.jdbc.JdbcFeedCategoryRepository
 import press.backend.repository.jdbc.JdbcFeedCategoryRepository.CategoryRow
 import press.backend.repository.jdbc.JdbcFeedEntryRepository
 import press.backend.repository.jdbc.JdbcFeedEntryRepository.EntryScope
+import press.backend.feed.RssXmlBuilder
 import press.backend.repository.jdbc.JdbcFeedSubscriptionRepository
 import javax.sql.DataSource
 import scala.util.Using
@@ -133,6 +134,56 @@ object CategoryService:
               entries = rows
             )
           )
+
+  def entriesAsRssXml(
+      ds: DataSource,
+      auth: AuthUser,
+      idParam: Option[String],
+      readType: Option[String],
+      newerThan: Option[Long],
+      offset: Int,
+      limit: Int,
+      order: Option[String],
+      keywords: Option[String],
+      excludedSubscriptionIds: Option[String],
+      tag: Option[String]
+  ): Either[ApiError, String] =
+    val id = idParam.getOrElse("all").trim
+    val rt = readType.getOrElse("ALL").trim
+    val ord = order.getOrElse("DESC").trim
+    val lim = limit.min(MaxLimit).max(1)
+    val off = offset.max(0)
+    val excl = parseExcludedLongList(excludedSubscriptionIds)
+    Using.resource(ds.getConnection): c =>
+      resolveEntryScope(c, auth.userId, id) match
+        case Left(err) => Left(err)
+        case Right(sc) =>
+          val (rows, _) = JdbcFeedEntryRepository.listEntries(
+            c,
+            auth.userId,
+            sc,
+            rt,
+            newerThan,
+            off,
+            lim + 1,
+            ord,
+            keywords,
+            excl,
+            tag
+          )
+          val chTitle =
+            id match
+              case "all" => "All articles"
+              case "starred" => "Starred"
+              case s =>
+                s.toLongOption match
+                  case Some(cid) =>
+                    JdbcFeedCategoryRepository
+                      .findByIdForUser(c, auth.userId, cid)
+                      .map(_.name)
+                      .getOrElse("Articles")
+                  case None => "Articles"
+          Right(RssXmlBuilder.build(chTitle, None, rows))
 
   def mark(ds: DataSource, auth: AuthUser, req: MarkRequest): Either[ApiError, Unit] =
     val read = req.read.getOrElse(true)

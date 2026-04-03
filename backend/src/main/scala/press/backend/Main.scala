@@ -2,6 +2,7 @@ package press.backend
 
 import org.apache.pekko.actor.ActorSystem
 import org.apache.pekko.http.scaladsl.Http
+import org.apache.pekko.stream.Materializer
 import com.typesafe.config.ConfigFactory
 import press.backend.api.PressRoutes
 import press.backend.config.AppConfig
@@ -18,6 +19,7 @@ object Main:
     SchemaMigrationRunner.run(ds)
     given system: ActorSystem = ActorSystem("press")
     given ExecutionContextExecutor = system.dispatcher
+    given Materializer = Materializer(system)
     val route = PressRoutes.build(ds, cfg)
     val binding =
       Await.result(Http().newServerAt(cfg.httpHost, cfg.httpPort).bind(route), 60.seconds)

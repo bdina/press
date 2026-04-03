@@ -4,6 +4,7 @@ import press.backend.api.AuthUser
 import press.backend.api.dto.*
 import press.backend.feed.RssHttpFetch
 import press.backend.feed.RssParser
+import press.backend.feed.RssXmlBuilder
 import press.backend.repository.jdbc.JdbcFeedCategoryRepository
 import press.backend.repository.jdbc.JdbcFeedEntryRepository
 import press.backend.repository.jdbc.JdbcFeedEntryRepository.EntryScope
@@ -134,6 +135,66 @@ object FeedService:
               entries = rows
             )
           )
+
+  def entriesAsRssXml(
+      ds: DataSource,
+      auth: AuthUser,
+      subscriptionId: Long,
+      readType: Option[String],
+      newerThan: Option[Long],
+      offset: Int,
+      limit: Int,
+      order: Option[String],
+      keywords: Option[String]
+  ): Either[ApiError, String] =
+    val rt = readType.getOrElse("ALL").trim
+    val ord = order.getOrElse("DESC").trim
+    val lim = limit.min(MaxLimit).max(1)
+    val off = offset.max(0)
+    Using.resource(ds.getConnection): c =>
+      JdbcFeedSubscriptionRepository.findByIdForUser(c, auth.userId, subscriptionId) match
+        case None => Left(ApiError("subscription not found", Some("NOT_FOUND")))
+        case Some(sub) =>
+          val (rows, _) = JdbcFeedEntryRepository.listEntries(
+            c,
+            auth.userId,
+            EntryScope.Category(List(subscriptionId)),
+            rt,
+            newerThan,
+            off,
+            lim + 1,
+            ord,
+            keywords,
+            None,
+            None
+          )
+          Right(RssXmlBuilder.build(sub.title, Some(sub.rssUrl), rows))
+
+  def refreshAll(ds: DataSource, auth: AuthUser): Either[ApiError, Unit] =
+    val subs =
+      Using.resource(ds.getConnection)(c => JdbcFeedSubscriptionRepository.listByUser(c, auth.userId))
+    subs.foreach: sub =>
+      RssHttpFetch.fetch(sub.rssUrl) match
+        case Left(msg) =>
+          Using.resource(ds.getConnection): c =>
+            JdbcFeedRepository.recordFetchFailure(c, sub.feedId, msg)
+        case Right(bytes) =>
+          RssParser.parse(bytes) match
+            case Left(msg) =>
+              Using.resource(ds.getConnection): c =>
+                JdbcFeedRepository.recordFetchFailure(c, sub.feedId, msg)
+            case Right((ft, fl, items)) =>
+              Using.resource(ds.getConnection): c =>
+                c.setAutoCommit(false)
+                try
+                  JdbcFeedRepository.updateAfterSuccessfulFetch(c, sub.feedId, ft, fl, Instant.now())
+                  JdbcFeedEntryRepository.upsertFeedItems(c, sub.feedId, items)
+                  c.commit()
+                catch
+                  case e: Exception =>
+                    c.rollback()
+                    throw e
+    Right(())
 
   def markFeed(ds: DataSource, auth: AuthUser, req: MarkRequest): Either[ApiError, Unit] =
     req.id.trim.toLongOption match

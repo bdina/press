@@ -185,6 +185,14 @@ final case class MarkRequest(
   excludedSubscriptions: Option[List[Long]]
 )
 
+final case class EntryMarkItem(id: String, read: Boolean)
+
+final case class MultipleMarkRequest(requests: List[EntryMarkItem])
+
+final case class StarRequest(id: String, feedId: Long, starred: Boolean)
+
+final case class TagRequest(entryId: String, tags: List[String])
+
 final case class IdRequest(id: Long)
 
 final case class FeedInfoRequest(url: String)

@@ -4,7 +4,9 @@ import com.typesafe.config.ConfigFactory
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.apache.pekko.http.scaladsl.model.ContentTypes
+import org.apache.pekko.http.scaladsl.model.HttpCharsets
 import org.apache.pekko.http.scaladsl.model.HttpEntity
+import org.apache.pekko.http.scaladsl.model.MediaTypes
 import org.apache.pekko.http.scaladsl.model.StatusCodes
 import org.apache.pekko.http.scaladsl.model.headers.BasicHttpCredentials
 import org.apache.pekko.http.scaladsl.server.Route
@@ -24,6 +26,15 @@ import press.backend.db.DataSourceBuilder
 import press.backend.db.SchemaMigrationRunner
 
 import scala.io.Source
+import scala.concurrent.Await
+import scala.concurrent.duration.*
+import org.apache.pekko.http.scaladsl.marshalling.Marshal
+import org.apache.pekko.http.scaladsl.model.Multipart
+import org.apache.pekko.http.scaladsl.model.RequestEntity
+import press.backend.api.dto.Category
+import spray.json.JsArray
+import spray.json.JsString
+import spray.json.enrichString
 
 @RunWith(classOf[JUnitRunner])
 final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
@@ -232,4 +243,103 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
         val err = responseAs[ApiError]
         err.code shouldBe Some("FETCH_FAILED")
         err.error shouldBe "response appears to be HTML, not an RSS or Atom feed"
+    finally server.shutdown()
+
+  test("entriesAsFeed star tag markMultiple refreshAll export and opml import"):
+    val server = MockWebServer()
+    (0 until 6).foreach: _ =>
+      server.enqueue(
+        MockResponse()
+          .setBody(rssFixture)
+          .addHeader("Content-Type", "application/rss+xml; charset=utf-8")
+      )
+    server.start()
+    try
+      val feedUrl = server.url("/feed.xml").toString
+      val importUrl = server.url("/imported.xml").toString
+      val (route, _, _) = routeWithDs("press_phase4_misc")
+      Post(
+        "/rest/user/initialSetup",
+        HttpEntity(ContentTypes.`application/json`, """{"name":"opmlu","password":"secret12","email":"a@b.c"}""")
+      ) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      val creds = BasicHttpCredentials("opmlu", "secret12")
+      var subId = 0L
+      Post(
+        "/rest/feed/subscribe",
+        HttpEntity(
+          ContentTypes.`application/json`,
+          s"""{"title":"Primary","url":"$feedUrl"}"""
+        )
+      ) ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+        subId = responseAs[Long]
+      Get("/rest/category/entriesAsFeed?id=all&readType=ALL") ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+        val rss = responseAs[String]
+        rss should include("<rss")
+        rss should include("Hello Item")
+      Get(s"/rest/feed/entriesAsFeed?id=$subId") ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+        responseAs[String] should include("<rss")
+      var entryId = ""
+      Get(s"/rest/feed/entries?id=$subId") ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+        entryId = responseAs[Entries].entries.head.id
+      Post(
+        "/rest/entry/star",
+        HttpEntity(
+          ContentTypes.`application/json`,
+          s"""{"id":"$entryId","feedId":$subId,"starred":true}"""
+        )
+      ) ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      Post(
+        "/rest/entry/tag",
+        HttpEntity(
+          ContentTypes.`application/json`,
+          s"""{"entryId":"$entryId","tags":["alpha","beta"]}"""
+        )
+      ) ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      Get("/rest/entry/tags") ~> addCredentials(creds) ~> route ~> check:
+        val tagsJson = responseAs[String].parseJson
+        val tagList = tagsJson match
+          case ja: JsArray => ja.elements.collect { case JsString(s) => s }.toList
+          case _ => Nil
+        tagList should contain theSameElementsAs List("alpha", "beta")
+      Post(
+        "/rest/entry/markMultiple",
+        HttpEntity(
+          ContentTypes.`application/json`,
+          s"""{"requests":[{"id":"$entryId","read":true}]}"""
+        )
+      ) ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      Get("/rest/feed/refreshAll") ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      Get("/rest/feed/export") ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+        responseAs[String] should include("xmlUrl=")
+        responseAs[String] should include(feedUrl)
+      val opml =
+        s"""<?xml version="1.0" encoding="UTF-8"?>
+           |<opml version="1.0"><head/><body>
+           |  <outline text="Imp" xmlUrl="$importUrl" type="rss"/>
+           |</body></opml>""".stripMargin
+      val form = Multipart.FormData(
+        Multipart.FormData.BodyPart(
+          "file",
+          HttpEntity(MediaTypes.`application/xml`.toContentType(HttpCharsets.`UTF-8`), opml),
+          Map("filename" -> "i.opml")
+        )
+      )
+      val entity = Await.result(Marshal(form).to[RequestEntity], 5.seconds)
+      Post("/rest/feed/import").withEntity(entity) ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      Get("/rest/category/get") ~> addCredentials(creds) ~> route ~> check:
+        val tree = responseAs[Category]
+        val feedUrls =
+          tree.feeds.flatMap(_.feedUrl) ++ tree.children.flatMap(_.feeds.flatMap(_.feedUrl))
+        feedUrls should contain(importUrl)
     finally server.shutdown()

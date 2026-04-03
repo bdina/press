@@ -339,6 +339,14 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
 
   given RootJsonFormat[CollapseRequest] = jsonFormat2(CollapseRequest.apply)
 
+  given RootJsonFormat[EntryMarkItem] = jsonFormat2(EntryMarkItem.apply)
+
+  given RootJsonFormat[MultipleMarkRequest] = jsonFormat1(MultipleMarkRequest.apply)
+
+  given RootJsonFormat[StarRequest] = jsonFormat3(StarRequest.apply)
+
+  given RootJsonFormat[TagRequest] = jsonFormat2(TagRequest.apply)
+
   given RootJsonFormat[MarkRequest] with
     def read(json: JsValue): MarkRequest =
       val o = json.asJsObject.fields
@@ -423,7 +431,7 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
           m.autoMarkAsReadAfterDays.map(JsNumber(_)).getOrElse(JsNull)
       )
 
-  given RootJsonFormat[List[UnreadCount]] with
+  given unreadCountsListJsonFormat: RootJsonFormat[List[UnreadCount]] with
     private val ucFmt = summon[RootJsonFormat[UnreadCount]]
 
     def write(xs: List[UnreadCount]): JsValue =

@@ -1,10 +1,16 @@
 package press.backend.api
 
+import org.apache.pekko.http.scaladsl.model.ContentTypes
+import org.apache.pekko.http.scaladsl.model.HttpCharsets
+import org.apache.pekko.http.scaladsl.model.HttpEntity
+import org.apache.pekko.http.scaladsl.model.MediaTypes
 import org.apache.pekko.http.scaladsl.model.StatusCodes
 import org.apache.pekko.http.scaladsl.server.AuthenticationFailedRejection
 import org.apache.pekko.http.scaladsl.server.Directives.*
 import org.apache.pekko.http.scaladsl.server.RejectionHandler
 import org.apache.pekko.http.scaladsl.server.Route
+import org.apache.pekko.stream.Materializer
+import org.apache.pekko.util.ByteString
 import press.backend.api.dto.AddCategoryRequest
 import press.backend.api.dto.ApiError
 import press.backend.api.dto.CategoryModificationRequest
@@ -12,18 +18,22 @@ import press.backend.api.dto.CollapseRequest
 import press.backend.api.dto.IdRequest
 import press.backend.api.dto.InitialSetupRequest
 import press.backend.api.dto.MarkRequest
+import press.backend.api.dto.MultipleMarkRequest
 import press.backend.api.dto.FeedInfoRequest
 import press.backend.api.dto.FeedModificationRequest
 import press.backend.api.dto.ProfileModificationRequest
 import press.backend.api.dto.RegistrationRequest
 import press.backend.api.dto.ServerInfo
 import press.backend.api.dto.Settings
+import press.backend.api.dto.StarRequest
 import press.backend.api.dto.SubscribeRequest
+import press.backend.api.dto.TagRequest
 import press.backend.config.AppConfig
 import press.backend.repository.jdbc.JdbcUserRepository
 import press.backend.service.CategoryService
 import press.backend.service.EntryService
 import press.backend.service.FeedService
+import press.backend.service.OpmlService
 import press.backend.service.InitialSetupService
 import press.backend.service.RegistrationService
 import press.backend.service.UserProfileService
@@ -33,9 +43,11 @@ import scala.concurrent.ExecutionContext
 import scala.concurrent.Future
 import scala.concurrent.blocking
 import scala.util.Using
+import spray.json.JsArray
+import spray.json.JsString
 
 object PressRoutes:
-  def build(ds: DataSource, cfg: AppConfig)(using ExecutionContext): Route =
+  def build(ds: DataSource, cfg: AppConfig)(using ExecutionContext, Materializer): Route =
     import JsonFormats.given
     val authRejectionHandler =
       RejectionHandler
@@ -115,6 +127,50 @@ object PressRoutes:
                         )
                       ):
                         case Right(e) => complete(e)
+                        case Left(err) =>
+                          val sc = err.code match
+                            case Some("NOT_FOUND") => StatusCodes.NotFound
+                            case _ => StatusCodes.BadRequest
+                          complete((sc, err)),
+                get:
+                  path("entriesAsFeed"):
+                    parameters(
+                      "id",
+                      "readType".?,
+                      "newerThan".as[Long].?,
+                      "offset".as[Int].?(0),
+                      "limit".as[Int].?(20),
+                      "order".?,
+                      "keywords".?,
+                      "excludedSubscriptionIds".?,
+                      "tag".?
+                    ): (id, readType, newerThan, offset, limit, order, keywords, excl, tag) =>
+                      onSuccess(
+                        Future(
+                          blocking(
+                            CategoryService.entriesAsRssXml(
+                              ds,
+                              auth,
+                              Some(id),
+                              readType,
+                              newerThan,
+                              offset,
+                              limit,
+                              order,
+                              keywords,
+                              excl,
+                              tag
+                            )
+                          )
+                        )
+                      ):
+                        case Right(xml) =>
+                          complete(
+                            HttpEntity(
+                              MediaTypes.`application/xml`.toContentType(HttpCharsets.`UTF-8`),
+                              xml
+                            )
+                          )
                         case Left(err) =>
                           val sc = err.code match
                             case Some("NOT_FOUND") => StatusCodes.NotFound
@@ -247,6 +303,71 @@ object PressRoutes:
                                 case _ => StatusCodes.BadRequest
                               complete((sc, err)),
                 get:
+                  path("entriesAsFeed"):
+                    parameters(
+                      "id",
+                      "readType".?,
+                      "newerThan".as[Long].?,
+                      "offset".as[Int].?(0),
+                      "limit".as[Int].?(20),
+                      "order".?,
+                      "keywords".?
+                    ): (id, readType, newerThan, offset, limit, order, keywords) =>
+                      id.toLongOption match
+                        case None =>
+                          complete((StatusCodes.BadRequest, ApiError("invalid id", Some("BAD_REQUEST"))))
+                        case Some(subId) =>
+                          onSuccess(
+                            Future(
+                              blocking(
+                                FeedService.entriesAsRssXml(
+                                  ds,
+                                  auth,
+                                  subId,
+                                  readType,
+                                  newerThan,
+                                  offset,
+                                  limit,
+                                  order,
+                                  keywords
+                                )
+                              )
+                            )
+                          ):
+                            case Right(xml) =>
+                              complete(
+                                HttpEntity(
+                                  MediaTypes.`application/xml`.toContentType(HttpCharsets.`UTF-8`),
+                                  xml
+                                )
+                              )
+                            case Left(err) =>
+                              val sc = err.code match
+                                case Some("NOT_FOUND") => StatusCodes.NotFound
+                                case _ => StatusCodes.BadRequest
+                              complete((sc, err)),
+                get:
+                  path("refreshAll"):
+                    onSuccess(Future(blocking(FeedService.refreshAll(ds, auth)))):
+                      case Right(_) => complete(StatusCodes.OK)
+                      case Left(err) => complete((StatusCodes.BadRequest, err)),
+                get:
+                  path("export"):
+                    val xml = blocking(OpmlService.exportOpml(ds, auth))
+                    complete(
+                      HttpEntity(
+                        MediaTypes.`application/xml`.toContentType(HttpCharsets.`UTF-8`),
+                        xml
+                      )
+                    ),
+                post:
+                  path("import"):
+                    fileUpload("file"): (_, src) =>
+                      onSuccess(src.runFold(ByteString.empty)(_ ++ _)): bs =>
+                        onSuccess(Future(blocking(OpmlService.importOpml(ds, auth, bs.toArray)))):
+                          case Right(_) => complete(StatusCodes.OK)
+                          case Left(err) => complete((StatusCodes.BadRequest, err)),
+                get:
                   path("get" / Segment): raw =>
                     raw.toLongOption match
                       case None =>
@@ -286,6 +407,41 @@ object PressRoutes:
                   path("mark"):
                     entity(as[MarkRequest]): req =>
                       onSuccess(Future(blocking(EntryService.mark(ds, auth, req)))):
+                        case Right(_) => complete(StatusCodes.OK)
+                        case Left(err) =>
+                          val sc = err.code match
+                            case Some("NOT_FOUND") => StatusCodes.NotFound
+                            case _ => StatusCodes.BadRequest
+                          complete((sc, err)),
+                post:
+                  path("markMultiple"):
+                    entity(as[MultipleMarkRequest]): req =>
+                      onSuccess(Future(blocking(EntryService.markMultiple(ds, auth, req)))):
+                        case Right(_) => complete(StatusCodes.OK)
+                        case Left(err) =>
+                          val sc = err.code match
+                            case Some("NOT_FOUND") => StatusCodes.NotFound
+                            case _ => StatusCodes.BadRequest
+                          complete((sc, err)),
+                post:
+                  path("star"):
+                    entity(as[StarRequest]): req =>
+                      onSuccess(Future(blocking(EntryService.star(ds, auth, req)))):
+                        case Right(_) => complete(StatusCodes.OK)
+                        case Left(err) =>
+                          val sc = err.code match
+                            case Some("NOT_FOUND") => StatusCodes.NotFound
+                            case _ => StatusCodes.BadRequest
+                          complete((sc, err)),
+                get:
+                  path("tags"):
+                    onSuccess(Future(blocking(EntryService.listTags(ds, auth)))): tags =>
+                      val body = JsArray(tags.map(JsString(_)).toVector).compactPrint
+                      complete(HttpEntity(ContentTypes.`application/json`, body)),
+                post:
+                  path("tag"):
+                    entity(as[TagRequest]): req =>
+                      onSuccess(Future(blocking(EntryService.tag(ds, auth, req)))):
                         case Right(_) => complete(StatusCodes.OK)
                         case Left(err) =>
                           val sc = err.code match
