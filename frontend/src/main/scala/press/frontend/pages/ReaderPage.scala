@@ -70,6 +70,13 @@ object ReaderPage:
           creds match
             case None => ()
             case Some(c) =>
+              ApiClient.getJson("/rest/user/settings", Some(c)).onComplete:
+                case Success(Right(sv)) =>
+                  sv.obj.get("readingMode").collect { case Str(rm) if rm == "UNREAD" || rm == "ALL" => rm }.foreach:
+                    rm => ctx.hook3.setState.value(rm).runNow()
+                case Success(Left(msg)) if ApiClient.isHttpUnauthorized(msg) =>
+                  ctx.props.onLogout.runNow()
+                case _ => ()
               ApiClient.getJson("/rest/category/get", Some(c)).onComplete:
                 case Success(Right(v)) =>
                   ctx.hook1.setState.value(extractFeeds(v)).runNow()

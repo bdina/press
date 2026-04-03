@@ -48,13 +48,15 @@ install Java or relying on a personal `~/bin/docker-build` copy; document any ne
 
 ## Phase 0 — Gradle multi-module skeleton
 
-- [ ] Root `settings.gradle` with `press`, `shared`, `backend`, `frontend`.
-- [ ] Apply patterns from [tablo2hdhomerun](https://github.com/bdina/tablo2hdhomerun): Scala 3 compiler flags,
-  `shadowJar`, `nativeImage` convention plugin in `buildSrc`, `git-version`, test logging.
-- [ ] `shared`: cross `jvm-js` if DTOs are shared; otherwise JVM-only `shared` for MVP with hand-maintained parity to
+- [x] Root `settings.gradle` with `press`, `shared`, `backend`, `frontend`.
+- [x] Apply patterns from [tablo2hdhomerun](https://github.com/bdina/tablo2hdhomerun): Scala 3 compiler flags,
+  `shadowJar`, `nativeImage` convention plugin in `buildSrc`, test logging.
+- [ ] `git-version` (or equivalent) for artifact version from git; backend still uses fixed `0.1.0-SNAPSHOT` in
+  `build.gradle`.
+- [x] `shared`: cross `jvm-js` if DTOs are shared; otherwise JVM-only `shared` for MVP with hand-maintained parity to
   OpenAPI.
-- [ ] `backend`: `application` plugin, main class, `mergeReferenceConf` task for Pekko if needed.
-- [ ] `frontend`: Scala.js plugin (community Gradle plugin suitable for Scala 3), scalajs-react deps, fastLink JS for dev.
+- [x] `backend`: `application` plugin, main class, `mergeReferenceConf` task for Pekko if needed.
+- [x] `frontend`: Scala.js plugin (community Gradle plugin suitable for Scala 3), scalajs-react deps, fastLink JS for dev.
 
 **Pinned dependency coordinates** (bump only intentionally; mirror tablo2hdhomerun `build.gradle` ext block):
 
@@ -74,36 +76,36 @@ install Java or relying on a personal `~/bin/docker-build` copy; document any ne
 
 ## Phase 1 — Data and migrations
 
-- [ ] H2 JDBC URL default `jdbc:h2:./data/press` (document `MODE=PostgreSQL` only if you enable it for SQL portability).
-- [ ] Copy [db/V001__init.sql](db/V001__init.sql) to `backend/src/main/resources/db/migration/V001__init.sql` (same content).
-- [ ] Implement `SchemaMigrationRunner` plus `Jdbc*` repositories behind traits in `backend`.
+- [x] H2 JDBC URL default `jdbc:h2:./data/press` (document `MODE=PostgreSQL` only if you enable it for SQL portability).
+- [x] Copy [db/V001__init.sql](db/V001__init.sql) to `backend/src/main/resources/db/migration/V001__init.sql` (same content).
+- [x] Implement `SchemaMigrationRunner` plus `Jdbc*` repositories behind traits in `backend`.
 
 **Exit**: integration test creates schema, inserts fixture user in `press_user`, queries back.
 
 ## Phase 2 — Auth and user lifecycle
 
-- [ ] `POST /rest/user/initialSetup` when DB has zero users.
-- [ ] Basic auth + optional API key verification directive.
-- [ ] `GET/POST /rest/user/settings`, `GET/POST /rest/user/profile`, registration if enabled.
+- [x] `POST /rest/user/initialSetup` when DB has zero users.
+- [x] Basic auth + optional API key verification directive.
+- [x] `GET/POST /rest/user/settings`, `GET/POST /rest/user/profile`, registration if enabled.
 - [ ] Admin user management per OpenAPI (minimal subset).
 
 **Exit**: scripted login and settings round-trip test.
 
 ## Phase 3 — Categories and subscription tree
 
-- [ ] `GET /rest/category/get`, unread counts, collapse, add/delete/modify.
-- [ ] `GET /rest/category/entries` with `all`, numeric id, `starred`, paging, keywords, tag.
-- [ ] `POST /rest/category/mark`.
+- [x] `GET /rest/category/get`, unread counts, collapse, add/delete/modify.
+- [x] `GET /rest/category/entries` with `all`, numeric id, `starred`, paging, keywords, tag.
+- [x] `POST /rest/category/mark`.
 
 **Exit**: parity tests mirroring `CategoryIT` patterns from CommaFeed (see [TEST_STRATEGY.md](TEST_STRATEGY.md)).
 
 ## Phase 4 — Feeds and entries
 
-- [ ] `POST /rest/feed/fetch`, subscribe (**synchronous initial fetch** before response; see [ARCHITECTURE.md](ARCHITECTURE.md)),
+- [x] `POST /rest/feed/fetch`, subscribe (**synchronous initial fetch** before response; see [ARCHITECTURE.md](ARCHITECTURE.md)),
   unsubscribe, get, entries (`readType` **ALL** / **UNREAD**), mark, refreshAll, modify (MVP fields only).
-- [ ] `GET/POST` entry mark, star, tags.
-- [ ] OPML import/export.
-- [ ] RSS proxy endpoints `entriesAsFeed` / `category/entriesAsFeed` if in OpenAPI.
+- [x] `GET/POST` entry mark, star, tags.
+- [x] OPML import/export.
+- [x] RSS proxy endpoints `entriesAsFeed` / `category/entriesAsFeed` if in OpenAPI.
 
 **Exit**: `FeedIT`-style integration with MockWebServer feeding static `rss.xml`.
 
@@ -123,16 +125,19 @@ install Java or relying on a personal `~/bin/docker-build` copy; document any ne
 
 Minimum UX for MVP: multi-feed subscribe, list posts, mark read, toggle all vs unread.
 
-- [ ] **Routing** (e.g. `/#/login`, `/#/reader`, `/#/settings`): `Router.scala` + path definitions.
-- [ ] **ApiClient**: `fetch` with Basic auth header from stored credentials; base URL from config.
-- [ ] **Pages / components** (illustrative split):
+- [x] **Routing** (e.g. `/#/login`, `/#/reader`, `/#/settings`): `Router.scala` + path definitions; `hashchange` sync in
+  `AppRoot`.
+- [x] **ApiClient**: `fetch` with Basic auth header from stored credentials; base URL from config.
+- [x] **Pages / components** (illustrative split):
   - `LoginPage` → `initialSetup` or stored session; persists user + password for Basic (or token later).
   - `ReaderLayout` — sidebar `SubscriptionTree` (`GET /rest/category/get`) + main `EntryList`.
   - `EntryList` — calls `GET /rest/category/entries?id=all&readType=...` or per-feed `GET /rest/feed/entries`;
-    toggle `readType` **ALL** / **UNREAD** from UI (matches query param + user settings).
+    toggle `readType` **ALL** / **UNREAD** from UI (matches query param + user settings); initial filter from
+    `GET /rest/user/settings` `readingMode`.
   - `EntryRow` / `EntryDetail` — `POST /rest/entry/mark` with `read: true/false`.
-  - `AddFeedForm` — `POST /rest/feed/subscribe` with title + url.
-- [ ] **State**: start with React `useState` / props; add small global store only if drill props become painful.
+  - `AddFeedForm` — fetch then `POST /rest/feed/subscribe` with title + url.
+  - `SettingsPage` — `GET`/`POST /rest/user/settings` for default **readingMode** (ALL / UNREAD).
+- [x] **State**: start with React `useState` / props; add small global store only if drill props become painful.
 
 **Exit**: manual smoke: add two feeds, see items, mark one read, switch unread-only view.
 

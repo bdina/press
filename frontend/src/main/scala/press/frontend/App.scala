@@ -3,10 +3,14 @@ package press.frontend
 import japgolly.scalajs.react.callback.Callback
 import japgolly.scalajs.react.component.ScalaFn
 import japgolly.scalajs.react.vdom.html_<^.*
+import org.scalajs.dom
+import scala.scalajs.js
 import press.frontend.pages.LoginPage
 import press.frontend.pages.LoginProps
 import press.frontend.pages.ReaderPage
 import press.frontend.pages.ReaderProps
+import press.frontend.pages.SettingsPage
+import press.frontend.pages.SettingsProps
 import scala.scalajs.concurrent.JSExecutionContext.Implicits.queue
 import scala.util.Failure
 import scala.util.Success
@@ -54,6 +58,13 @@ object AppRoot:
             case Success(Left(_)) | Failure(_) => ()
         }
       }
+      .useEffectOnMountBy { ctx =>
+        Callback {
+          val onHashChange: js.Function1[dom.Event, Unit] =
+            (_: dom.Event) => ctx.hook1.setState(Router.current()).runNow()
+          dom.window.addEventListener("hashchange", onHashChange)
+        }
+      }
       .render: ctx =>
         val view = ctx.hook1.value
         val server = ctx.hook2.value
@@ -92,9 +103,17 @@ object AppRoot:
                     )
                   )
             case View.Settings =>
-              <.div(
-                ^.padding := "0.75rem",
-                <.p("Settings UI is not implemented yet; use the REST API or a generic client."),
-                <.button(^.onClick --> goReader, "Back to reader")
-              )
+              Session.load() match
+                case None =>
+                  <.div(
+                    <.p("Sign in required."),
+                    <.button(^.onClick --> goLogin, "Go to login")
+                  )
+                case Some(_) =>
+                  SettingsPage.component(
+                    SettingsProps(
+                      onBack = goReader,
+                      onUnauthorized = Callback(Session.clear()) >> goLogin
+                    )
+                  )
         )
