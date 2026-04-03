@@ -6,6 +6,7 @@ import press.backend.config.AppConfig
 import press.backend.repository.jdbc.JdbcUserRepository
 import press.backend.repository.jdbc.JdbcUserSettingsRepository
 import press.backend.security.Passwords
+import java.util.UUID
 import javax.sql.DataSource
 import scala.util.Using
 
@@ -31,6 +32,7 @@ object InitialSetupService:
           JdbcUserRepository.insertRole(c, id, "ADMIN")
           JdbcUserRepository.insertRole(c, id, "USER")
           JdbcUserSettingsRepository.insertDefaults(c, id)
+          JdbcUserRepository.setApiKey(c, id, Some(UUID.randomUUID.toString))
           c.commit()
           Right(())
       catch

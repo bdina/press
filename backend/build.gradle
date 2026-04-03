@@ -38,8 +38,19 @@ application {
   mainClass.set('press.backend.Main')
 }
 
+tasks.named('run', JavaExec).configure {
+  standardInput = System.in
+}
+
 processResources {
   duplicatesStrategy = DuplicatesStrategy.INCLUDE
+  dependsOn ':frontend:link'
+  from("${project(':frontend').layout.buildDirectory.get()}/tmp/link/js") {
+    into 'public/assets'
+    rename { String n ->
+      if (n.endsWith('.js') && !n.endsWith('.map')) 'press-frontend.js' else n
+    }
+  }
 }
 
 sourceSets {

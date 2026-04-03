@@ -1,7 +1,9 @@
 package press.backend.api
 
 import org.apache.pekko.http.scaladsl.model.StatusCodes
+import org.apache.pekko.http.scaladsl.server.AuthenticationFailedRejection
 import org.apache.pekko.http.scaladsl.server.Directives.*
+import org.apache.pekko.http.scaladsl.server.RejectionHandler
 import org.apache.pekko.http.scaladsl.server.Route
 import press.backend.api.dto.AddCategoryRequest
 import press.backend.api.dto.ApiError
@@ -35,8 +37,26 @@ import scala.util.Using
 object PressRoutes:
   def build(ds: DataSource, cfg: AppConfig)(using ExecutionContext): Route =
     import JsonFormats.given
-    pathPrefix("rest"):
+    val authRejectionHandler =
+      RejectionHandler
+        .newBuilder()
+        .handle:
+          case _: AuthenticationFailedRejection =>
+            complete(
+              (StatusCodes.Unauthorized, ApiError("missing or invalid credentials", Some("UNAUTHORIZED")))
+            )
+        .result()
+        .withFallback(RejectionHandler.default)
+    handleRejections(authRejectionHandler):
       concat(
+      pathPrefix("assets"):
+        get:
+          getFromResourceDirectory("public/assets"),
+      get:
+        pathEndOrSingleSlash:
+          getFromResource("public/index.html"),
+      pathPrefix("rest"):
+        concat(
         get:
           path("server" / "get"):
             val info = blocking:
@@ -300,6 +320,7 @@ object PressRoutes:
               )
           )
       )
+    )
 
   private def serverInfo(cfg: AppConfig, initialSetupRequired: Boolean) =
     ServerInfo(

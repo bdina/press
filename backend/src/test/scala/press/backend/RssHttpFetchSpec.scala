@@ -1,0 +1,111 @@
+package press.backend
+
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.runner.RunWith
+import org.scalatest.funsuite.AnyFunSuite
+import org.scalatest.matchers.should.Matchers
+import org.scalatestplus.junit.JUnitRunner
+import press.backend.feed.RssHttpFetch
+
+import scala.io.Source
+
+@RunWith(classOf[JUnitRunner])
+final class RssHttpFetchSpec extends AnyFunSuite, Matchers:
+
+  private def rssFixture: String =
+    val stream = getClass.getResourceAsStream("/feed/rss.xml")
+    try Source.fromInputStream(stream, "UTF-8").mkString
+    finally stream.close()
+
+  test("fetch follows redirects up to limit and returns body"):
+    val server = MockWebServer()
+    server.start()
+    try
+      val location = server.url("/b.xml").toString
+      server.enqueue(
+        MockResponse()
+          .setResponseCode(302)
+          .addHeader("Location", location)
+      )
+      server.enqueue(
+        MockResponse()
+          .setBody(rssFixture)
+          .addHeader("Content-Type", "application/rss+xml; charset=utf-8")
+      )
+      val u = server.url("/a.xml").toString
+      RssHttpFetch.fetch(u) match
+        case Right(bytes) => bytes.length should be > 0
+        case Left(msg) => fail(msg)
+    finally server.shutdown()
+
+  test("fetch rejects excessive redirects"):
+    val server = MockWebServer()
+    server.start()
+    try
+      val next = server.url("/next").toString
+      (0 until 8).foreach: _ =>
+        server.enqueue(
+          MockResponse()
+            .setResponseCode(302)
+            .addHeader("Location", next)
+        )
+      RssHttpFetch.fetch(server.url("/start").toString) shouldBe Left(
+        s"too many HTTP redirects (limit is ${RssHttpFetch.MaxRedirects})"
+      )
+    finally server.shutdown()
+
+  test("fetch rejects redirect to unsupported scheme in Location"):
+    val server = MockWebServer()
+    server.enqueue(
+      MockResponse()
+        .setResponseCode(302)
+        .addHeader("Location", "ftp://example.com/x")
+    )
+    server.start()
+    try
+      RssHttpFetch.fetch(server.url("/a").toString) shouldBe Left(
+        "bad redirect target: unsupported URL scheme: 'ftp'; only http and https are allowed"
+      )
+    finally server.shutdown()
+
+  test("fetch reports non-success status"):
+    val server = MockWebServer()
+    server.enqueue(MockResponse().setResponseCode(404))
+    server.start()
+    try
+      RssHttpFetch.fetch(server.url("/missing").toString) shouldBe Left("HTTP request failed with status 404")
+    finally server.shutdown()
+
+  test("fetch rejects obvious HTML by content type"):
+    val server = MockWebServer()
+    server.enqueue(
+      MockResponse()
+        .setBody("<html><body>x</body></html>")
+        .addHeader("Content-Type", "text/html; charset=utf-8")
+    )
+    server.start()
+    try
+      RssHttpFetch.fetch(server.url("/page").toString) shouldBe Left(
+        "response appears to be HTML, not an RSS or Atom feed"
+      )
+    finally server.shutdown()
+
+  test("fetch rejects HTML-like body when type is ambiguous"):
+    val server = MockWebServer()
+    server.enqueue(
+      MockResponse()
+        .setBody("<!DOCTYPE html><html></html>")
+        .addHeader("Content-Type", "application/octet-stream")
+    )
+    server.start()
+    try
+      RssHttpFetch.fetch(server.url("/blob").toString) shouldBe Left(
+        "response appears to be HTML, not an RSS or Atom feed"
+      )
+    finally server.shutdown()
+
+  test("initial URL with unsupported scheme"):
+    RssHttpFetch.fetch("ftp://example.com/feed") shouldBe Left(
+      "unsupported URL scheme: 'ftp'; only http and https are allowed"
+    )

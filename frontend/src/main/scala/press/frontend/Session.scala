@@ -1,0 +1,29 @@
+package press.frontend
+
+import org.scalajs.dom
+
+object Session:
+  private val kUser = "press.user"
+  private val kPass = "press.password"
+  private val kApiKey = "press.apiKey"
+
+  def loadApiKey(): Option[String] =
+    Option(dom.window.localStorage.getItem(kApiKey)).map(_.trim).filter(_.nonEmpty)
+
+  def saveApiKey(key: String): Unit =
+    dom.window.localStorage.setItem(kApiKey, key.trim)
+
+  def load(): Option[(String, String)] =
+    for
+      u <- Option(dom.window.localStorage.getItem(kUser)).map(_.trim).filter(_.nonEmpty)
+      p <- Option(dom.window.localStorage.getItem(kPass))
+    yield (u, p)
+
+  def save(user: String, password: String): Unit =
+    dom.window.localStorage.setItem(kUser, user)
+    dom.window.localStorage.setItem(kPass, password)
+
+  def clear(): Unit =
+    dom.window.localStorage.removeItem(kUser)
+    dom.window.localStorage.removeItem(kPass)
+    dom.window.localStorage.removeItem(kApiKey)

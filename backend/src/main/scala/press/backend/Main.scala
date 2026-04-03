@@ -10,7 +10,6 @@ import press.backend.db.SchemaMigrationRunner
 import scala.concurrent.Await
 import scala.concurrent.ExecutionContextExecutor
 import scala.concurrent.duration.DurationInt
-import scala.io.StdIn
 
 object Main:
   def main(args: Array[String]): Unit =
@@ -22,9 +21,19 @@ object Main:
     val route = PressRoutes.build(ds, cfg)
     val binding =
       Await.result(Http().newServerAt(cfg.httpHost, cfg.httpPort).bind(route), 60.seconds)
-    println(
-      s"PRESS ${cfg.appVersion} http://${binding.localAddress.getHostString}:${binding.localAddress.getPort}/ — Enter to stop"
-    )
-    val _: String = StdIn.readLine()
-    (Await.ready(binding.unbind(), 10.seconds): Unit)
-    (Await.ready(system.terminate(), 10.seconds): Unit)
+    val port = binding.localAddress.getPort
+    println(s"PRESS ${cfg.appVersion} listening on port $port")
+    println(s"  Open: http://127.0.0.1:$port/ or http://localhost:$port/")
+    println(s"  Backend in WSL, browser on Windows: use http://localhost:$port/")
+    println("  Stop: Ctrl+C in this terminal.")
+    val _ = sys.addShutdownHook:
+      try
+        val _ = Await.result(binding.unbind(), 10.seconds)
+        val _ = Await.result(system.terminate(), 10.seconds)
+      catch
+        case _: Exception =>
+          ()
+    try Thread.sleep(Long.MaxValue)
+    catch
+      case _: InterruptedException =>
+        ()

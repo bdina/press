@@ -5,8 +5,9 @@
 ## Requirements
 
 - **Recommended:** locally built image `graalvm-dev:latest` (for example from `~/git/graalvm-dev`, **JDK 25**) and
-  `./scripts/docker-build`, which mirrors `~/bin/docker-build`: mount to `/git/<repo>/`, working directory
-  `/git/<repo>`, `JAVA_TOOL_OPTIONS=--sun-misc-unsafe-memory-access=allow`, and optional `--device=/dev/dri`.
+  `./scripts/docker-build` (keep `~/bin/docker-build` in sync with it): publishes **`127.0.0.1:8082→8082`**
+  so **Docker Desktop (Windows/Mac)** can open the UI; Linux‑style `--network host` is not used. Optional
+  `--device=/dev/dri` only when `/dev/dri` exists on the host. Override the host port with `PRESS_HTTP_PORT`.
 - Or **JDK 25** on the host (see [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md); Gradle version must support that JDK).
 - Network (Gradle downloads dependencies on first run)
 
@@ -35,7 +36,8 @@ Local JVM (if `java` is on your PATH):
 ./gradlew :backend:run
 ```
 
-Default HTTP: `http://0.0.0.0:8082/`. H2 data file: `./data/press` (from `press.jdbc.url`).
+Default HTTP in the container: `0.0.0.0:8082`. From the laptop browser after `./scripts/docker-build ./gradlew :backend:run`:
+`http://127.0.0.1:8082/` (or `http://localhost:8082/`). H2 data file: `./data/press` (from `press.jdbc.url`).
 
 ## Implemented (MVP slice)
 
@@ -48,4 +50,4 @@ Default HTTP: `http://0.0.0.0:8082/`. H2 data file: `./data/press` (from `press.
 
 ## Frontend
 
-Scala.js UI is planned (Phase 6 in [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md)); not yet wired as a Gradle submodule. Use the REST API from any client for now.
+Scala.js + scalajs-react UI lives in the `frontend` Gradle module (Phase 6 in [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md)). Link output is copied into the backend JAR as `public/assets/press-frontend.js`; open `http://<host>:<port>/` after `./gradlew :backend:run` (or `:backend:shadowJar`). Build the bundle with `./gradlew :frontend:link` (Node is provisioned by the Scala.js Gradle plugin).

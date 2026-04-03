@@ -12,25 +12,27 @@ take **one phase** or a **single work item** within a phase.
 
 ### Running Gradle / Scala without a local JDK (Docker)
 
-When the host has no JDK on `PATH` (common in CI sandboxes or minimal agents), run the wrapper from the
-**`graalvm-dev:latest`** image using the same pattern as `~/bin/docker-build`:
+When the host has no JDK on `PATH` (common in CI sandboxes or minimal agents), run Gradle inside the
+**`graalvm-dev:latest`** image using **`./scripts/docker-build`** from the repository root (`PWD` must be this repo).
 
-1. **Wrapper script** (from the repository root, with `PWD` set to this repo):
+1. **Wrapper script** (always invoke from the repo root):
 
    ```bash
-   ~/bin/docker-build ./gradlew clean test --warning-mode all
+   ./scripts/docker-build ./gradlew clean test --warning-mode all
    ```
 
    Defaults: `IMAGE=graalvm-dev`, `TAG=latest`, `MEMORY=8gb`. Override with `IMAGE=... TAG=... MEMORY=...` in the
    environment if needed.
 
-2. **Equivalent `docker run`** (what the script expands to, for copy-paste or non-interactive agents):
+2. **Equivalent `docker run`** (matches what the script does; port publish so **Docker Desktop** can reach the app;
+   adjust `PRESS_HTTP_PORT` if needed):
 
    ```bash
    GIT_PROJECT="${PWD##*/}"
+   PRESS_HTTP_PORT="${PRESS_HTTP_PORT:-8082}"
    docker run --name "${GIT_PROJECT}-build-$(date +%s)" \
      -e JAVA_TOOL_OPTIONS="--sun-misc-unsafe-memory-access=allow" \
-     --network host -i --rm \
+     -p "127.0.0.1:${PRESS_HTTP_PORT}:8082" -i --rm \
      -v "$PWD:/git/${GIT_PROJECT}/" \
      -w "/git/${GIT_PROJECT}" \
      --memory="${MEMORY:-8gb}" \
@@ -41,8 +43,8 @@ When the host has no JDK on `PATH` (common in CI sandboxes or minimal agents), r
 Use **`-i`** (not `-it`) when passing a non-interactive command so stdin is not a TTY. The image supplies JDK 25,
 Gradle (if not, the wrapper downloads it on first run), and Scala via Gradle’s Scala plugin.
 
-**Agents**: prefer this Docker flow for compile/test tasks instead of asking the user to install Java; document any
-new JVM flags or image name changes here.
+**Agents**: use `./scripts/docker-build` from the repo root for compile/test tasks instead of asking the user to
+install Java or relying on a personal `~/bin/docker-build` copy; document any new JVM flags or image name changes here.
 
 ## Phase 0 — Gradle multi-module skeleton
 

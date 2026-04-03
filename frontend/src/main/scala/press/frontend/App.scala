@@ -1,0 +1,100 @@
+package press.frontend
+
+import japgolly.scalajs.react.callback.Callback
+import japgolly.scalajs.react.component.ScalaFn
+import japgolly.scalajs.react.vdom.html_<^.*
+import press.frontend.pages.LoginPage
+import press.frontend.pages.LoginProps
+import press.frontend.pages.ReaderPage
+import press.frontend.pages.ReaderProps
+import scala.scalajs.concurrent.JSExecutionContext.Implicits.queue
+import scala.util.Failure
+import scala.util.Success
+import ujson.*
+
+object AppRoot:
+  val component =
+    ScalaFn
+      .withHooks[Unit]
+      .useState(Router.current())
+      .useState(Option.empty[Value])
+      .useEffectOnMountBy { ctx =>
+        Callback {
+          ApiClient.getJson("/rest/server/get", None).onComplete:
+            case Success(Right(v)) =>
+              ctx.hook2.setState(Some(v)).runNow()
+              val need = v.obj.get("initialSetupRequired").exists(_.bool)
+              if need then
+                Session.clear()
+                ctx.hook1.setState(View.Login).runNow()
+                Router.navigate(View.Login)
+              else
+                Session.load() match
+                  case None =>
+                    ctx.hook1.setState(Router.current()).runNow()
+                  case Some(c) =>
+                    ApiClient.getJson("/rest/user/settings", Some(c)).onComplete:
+                      case Success(Right(_)) =>
+                        ApiClient.getJson("/rest/user/profile", Some(c)).onComplete:
+                          case Success(Right(v)) =>
+                            ApiClient.storeProfileApiKey(v)
+                            ctx.hook1.setState(View.Reader).runNow()
+                            Router.navigate(View.Reader)
+                          case Success(Left(msg)) if ApiClient.isHttpUnauthorized(msg) =>
+                            Session.clear()
+                            ctx.hook1.setState(View.Login).runNow()
+                            Router.navigate(View.Login)
+                          case Success(Left(_)) | Failure(_) =>
+                            ctx.hook1.setState(View.Reader).runNow()
+                            Router.navigate(View.Reader)
+                      case Success(Left(_)) | Failure(_) =>
+                        Session.clear()
+                        ctx.hook1.setState(View.Login).runNow()
+                        Router.navigate(View.Login)
+            case Success(Left(_)) | Failure(_) => ()
+        }
+      }
+      .render: ctx =>
+        val view = ctx.hook1.value
+        val server = ctx.hook2.value
+        val needSetup = server.flatMap(_.obj.get("initialSetupRequired")).exists(_.bool)
+        def goLogin: Callback =
+          ctx.hook1.setState(View.Login) >> Callback(Router.navigate(View.Login))
+        def goReader: Callback =
+          ctx.hook1.setState(View.Reader) >> Callback(Router.navigate(View.Reader))
+        def goSettings: Callback =
+          ctx.hook1.setState(View.Settings) >> Callback(Router.navigate(View.Settings))
+        <.div(
+          ^.minHeight := "100vh",
+          server.fold[TagMod](<.p("Loading…")): _ =>
+            view match
+            case View.Login =>
+              LoginPage.component(LoginProps(needSetup, onDone = goReader))
+            case View.Reader =>
+              Session.load() match
+                case None =>
+                  <.div(
+                    <.p("Sign in required."),
+                    <.button(^.onClick --> goLogin, "Go to login")
+                  )
+                case Some(_) =>
+                  <.div(
+                    <.div(
+                      ^.padding := "0.35rem 0.5rem",
+                      ^.borderBottom := "1px solid #ddd",
+                      <.button(^.marginRight := "0.5rem", ^.onClick --> goReader, "Reader"),
+                      <.button(^.onClick --> goSettings, "Settings")
+                    ),
+                    ReaderPage.component(
+                      ReaderProps(
+                        onLogout = Callback(Session.clear()) >> goLogin
+                      )
+                    )
+                  )
+            case View.Settings =>
+              <.div(
+                ^.padding := "0.75rem",
+                <.p("Settings UI is not implemented yet; use the REST API or a generic client."),
+                <.button(^.onClick --> goReader, "Back to reader")
+              )
+        )

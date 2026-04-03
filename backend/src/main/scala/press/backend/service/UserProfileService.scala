@@ -16,7 +16,13 @@ import scala.util.boundary.break
 object UserProfileService:
   def get(ds: DataSource, auth: AuthUser): Option[UserModel] =
     Using.resource(ds.getConnection): c =>
-      JdbcUserRepository.loadUserModel(c, auth.userId)
+      JdbcUserRepository.loadUserModel(c, auth.userId).map: m =>
+        m.apiKey.filter(_.nonEmpty) match
+          case Some(_) => m
+          case None =>
+            val k = UUID.randomUUID.toString
+            JdbcUserRepository.setApiKey(c, auth.userId, Some(k))
+            m.copy(apiKey = Some(k))
 
   def save(
     ds: DataSource,

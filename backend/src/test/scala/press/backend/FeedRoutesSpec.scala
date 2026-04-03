@@ -15,8 +15,10 @@ import org.scalatest.matchers.should.Matchers
 import org.scalatestplus.junit.JUnitRunner
 import press.backend.api.JsonFormats.given
 import press.backend.api.PressRoutes
+import press.backend.api.dto.ApiError
 import press.backend.api.dto.Entries
 import press.backend.api.dto.FeedInfo
+import press.backend.feed.RssHttpFetch
 import press.backend.config.AppConfig
 import press.backend.db.DataSourceBuilder
 import press.backend.db.SchemaMigrationRunner
@@ -119,4 +121,115 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
         status shouldBe StatusCodes.OK
         val info = responseAs[FeedInfo]
         info.title shouldBe Some("Test Feed")
+    finally server.shutdown()
+
+  test("subscribe follows redirect then succeeds when final response is RSS"):
+    val server = MockWebServer()
+    server.start()
+    try
+      val afterRedirect = server.url("/final.xml").toString
+      server.enqueue(
+        MockResponse()
+          .setResponseCode(302)
+          .addHeader("Location", afterRedirect)
+      )
+      server.enqueue(
+        MockResponse()
+          .setBody(rssFixture)
+          .addHeader("Content-Type", "application/rss+xml; charset=utf-8")
+      )
+      val feedUrl = server.url("/start.xml").toString
+      val (route, _, _) = routeWithDs("press_feed_routes_redirect_ok")
+      Post(
+        "/rest/user/initialSetup",
+        HttpEntity(ContentTypes.`application/json`, """{"name":"r1","password":"secret12","email":"a@b.c"}""")
+      ) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      val creds = BasicHttpCredentials("r1", "secret12")
+      Post(
+        "/rest/feed/subscribe",
+        HttpEntity(ContentTypes.`application/json`, s"""{"title":"Redir","url":"$feedUrl"}""")
+      ) ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+        val subId = responseAs[Long]
+        subId should be > 0L
+    finally server.shutdown()
+
+  test("subscribe returns service unavailable when redirect limit is exceeded"):
+    val server = MockWebServer()
+    server.start()
+    try
+      val loop = server.url("/loop").toString
+      (0 until 8).foreach: _ =>
+        server.enqueue(
+          MockResponse()
+            .setResponseCode(302)
+            .addHeader("Location", loop)
+        )
+      val feedUrl = server.url("/start").toString
+      val (route, _, _) = routeWithDs("press_feed_routes_redirect_cap")
+      Post(
+        "/rest/user/initialSetup",
+        HttpEntity(ContentTypes.`application/json`, """{"name":"r2","password":"secret12","email":"a@b.c"}""")
+      ) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      val creds = BasicHttpCredentials("r2", "secret12")
+      Post(
+        "/rest/feed/subscribe",
+        HttpEntity(ContentTypes.`application/json`, s"""{"title":"X","url":"$feedUrl"}""")
+      ) ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.ServiceUnavailable
+        val err = responseAs[ApiError]
+        err.code shouldBe Some("FETCH_FAILED")
+        err.error shouldBe s"too many HTTP redirects (limit is ${RssHttpFetch.MaxRedirects})"
+    finally server.shutdown()
+
+  test("subscribe returns service unavailable when redirect omits Location"):
+    val server = MockWebServer()
+    server.enqueue(MockResponse().setResponseCode(302))
+    server.start()
+    try
+      val feedUrl = server.url("/noloc").toString
+      val (route, _, _) = routeWithDs("press_feed_routes_redirect_noloc")
+      Post(
+        "/rest/user/initialSetup",
+        HttpEntity(ContentTypes.`application/json`, """{"name":"r3","password":"secret12","email":"a@b.c"}""")
+      ) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      val creds = BasicHttpCredentials("r3", "secret12")
+      Post(
+        "/rest/feed/subscribe",
+        HttpEntity(ContentTypes.`application/json`, s"""{"title":"X","url":"$feedUrl"}""")
+      ) ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.ServiceUnavailable
+        val err = responseAs[ApiError]
+        err.code shouldBe Some("FETCH_FAILED")
+        err.error shouldBe "HTTP redirect (302) missing Location header"
+    finally server.shutdown()
+
+  test("subscribe returns service unavailable when response is HTML not a feed"):
+    val server = MockWebServer()
+    server.enqueue(
+      MockResponse()
+        .setBody("<html><body>home</body></html>")
+        .addHeader("Content-Type", "text/html; charset=utf-8")
+    )
+    server.start()
+    try
+      val feedUrl = server.url("/page").toString
+      val (route, _, _) = routeWithDs("press_feed_routes_html")
+      Post(
+        "/rest/user/initialSetup",
+        HttpEntity(ContentTypes.`application/json`, """{"name":"h1","password":"secret12","email":"a@b.c"}""")
+      ) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      val creds = BasicHttpCredentials("h1", "secret12")
+      Post(
+        "/rest/feed/subscribe",
+        HttpEntity(ContentTypes.`application/json`, s"""{"title":"X","url":"$feedUrl"}""")
+      ) ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.ServiceUnavailable
+        val err = responseAs[ApiError]
+        err.code shouldBe Some("FETCH_FAILED")
+        err.error shouldBe "response appears to be HTML, not an RSS or Atom feed"
     finally server.shutdown()
