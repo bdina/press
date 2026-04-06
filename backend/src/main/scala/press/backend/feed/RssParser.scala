@@ -6,14 +6,26 @@ import com.rometools.rome.io.XmlReader
 import press.backend.repository.jdbc.JdbcFeedEntryRepository.FeedItemUpsert
 
 import java.io.ByteArrayInputStream
+import java.nio.charset.StandardCharsets
 import java.time.Instant
 import scala.jdk.CollectionConverters.*
 
 object RssParser:
+  private val MediaRssNsAttr = """ xmlns:media="http://search.yahoo.com/mrss/""""
+
+  private def patchUnboundMediaPrefix(bytes: Array[Byte]): Array[Byte] =
+    val text = String(bytes, StandardCharsets.UTF_8)
+    if !text.contains("media:") || text.contains("xmlns:media") then bytes
+    else
+      val replaced = text.replaceFirst("(?i)<rss(\\s[^>]*)?>", "<rss" + MediaRssNsAttr + "$1>")
+      if replaced eq text then bytes
+      else replaced.getBytes(StandardCharsets.UTF_8)
+
   def parse(bytes: Array[Byte]): Either[String, (Option[String], Option[String], List[FeedItemUpsert])] =
     try
       val input = SyndFeedInput()
-      val feed = input.build(XmlReader(ByteArrayInputStream(bytes)))
+      val normalized = patchUnboundMediaPrefix(bytes)
+      val feed = input.build(XmlReader(ByteArrayInputStream(normalized)))
       val title = Option(feed.getTitle).map(_.trim).filter(_.nonEmpty)
       val link = Option(feed.getLink).map(_.trim).filter(_.nonEmpty)
       val items = feed.getEntries.asScala.toList.map(entryToUpsert)
