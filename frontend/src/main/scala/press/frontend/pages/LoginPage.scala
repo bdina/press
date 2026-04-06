@@ -35,6 +35,7 @@ object LoginPage:
               ApiClient.getJson("/rest/user/profile", Some((name.trim, pass))).foreach:
                 case Right(v) =>
                   ApiClient.storeProfileApiKey(v)
+                  ApiClient.storeProfileAdmin(v)
                   finishOk
                 case Left(msg) => ctx.hook4.setState.value(Some(msg)).runNow()
             if props.initialSetupRequired then

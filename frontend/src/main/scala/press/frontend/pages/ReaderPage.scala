@@ -5,9 +5,8 @@ import japgolly.scalajs.react.callback.Callback
 import japgolly.scalajs.react.component.ScalaFn
 import japgolly.scalajs.react.vdom.html_<^.*
 import press.frontend.ApiClient
+import press.frontend.CategoryTreeParse
 import press.frontend.Session
-import press.frontend.components.AddFeedForm
-import press.frontend.components.AddFeedProps
 import scala.scalajs.concurrent.JSExecutionContext.Implicits.queue
 import scala.util.Failure
 import scala.util.Success
@@ -22,33 +21,6 @@ object ReaderPage:
     Reusability.by((t: (Option[Long], String)) => (t._1.map(_.toString).getOrElse(""), t._2))
 
   private def creds: Option[(String, String)] = Session.load()
-
-  private def longId(v: Value): Option[Long] =
-    v match
-      case n: Num if n.num == n.num.toLong => Some(n.num.toLong)
-      case _ => None
-
-  private def extractFeeds(v: Value): List[(Long, String)] =
-    def asArr(key: String, o: Obj): Arr =
-      o.obj.get(key) match
-        case Some(a: Arr) => a
-        case _ => Arr()
-    def walk(nodes: Arr): List[(Long, String)] =
-      nodes.value.toList.flatMap: n =>
-        val o = n.obj
-        val feedArr = asArr("feeds", o)
-        val here =
-          feedArr.value.toList.flatMap: f =>
-            val fo = f.obj
-            fo.obj.get("id").flatMap(longId).map: id =>
-              val nm = fo.obj.get("name").map(_.str).filter(_.nonEmpty).getOrElse("Feed")
-              (id, nm)
-        val kids = asArr("children", o)
-        here ++ walk(kids)
-    v match
-      case a: Arr => walk(a)
-      case o: Obj => walk(asArr("children", o))
-      case _ => Nil
 
   private def entriesPath(sel: Option[Long], readType: String): String =
     sel match
@@ -79,7 +51,7 @@ object ReaderPage:
                 case _ => ()
               ApiClient.getJson("/rest/category/get", Some(c)).onComplete:
                 case Success(Right(v)) =>
-                  ctx.hook1.setState.value(extractFeeds(v)).runNow()
+                  ctx.hook1.setState.value(CategoryTreeParse.readerPairs(v)).runNow()
                 case Success(Left(msg)) =>
                   if ApiClient.isHttpUnauthorized(msg) then ctx.props.onLogout.runNow()
                   else ctx.hook5.setState.value(Some(msg)).runNow()
@@ -157,11 +129,7 @@ object ReaderPage:
                 )
               .toIndexedSeq*
             ),
-            <.hr(),
-            <.label("Add feed"),
-            AddFeedForm.component(
-              AddFeedProps(onDone = refreshEntries, onUnauthorized = props.onLogout)
-            )
+            <.p(^.marginTop := "0.5rem", ^.fontSize := "0.9rem", <.a(^.href := "#/subscriptions", "Manage subscriptions…"))
           ),
           <.main(
             ^.flexGrow := "1",

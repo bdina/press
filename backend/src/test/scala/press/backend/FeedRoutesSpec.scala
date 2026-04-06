@@ -32,6 +32,7 @@ import org.apache.pekko.http.scaladsl.marshalling.Marshal
 import org.apache.pekko.http.scaladsl.model.Multipart
 import org.apache.pekko.http.scaladsl.model.RequestEntity
 import press.backend.api.dto.Category
+import press.backend.api.dto.Subscription
 import spray.json.JsArray
 import spray.json.JsString
 import spray.json.enrichString
@@ -342,4 +343,54 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
         val feedUrls =
           tree.feeds.flatMap(_.feedUrl) ++ tree.children.flatMap(_.feeds.flatMap(_.feedUrl))
         feedUrls should contain(importUrl)
+    finally server.shutdown()
+
+  test("feed get modify and unsubscribe"):
+    val server = MockWebServer()
+    server.enqueue(
+      MockResponse()
+        .setBody(rssFixture)
+        .addHeader("Content-Type", "application/rss+xml; charset=utf-8")
+    )
+    server.start()
+    try
+      val feedUrl = server.url("/feed.xml").toString
+      val (route, _, _) = routeWithDs("press_feed_get_modify")
+      Post(
+        "/rest/user/initialSetup",
+        HttpEntity(ContentTypes.`application/json`, """{"name":"gmu","password":"secret12","email":"a@b.c"}""")
+      ) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      val creds = BasicHttpCredentials("gmu", "secret12")
+      var subId = 0L
+      Post(
+        "/rest/feed/subscribe",
+        HttpEntity(
+          ContentTypes.`application/json`,
+          s"""{"title":"Alpha","url":"$feedUrl"}"""
+        )
+      ) ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+        subId = responseAs[Long]
+      Get(s"/rest/feed/get/$subId") ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+        responseAs[Subscription].name shouldBe Some("Alpha")
+      Post(
+        "/rest/feed/modify",
+        HttpEntity(
+          ContentTypes.`application/json`,
+          s"""{"id":$subId,"name":"Beta"}"""
+        )
+      ) ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      Get(s"/rest/feed/get/$subId") ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+        responseAs[Subscription].name shouldBe Some("Beta")
+      Post(
+        "/rest/feed/unsubscribe",
+        HttpEntity(ContentTypes.`application/json`, s"""{"id":$subId}""")
+      ) ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      Get(s"/rest/feed/get/$subId") ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.NotFound
     finally server.shutdown()

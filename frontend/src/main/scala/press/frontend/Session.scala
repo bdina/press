@@ -6,6 +6,7 @@ object Session:
   private val kUser = "press.user"
   private val kPass = "press.password"
   private val kApiKey = "press.apiKey"
+  private val kAdmin = "press.admin"
 
   def loadApiKey(): Option[String] =
     Option(dom.window.localStorage.getItem(kApiKey)).map(_.trim).filter(_.nonEmpty)
@@ -23,7 +24,14 @@ object Session:
     dom.window.localStorage.setItem(kUser, user)
     dom.window.localStorage.setItem(kPass, password)
 
+  def saveAdmin(isAdmin: Boolean): Unit =
+    dom.window.localStorage.setItem(kAdmin, if isAdmin then "1" else "0")
+
+  def loadAdmin(): Boolean =
+    Option(dom.window.localStorage.getItem(kAdmin)).contains("1")
+
   def clear(): Unit =
     dom.window.localStorage.removeItem(kUser)
     dom.window.localStorage.removeItem(kPass)
     dom.window.localStorage.removeItem(kApiKey)
+    dom.window.localStorage.removeItem(kAdmin)

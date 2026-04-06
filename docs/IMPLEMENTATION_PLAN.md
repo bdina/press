@@ -148,6 +148,40 @@ Minimum UX for MVP: multi-feed subscribe, list posts, mark read, toggle all vs u
 
 **Exit**: documented build command and known limitations.
 
+## Phase 8 — Admin user management (UI)
+
+- [x] Hash route `#/admin/users`; `Session` + profile persist `admin` for nav gating.
+- [x] `AdminUsersPage`: `GET /rest/admin/user/getAll`, row → `GET /rest/admin/user/get/{id}`, `POST /rest/admin/user/save`
+  (optional password = reset), delete via `POST /rest/admin/user/delete`.
+- [x] Top nav (`LoggedInNav`): Reader \| Subscriptions \| Settings \| Users (admin only).
+
+**Exit**: admin can reset a standard user password from the UI; integration test covers reset + auth (`AdminUserRoutesSpec`).
+
+## Phase 9 — Subscriptions management UI
+
+- [x] Hash route `#/subscriptions`; flat feed list from `GET /rest/category/get` via
+  [CategoryTreeParse.scala](../frontend/src/main/scala/press/frontend/CategoryTreeParse.scala).
+- [x] Reuse `AddFeedForm`; edit folder/title via `POST /rest/feed/modify`; remove via `POST /rest/feed/unsubscribe`;
+  OPML export/import; `GET /rest/feed/refreshAll`.
+- [x] Reader sidebar: feed picker + link to subscriptions (add-feed moved off reader).
+
+**Exit**: manual smoke — manage feeds on `#/subscriptions`, reader still lists entries.
+
+## Phase 10 — Duplicate subscription to same feed URL (optional)
+
+- [ ] Not implemented: schema still enforces `uq_feed_subscription_user_feed`. Enable only if product requires two
+  subscription rows per canonical `feed_id`; see plan notes on `feed_entry_tag` scope.
+
+**Exit**: N/A until required.
+
+## Phase 11 — Regression tests
+
+- [x] `AdminUserRoutesSpec`: admin password reset invalidates old Basic auth.
+- [x] `FeedRoutesSpec`: `GET /rest/feed/get/{id}`, `POST /rest/feed/modify`, `POST /rest/feed/unsubscribe` happy path.
+- [ ] Optional: Playwright smoke (login → subscriptions); contract test remains Phase 7 item.
+
+**Exit**: `./gradlew :backend:test` green for new cases.
+
 ## Traceability
 
 | Phase | Primary doc |
@@ -155,3 +189,4 @@ Minimum UX for MVP: multi-feed subscribe, list posts, mark read, toggle all vs u
 | 0–1 | [DATA_MODEL.md](DATA_MODEL.md), [db/V001__init.sql](db/V001__init.sql), [MIGRATIONS.md](MIGRATIONS.md) |
 | 2–4 | [API_CONTRACT.md](API_CONTRACT.md), [openapi/press-api.yaml](openapi/press-api.yaml) |
 | 5–7 | [ARCHITECTURE.md](ARCHITECTURE.md), [NATIVE_IMAGE.md](NATIVE_IMAGE.md), [TEST_STRATEGY.md](TEST_STRATEGY.md) |
+| 8–11 | [TEST_STRATEGY.md](TEST_STRATEGY.md), [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) Phase 8–11 |

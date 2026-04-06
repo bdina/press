@@ -3,7 +3,6 @@ package press.backend
 import com.typesafe.config.ConfigFactory
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
-import org.apache.pekko.actor.ActorSystem
 import org.apache.pekko.http.scaladsl.model.ContentTypes
 import org.apache.pekko.http.scaladsl.model.HttpEntity
 import org.apache.pekko.http.scaladsl.model.StatusCodes
@@ -25,7 +24,6 @@ import press.backend.db.DataSourceBuilder
 import press.backend.db.SchemaMigrationRunner
 import press.backend.refresh.FeedRefreshScheduler
 import scala.io.Source
-import scala.concurrent.duration.*
 
 @RunWith(classOf[JUnitRunner])
 final class FeedRefreshSchedulerSpec

@@ -13,6 +13,7 @@ tasks.withType(org.gradle.api.tasks.scala.ScalaCompile).configureEach {
   scalaCompileOptions.deprecation = true
   scalaCompileOptions.additionalParameters = [
     '-feature',
+    '-Werror',
     '-language:noAutoTupling',
     '-Wconf:cat=unused:w',
     '-Wunused:imports',

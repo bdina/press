@@ -126,5 +126,5 @@ final class PressHttpSystemSpec extends AnyFunSuite, Matchers, ScalatestRouteTes
         val subId = strictBody(subResp).parseJson.convertTo[Long]
         subId should be > 0L
         getAuth(s"$base/rest/feed/get/$subId", creds).status shouldBe StatusCodes.OK
-      finally Await.result(binding.unbind(), 10.seconds)
+      finally (Await.result(binding.unbind(), 10.seconds): Unit)
     finally mockFeed.shutdown()

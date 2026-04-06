@@ -6,7 +6,6 @@ import scala.collection.mutable
 import scala.concurrent.ExecutionContext
 import scala.concurrent.Future
 import scala.scalajs.js
-import scala.scalajs.js.Thenable.Implicits.*
 import scala.util.Try
 import ujson.*
 
@@ -29,6 +28,9 @@ object ApiClient:
     body.obj.get("apiKey").foreach:
       case Str(s) if s.trim.nonEmpty => Session.saveApiKey(s.trim)
       case _ => ()
+
+  def storeProfileAdmin(body: Value): Unit =
+    Session.saveAdmin(body.obj.get("admin").exists(_.bool))
 
   def isHttpUnauthorized(errorMessage: String): Boolean =
     errorMessage.startsWith("HTTP 401:")
@@ -62,6 +64,73 @@ object ApiClient:
         Session.loadApiKey().foreach: key =>
           h.set("X-Press-Api-Key", key)
     h
+
+  def downloadGet(path: String, creds: Option[(String, String)], filename: String)(using
+      ExecutionContext
+  ): Future[Either[String, Unit]] =
+    val headers = buildHeaders(creds, jsonBody = false)
+    headers.delete("Accept")
+    headers.set("Accept", "*/*")
+    val init =
+      js.Dynamic
+        .literal(
+          method = "GET",
+          headers = headers
+        )
+        .asInstanceOf[dom.RequestInit]
+    dom.fetch(s"$origin$path", init).toFuture.flatMap: resp =>
+      if !resp.ok then resp.text().toFuture.map(t => Left(formatErrorBody(resp.status, t)))
+      else
+        resp.blob().toFuture.map: blob =>
+          val url = dom.URL.createObjectURL(blob)
+          val a = dom.document.createElement("a").asInstanceOf[dom.html.Anchor]
+          a.href = url
+          a.download = filename
+          dom.document.body.appendChild(a)
+          a.click()
+          dom.document.body.removeChild(a)
+          dom.URL.revokeObjectURL(url)
+          Right(())
+
+  def postMultipartFile(
+      path: String,
+      file: dom.File,
+      creds: Option[(String, String)]
+  )(using ExecutionContext): Future[Either[String, Unit]] =
+    val fd = new dom.FormData()
+    fd.append("file", file)
+    val headers = new dom.Headers()
+    headers.set("Accept", "application/json")
+    creds match
+      case Some((u, p)) =>
+        headers.set("Authorization", basic(u, p))
+      case None =>
+        Session.loadApiKey().foreach: key =>
+          headers.set("X-Press-Api-Key", key)
+    val init =
+      js.Dynamic
+        .literal(
+          method = "POST",
+          headers = headers,
+          body = fd
+        )
+        .asInstanceOf[dom.RequestInit]
+    dom.fetch(s"$origin$path", init).toFuture.flatMap: resp =>
+      if resp.ok then Future.successful(Right(()))
+      else resp.text().toFuture.map(t => Left(formatErrorBody(resp.status, t)))
+
+  def getIgnoreBody(path: String, creds: Option[(String, String)])(using ExecutionContext): Future[Either[String, Unit]] =
+    val headers = buildHeaders(creds, jsonBody = false)
+    val init =
+      js.Dynamic
+        .literal(
+          method = "GET",
+          headers = headers
+        )
+        .asInstanceOf[dom.RequestInit]
+    dom.fetch(s"$origin$path", init).toFuture.flatMap: resp =>
+      if resp.ok then Future.successful(Right(()))
+      else resp.text().toFuture.map(t => Left(formatErrorBody(resp.status, t)))
 
   def getJson(path: String, creds: Option[(String, String)])(using ExecutionContext): Future[Either[String, Value]] =
     val headers = buildHeaders(creds, jsonBody = false)

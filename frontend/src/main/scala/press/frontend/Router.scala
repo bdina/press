@@ -3,7 +3,7 @@ package press.frontend
 import org.scalajs.dom
 
 enum View:
-  case Login, Reader, Settings
+  case Login, Reader, Settings, Subscriptions, AdminUsers
 
 object Router:
   def current(): View =
@@ -15,8 +15,12 @@ object Router:
       case View.Login => "#/login"
       case View.Reader => "#/reader"
       case View.Settings => "#/settings"
+      case View.Subscriptions => "#/subscriptions"
+      case View.AdminUsers => "#/admin/users"
 
   private def parse(hash: String): View =
     if hash.startsWith("#/reader") then View.Reader
+    else if hash.startsWith("#/subscriptions") then View.Subscriptions
+    else if hash.startsWith("#/admin/users") then View.AdminUsers
     else if hash.startsWith("#/settings") then View.Settings
     else View.Login

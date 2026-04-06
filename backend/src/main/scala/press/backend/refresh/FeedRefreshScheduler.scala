@@ -76,4 +76,4 @@ object FeedRefreshScheduler:
             Future(blocking(FeedService.refreshSingleFeed(ds, row.id, row.rssUrl)))
           .mergeSubstreams
           .runWith(Sink.ignore)
-      Await.result(done, Duration.Inf)
+      (Await.result(done, Duration.Inf): Unit)

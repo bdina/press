@@ -5,12 +5,19 @@ import japgolly.scalajs.react.component.ScalaFn
 import japgolly.scalajs.react.vdom.html_<^.*
 import org.scalajs.dom
 import scala.scalajs.js
+import press.frontend.View
+import press.frontend.components.LoggedInNav
+import press.frontend.components.LoggedInNavProps
+import press.frontend.pages.AdminUsersPage
+import press.frontend.pages.AdminUsersProps
 import press.frontend.pages.LoginPage
 import press.frontend.pages.LoginProps
 import press.frontend.pages.ReaderPage
 import press.frontend.pages.ReaderProps
 import press.frontend.pages.SettingsPage
 import press.frontend.pages.SettingsProps
+import press.frontend.pages.SubscriptionsPage
+import press.frontend.pages.SubscriptionsProps
 import scala.scalajs.concurrent.JSExecutionContext.Implicits.queue
 import scala.util.Failure
 import scala.util.Success
@@ -40,8 +47,9 @@ object AppRoot:
                     ApiClient.getJson("/rest/user/settings", Some(c)).onComplete:
                       case Success(Right(_)) =>
                         ApiClient.getJson("/rest/user/profile", Some(c)).onComplete:
-                          case Success(Right(v)) =>
-                            ApiClient.storeProfileApiKey(v)
+                          case Success(Right(pv)) =>
+                            ApiClient.storeProfileApiKey(pv)
+                            ApiClient.storeProfileAdmin(pv)
                             ctx.hook1.setState(View.Reader).runNow()
                             Router.navigate(View.Reader)
                           case Success(Left(msg)) if ApiClient.isHttpUnauthorized(msg) =>
@@ -75,6 +83,23 @@ object AppRoot:
           ctx.hook1.setState(View.Reader) >> Callback(Router.navigate(View.Reader))
         def goSettings: Callback =
           ctx.hook1.setState(View.Settings) >> Callback(Router.navigate(View.Settings))
+        def goSubscriptions: Callback =
+          ctx.hook1.setState(View.Subscriptions) >> Callback(Router.navigate(View.Subscriptions))
+        def goAdminUsers: Callback =
+          ctx.hook1.setState(View.AdminUsers) >> Callback(Router.navigate(View.AdminUsers))
+        def onLogout: Callback = Callback(Session.clear()) >> goLogin
+        def loggedInNav(active: View): TagMod =
+          LoggedInNav.component(
+            LoggedInNavProps(
+              active = active,
+              showAdminLink = Session.loadAdmin(),
+              goReader = goReader,
+              goSubscriptions = goSubscriptions,
+              goSettings = goSettings,
+              goAdminUsers = goAdminUsers,
+              onLogout = onLogout
+            )
+          )
         <.div(
           ^.minHeight := "100vh",
           server.fold[TagMod](<.p("Loading…")): _ =>
@@ -90,17 +115,32 @@ object AppRoot:
                   )
                 case Some(_) =>
                   <.div(
-                    <.div(
-                      ^.padding := "0.35rem 0.5rem",
-                      ^.borderBottom := "1px solid #ddd",
-                      <.button(^.marginRight := "0.5rem", ^.onClick --> goReader, "Reader"),
-                      <.button(^.onClick --> goSettings, "Settings")
-                    ),
-                    ReaderPage.component(
-                      ReaderProps(
-                        onLogout = Callback(Session.clear()) >> goLogin
-                      )
-                    )
+                    loggedInNav(View.Reader),
+                    ReaderPage.component(ReaderProps(onLogout = onLogout))
+                  )
+            case View.Subscriptions =>
+              Session.load() match
+                case None =>
+                  <.div(
+                    <.p("Sign in required."),
+                    <.button(^.onClick --> goLogin, "Go to login")
+                  )
+                case Some(_) =>
+                  <.div(
+                    loggedInNav(View.Subscriptions),
+                    SubscriptionsPage.component(SubscriptionsProps(onUnauthorized = onLogout))
+                  )
+            case View.AdminUsers =>
+              Session.load() match
+                case None =>
+                  <.div(
+                    <.p("Sign in required."),
+                    <.button(^.onClick --> goLogin, "Go to login")
+                  )
+                case Some(_) =>
+                  <.div(
+                    loggedInNav(View.AdminUsers),
+                    AdminUsersPage.component(AdminUsersProps(onUnauthorized = onLogout))
                   )
             case View.Settings =>
               Session.load() match
@@ -110,10 +150,13 @@ object AppRoot:
                     <.button(^.onClick --> goLogin, "Go to login")
                   )
                 case Some(_) =>
-                  SettingsPage.component(
-                    SettingsProps(
-                      onBack = goReader,
-                      onUnauthorized = Callback(Session.clear()) >> goLogin
+                  <.div(
+                    loggedInNav(View.Settings),
+                    SettingsPage.component(
+                      SettingsProps(
+                        onBack = goReader,
+                        onUnauthorized = onLogout
+                      )
                     )
                   )
         )

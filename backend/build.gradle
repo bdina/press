@@ -145,7 +145,7 @@ test {
 def javaMajor = Integer.parseInt("${JavaVersion.current().majorVersion}")
 def javaOutputVersion = Math.max(11, javaMajor)
 
-def scalaCompilerParams = [
+def scalaCompilerParamsBase = [
   '-feature',
   '-explain',
   '-language:noAutoTupling',
@@ -157,12 +157,17 @@ def scalaCompilerParams = [
   "-Xunchecked-java-output-version:${javaOutputVersion}".toString()
 ]
 
-tasks.withType(org.gradle.api.tasks.scala.ScalaCompile).configureEach {
-  scalaCompileOptions.deprecation = true
-  scalaCompileOptions.additionalParameters = scalaCompilerParams
-}
+def scalaCompilerParams = scalaCompilerParamsBase + ['-Werror']
 
-tasks.named('compileTestScala').configure {
-  def testParams = scalaCompilerParams + ['-Wconf:any:s']
-  scalaCompileOptions.additionalParameters = testParams
+// compileTestScala: no -Werror; ScalaTest route ~> check blocks trigger many unused-Assertion warnings.
+tasks.withType(org.gradle.api.tasks.scala.ScalaCompile).configureEach {
+  task ->
+    scalaCompileOptions.deprecation = true
+    if (task.name == 'compileTestScala')
+      scalaCompileOptions.additionalParameters = scalaCompilerParamsBase + [
+        '-Wconf:cat=unused:s',
+        '-Wconf:msg=discarded non-Unit value of type org.apache.pekko.Done:s'
+      ]
+    else
+      scalaCompileOptions.additionalParameters = scalaCompilerParams
 }

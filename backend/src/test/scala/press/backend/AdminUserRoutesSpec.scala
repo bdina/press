@@ -94,3 +94,34 @@ final class AdminUserRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTes
       HttpEntity(ContentTypes.`application/json`, s"""{"id":$bobId}""")
     ) ~> addCredentials(adminCreds) ~> route ~> check:
       status shouldBe StatusCodes.OK
+
+  test("admin save with password resets user credentials"):
+    val (route, _) = routeWithDs("press_admin_password_reset")
+    Post(
+      "/rest/user/initialSetup",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"adm2","password":"secret12","email":"a2@b.c"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    Post(
+      "/rest/user/register",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"pat","password":"secret12","email":"pat@b.c"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    val adminCreds = BasicHttpCredentials("adm2", "secret12")
+    var patId = 0L
+    Get("/rest/admin/user/getAll") ~> addCredentials(adminCreds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      val users = responseAs[List[UserModel]]
+      patId = users.find(_.name == "pat").map(_.id).getOrElse(fail("pat missing"))
+    Post(
+      "/rest/admin/user/save",
+      HttpEntity(
+        ContentTypes.`application/json`,
+        s"""{"id":$patId,"name":"pat","email":"pat@b.c","password":"freshpass99","enabled":true,"admin":false}"""
+      )
+    ) ~> addCredentials(adminCreds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    Get("/rest/user/settings") ~> addCredentials(BasicHttpCredentials("pat", "secret12")) ~> route ~> check:
+      status shouldBe StatusCodes.Unauthorized
+    Get("/rest/user/settings") ~> addCredentials(BasicHttpCredentials("pat", "freshpass99")) ~> route ~> check:
+      status shouldBe StatusCodes.OK
