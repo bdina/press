@@ -41,7 +41,7 @@ object SettingsPage:
       .useState("ALL")
       .useState(Option.empty[String])
       .useState(false)
-      .useState("3")
+      .useState("2")
       .useState("2000")
       .useState(true)
       .useState(false)

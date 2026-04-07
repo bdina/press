@@ -151,3 +151,25 @@ final class MigrationSpec extends AnyFunSuite:
         assert(rs2.next())
         assert(rs2.getLong(1) == 2L)
       finally st2.close()
+
+  test("V006 sets preview auto-read column default to 2 seconds"):
+    val cfg = testConfig("jdbc:h2:mem:press_migration_h;DB_CLOSE_DELAY=-1")
+    val ds = DataSourceBuilder.build(cfg)
+    SchemaMigrationRunner.run(ds)
+    Using.resource(ds.getConnection): c =>
+      val st = c.createStatement()
+      try
+        val rs = st.executeQuery("SELECT version FROM press_schema_version WHERE version = 6")
+        assert(rs.next())
+        assert(rs.getInt(1) == 6)
+      finally st.close()
+      val st2 = c.createStatement()
+      try
+        val rs2 = st2.executeQuery(
+          """SELECT COLUMN_DEFAULT FROM INFORMATION_SCHEMA.COLUMNS
+            |WHERE TABLE_SCHEMA = 'PUBLIC' AND UPPER(TABLE_NAME) = 'USER_SETTINGS'
+            |AND UPPER(COLUMN_NAME) = 'PREVIEW_AUTO_READ_DELAY_SECONDS'""".stripMargin
+        )
+        assert(rs2.next())
+        assert(rs2.getString(1) == "2")
+      finally st2.close()

@@ -5,9 +5,9 @@ import org.scalatest.matchers.should.Matchers
 import ujson.Obj
 
 final class ReaderPageSpec extends AnyFunSuite, Matchers:
-  test("auto-read timer uses default 3 seconds when no explicit setting is present"):
+  test("auto-read timer uses default 2 seconds when no explicit setting is present"):
     val s = ReaderPage.settingsFrom(Obj())
-    s.dwellSeconds shouldBe 3
+    s.dwellSeconds shouldBe 2
 
   test("preview text is truncated to configured previewMaxChars"):
     ReaderPage.truncateText("abcdef", 4) shouldBe "abcd…"

@@ -69,7 +69,7 @@ object Settings:
       readingMode = "ALL",
       readingOrder = "DESC",
       showRead = true,
-      previewAutoReadDelaySeconds = 3,
+      previewAutoReadDelaySeconds = 2,
       previewMaxChars = 2000,
       previewIncludeImages = true,
       sharingSettings = SharingSettings.default,

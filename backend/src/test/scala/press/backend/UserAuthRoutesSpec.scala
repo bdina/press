@@ -59,7 +59,7 @@ final class UserAuthRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest
       status shouldBe StatusCodes.OK
       val s = responseAs[Settings]
       s.readingMode shouldBe "ALL"
-      s.previewAutoReadDelaySeconds shouldBe 3
+      s.previewAutoReadDelaySeconds shouldBe 2
       s.previewMaxChars shouldBe 2000
       s.previewIncludeImages shouldBe true
       val updated = s.copy(
@@ -184,7 +184,7 @@ final class UserAuthRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest
     val (route, _) = routeWithDs("press_user_routes_e")
     val body =
       """{"readingMode":"ALL","readingOrder":"DESC","showRead":true,
-        |"previewAutoReadDelaySeconds":3,"previewMaxChars":2000,"previewIncludeImages":true,
+        |"previewAutoReadDelaySeconds":2,"previewMaxChars":2000,"previewIncludeImages":true,
         |"sharingSettings":{"email":false,"gmail":false,"facebook":false,"twitter":false,"tumblr":false,"pocket":false,"instapaper":false,"buffer":false},
         |"scrollMarks":true,"customCss":null,"customJs":null,"language":null,"scrollSpeed":null,
         |"scrollMode":null,"entriesToKeepOnTopWhenScrolling":null,"starIconDisplayMode":null,

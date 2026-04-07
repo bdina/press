@@ -11,6 +11,7 @@ import press.frontend.CategoryTreeParse.FeedRow
 import press.frontend.Session
 import press.frontend.components.AddFeedForm
 import press.frontend.components.AddFeedProps
+import press.frontend.components.IndeterminateRefreshProgress
 import scala.scalajs.concurrent.JSExecutionContext.Implicits.queue
 import scala.util.Failure
 import scala.util.Success
@@ -35,6 +36,7 @@ object SubscriptionsPage:
       .useState(Option.empty[String])
       .useState(false)
       .useState("")
+      .useState(false)
       .useEffectOnMountBy { ctx =>
         Callback {
           creds match
@@ -65,6 +67,7 @@ object SubscriptionsPage:
         val err = ctx.hook7.value
         val loading = ctx.hook8.value
         val editFilter = ctx.hook9.value
+        val refreshAllInProgress = ctx.hook10.value
         def setErr(m: Option[String]): Callback = ctx.hook7.setState.value(m)
         def refresh: Callback = Callback {
           creds match
@@ -167,12 +170,18 @@ object SubscriptionsPage:
             creds match
               case None => ()
               case Some(c) =>
+                ctx.hook10.setState.value(true).runNow()
                 ApiClient.getIgnoreBody("/rest/feed/refreshAll", Some(c)).onComplete:
-                  case Success(Right(_)) => refresh.runNow()
+                  case Success(Right(_)) =>
+                    ctx.hook10.setState.value(false).runNow()
+                    refresh.runNow()
                   case Success(Left(msg)) =>
+                    ctx.hook10.setState.value(false).runNow()
                     if ApiClient.isHttpUnauthorized(msg) then props.onUnauthorized.runNow()
                     else ctx.hook7.setState.value(Some(msg)).runNow()
-                  case Failure(ex) => ctx.hook7.setState.value(Some(ex.getMessage)).runNow()
+                  case Failure(ex) =>
+                    ctx.hook10.setState.value(false).runNow()
+                    ctx.hook7.setState.value(Some(ex.getMessage)).runNow()
           }
         def importOpmlFile(ev: japgolly.scalajs.react.ReactEventFromInput): Callback =
           Callback {
@@ -221,7 +230,12 @@ object SubscriptionsPage:
                   ),
                   " Import OPML"
                 ),
-                <.button(^.onClick --> refreshAllFeeds, "Refresh all feeds")
+                <.button(
+                  ^.disabled := refreshAllInProgress,
+                  ^.onClick --> refreshAllFeeds,
+                  "Refresh all feeds"
+                ),
+                IndeterminateRefreshProgress.when(refreshAllInProgress)
               ),
               <.table(
                 ^.width := "100%",

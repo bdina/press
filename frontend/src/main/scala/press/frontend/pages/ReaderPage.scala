@@ -8,6 +8,7 @@ import org.scalajs.dom
 import press.frontend.ApiClient
 import press.frontend.CategoryTreeParse
 import press.frontend.Session
+import press.frontend.components.IndeterminateRefreshProgress
 import scala.scalajs.concurrent.JSExecutionContext.Implicits.queue
 import scala.scalajs.js
 import scala.scalajs.js.URIUtils
@@ -61,7 +62,7 @@ object ReaderPage:
 
   private[pages] def settingsFrom(v: Value): ReaderSettings =
     val o = v.obj
-    val dwell = o.get("previewAutoReadDelaySeconds").collect { case Num(n) => n.toInt }.getOrElse(3).max(1)
+    val dwell = o.get("previewAutoReadDelaySeconds").collect { case Num(n) => n.toInt }.getOrElse(2).max(1)
     val maxChars = o.get("previewMaxChars").collect { case Num(n) => n.toInt }.getOrElse(2000).max(100)
     val includeImages = o.get("previewIncludeImages").collect { case Bool(b) => b }.getOrElse(true)
     ReaderSettings(dwell, maxChars, includeImages)
@@ -117,6 +118,7 @@ object ReaderPage:
       .useState(ReaderSettings(3, 2000, true))
       .useState(defaultSubscriptionPanePx)
       .useState(defaultListingPanePx)
+      .useState(false)
       .useEffectOnMountBy { ctx =>
         Callback {
           creds match
@@ -248,6 +250,7 @@ object ReaderPage:
         val settings = ctx.hook12.value
         val subscriptionPanePx = ctx.hook13.value
         val listingPanePx = ctx.hook14.value
+        val feedRefreshInProgress = ctx.hook15.value
         val viewportWidth = dom.window.innerWidth.toInt
         val maxSubscriptionFromViewport =
           math.max(minSubscriptionPanePx, viewportWidth - listingPanePx - minPreviewPanePx - 48)
@@ -326,14 +329,18 @@ object ReaderPage:
               creds match
                 case None => ()
                 case Some(c) =>
+                  ctx.hook15.setState.value(true).runNow()
                   ApiClient.getIgnoreBody(s"/rest/feed/refresh?id=$fid", Some(c)).onComplete:
                     case Success(Right(_)) =>
+                      ctx.hook15.setState.value(false).runNow()
                       refreshEntries.runNow()
                       refreshTree.runNow()
                     case Success(Left(msg)) =>
+                      ctx.hook15.setState.value(false).runNow()
                       if ApiClient.isHttpUnauthorized(msg) then props.onLogout.runNow()
                       else ctx.hook5.setState.value(Some(msg)).runNow()
-                    case Failure(_) => ()
+                    case Failure(_) =>
+                      ctx.hook15.setState.value(false).runNow()
             }
         def openArticleUrl(url: String, entryId: String): Callback =
           Callback {
@@ -478,7 +485,13 @@ object ReaderPage:
                 TagMod(
                   <.button(^.width := "100%", ^.marginBottom := "0.2rem", ^.onClick --> markSelectedFeed(true), "Mark all read"),
                   <.button(^.width := "100%", ^.marginBottom := "0.2rem", ^.onClick --> markSelectedFeed(false), "Mark all unread"),
-                  <.button(^.width := "100%", ^.onClick --> refreshSelectedFeed, "Refresh selected feed")
+                  <.button(
+                    ^.width := "100%",
+                    ^.disabled := feedRefreshInProgress,
+                    ^.onClick --> refreshSelectedFeed,
+                    "refresh feed"
+                  ),
+                  IndeterminateRefreshProgress.when(feedRefreshInProgress)
                 )
             ),
             <.p(^.marginTop := "0.5rem", ^.fontSize := "0.9rem", <.a(^.href := "#/subscriptions", "Manage subscriptions…"))
