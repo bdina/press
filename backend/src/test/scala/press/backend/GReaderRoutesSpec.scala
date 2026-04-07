@@ -3,10 +3,13 @@ package press.backend
 import com.typesafe.config.ConfigFactory
 import org.apache.pekko.http.scaladsl.model.ContentTypes
 import org.apache.pekko.http.scaladsl.model.HttpEntity
+import org.apache.pekko.http.scaladsl.model.HttpHeader
+import org.apache.pekko.http.scaladsl.model.headers.Authorization
 import org.apache.pekko.http.scaladsl.model.StatusCodes
 import org.apache.pekko.http.scaladsl.model.headers.BasicHttpCredentials
 import org.apache.pekko.http.scaladsl.model.headers.RawHeader
 import org.apache.pekko.http.scaladsl.server.Route
+import org.apache.pekko.http.scaladsl.testkit.RouteTestTimeout
 import org.apache.pekko.http.scaladsl.testkit.ScalatestRouteTest
 import org.junit.runner.RunWith
 import org.scalatest.funsuite.AnyFunSuite
@@ -20,8 +23,12 @@ import press.backend.db.DataSourceBuilder
 import press.backend.db.SchemaMigrationRunner
 import spray.json.*
 
+import scala.concurrent.duration.*
+
 @RunWith(classOf[JUnitRunner])
 final class GReaderRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
+
+  implicit val routeTestTimeout: RouteTestTimeout = RouteTestTimeout(15.seconds)
 
   private def routeWithDs(memName: String): Route =
     val cfg = AppConfig(
@@ -79,7 +86,31 @@ final class GReaderRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
         txt should include("SID=")
         val authLine = txt.linesIterator.find(_.startsWith("Auth=")).getOrElse(fail("no Auth"))
         val authVal = authLine.stripPrefix("Auth=").trim
+        HttpHeader.parse("authorization", s"GoogleLogin auth=$authVal") match
+          case HttpHeader.ParsingResult.Error(e) =>
+            fail(s"Authorization should parse strictly: ${e.summary}")
+          case HttpHeader.ParsingResult.Ok(h, errs) =>
+            errs shouldBe Nil
+            h shouldBe a[Authorization]
         Get("/api/greader.php/reader/api/0/subscription/list?output=json") ~>
           addHeader(RawHeader("Authorization", s"GoogleLogin auth=$authVal")) ~> route ~> check:
           status shouldBe StatusCodes.OK
           responseAs[String] should include("subscriptions")
+        val authNetNewsWireStyle = authVal.replace('|', '/')
+        Get("/api/greader.php/reader/api/0/subscription/list?output=json") ~>
+          addHeader(RawHeader("Authorization", s"GoogleLogin auth=$authNetNewsWireStyle")) ~> route ~> check:
+          status shouldBe StatusCodes.OK
+          responseAs[String] should include("subscriptions")
+        Get(
+          "/api/greader.php/reader/api/0/stream/items/ids?output=json&n=10&s=user/-/state/com.google/reading-list"
+        ) ~> addHeader(RawHeader("Authorization", s"GoogleLogin auth=$authVal")) ~> route ~> check:
+          status shouldBe StatusCodes.OK
+          val body = responseAs[String].parseJson.asJsObject
+          body.fields should contain key "itemRefs"
+
+  test("GoogleLogin auth value with slash is rejected by strict HTTP Authorization parse"):
+    HttpHeader.parse("authorization", "GoogleLogin auth=testuser/notokenchars") match
+      case HttpHeader.ParsingResult.Error(_) =>
+      case HttpHeader.ParsingResult.Ok(_, err :: _) if err.summary.contains("Invalid input '/'") =>
+      case ok =>
+        fail(s"expected fatal or non-fatal parse failure for '/' in token, got $ok")

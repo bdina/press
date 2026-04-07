@@ -689,6 +689,7 @@ object JdbcFeedEntryRepository:
       """SELECT fe.id, fs.id, fes.id
         |FROM feed_entry fe
         |JOIN feed_subscription fs ON fs.feed_id = fe.feed_id AND fs.user_id = ?
+        |LEFT JOIN feed_entry_content fec ON fec.entry_id = fe.id
         |LEFT JOIN feed_entry_status fes
         | ON fes.entry_id = fe.id AND fes.user_id = fs.user_id AND fes.subscription_id = fs.id
         |WHERE fs.user_id = ? """.stripMargin

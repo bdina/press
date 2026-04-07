@@ -3,6 +3,7 @@ package press.backend.service
 import press.backend.api.dto.ApiError
 import press.backend.api.dto.RegistrationRequest
 import press.backend.config.AppConfig
+import press.backend.greader.GReaderSessionStore
 import press.backend.repository.jdbc.JdbcUserRepository
 import press.backend.repository.jdbc.JdbcUserSettingsRepository
 import press.backend.security.Passwords
@@ -18,6 +19,9 @@ object RegistrationService:
     val pw = req.password
     val em = req.email.trim
     if n.isEmpty then return Left(ApiError("name is required", Some("VALIDATION")))
+    GReaderSessionStore.ensureUsernameCompatibleWithReaderApi(n) match
+      case Left(e) => return Left(e)
+      case Right(()) => ()
     if pw.length < cfg.minimumPasswordLength then
       return Left(ApiError(s"password must be at least ${cfg.minimumPasswordLength} characters", Some("VALIDATION")))
     if cfg.emailAddressRequired && em.isEmpty then
