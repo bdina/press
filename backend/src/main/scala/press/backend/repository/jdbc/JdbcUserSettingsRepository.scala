@@ -10,7 +10,7 @@ object JdbcUserSettingsRepository:
     Using.resource(
       c.prepareStatement(
         """INSERT INTO user_settings (user_id, reading_mode, reading_order, show_read, scroll_marks)
-          |VALUES (?, 'ALL', 'DESC', TRUE, TRUE)""".stripMargin
+          |VALUES (?, 'UNREAD', 'DESC', TRUE, TRUE)""".stripMargin
       )
     ): st =>
       st.setLong(1, userId)

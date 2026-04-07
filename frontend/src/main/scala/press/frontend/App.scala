@@ -135,7 +135,9 @@ object AppRoot:
           )
         <.div(
           ^.minHeight := "100vh",
-          server.fold[TagMod](<.p("Loading…")): _ =>
+          server.fold[TagMod](<.p("Loading…")): sv =>
+            val treeReloadMs =
+              sv.obj.get("treeReloadInterval").collect { case Num(n) => n.toLong }.getOrElse(0L)
             effectiveView match
             case View.Login =>
               LoginPage.component(LoginProps(needSetup, onDone = goReader))
@@ -167,7 +169,9 @@ object AppRoot:
                     <.div(
                       ^.flex := "1",
                       ^.minHeight := "0",
-                      ReaderPage.component(ReaderProps(onLogout = onLogout))
+                      ReaderPage.component(
+                        ReaderProps(onLogout = onLogout, treeReloadIntervalMs = treeReloadMs)
+                      )
                     )
                   )
             case View.Subscriptions =>

@@ -61,3 +61,7 @@ final class AppConfig(val raw: Config):
   val refresh: RefreshConfig =
     if raw.hasPath("press.refresh") then RefreshConfig.fromSubConfig(raw.getConfig("press.refresh"))
     else RefreshConfig.disabled
+
+  val treeReloadIntervalMs: Long =
+    if raw.hasPath("press.ui.tree-reload-interval-ms") then raw.getLong("press.ui.tree-reload-interval-ms")
+    else 60000L

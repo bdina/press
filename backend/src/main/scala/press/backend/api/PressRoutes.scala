@@ -590,7 +590,7 @@ object PressRoutes:
       demoAccountEnabled = cfg.demoAccountEnabled,
       websocketEnabled = false,
       websocketPingInterval = 0L,
-      treeReloadInterval = 0L,
+      treeReloadInterval = cfg.treeReloadIntervalMs,
       forceRefreshCooldownDuration = 0L,
       initialSetupRequired = initialSetupRequired,
       minimumPasswordLength = cfg.minimumPasswordLength,

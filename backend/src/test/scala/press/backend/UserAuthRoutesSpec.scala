@@ -58,7 +58,7 @@ final class UserAuthRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest
     Get("/rest/user/settings") ~> addCredentials(creds) ~> route ~> check:
       status shouldBe StatusCodes.OK
       val s = responseAs[Settings]
-      s.readingMode shouldBe "ALL"
+      s.readingMode shouldBe "UNREAD"
       s.previewAutoReadDelaySeconds shouldBe 2
       s.previewMaxChars shouldBe 2000
       s.previewIncludeImages shouldBe true

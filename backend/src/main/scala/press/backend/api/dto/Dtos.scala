@@ -66,7 +66,7 @@ final case class Settings(
 object Settings:
   def defaultStored: Settings =
     Settings(
-      readingMode = "ALL",
+      readingMode = "UNREAD",
       readingOrder = "DESC",
       showRead = true,
       previewAutoReadDelaySeconds = 2,

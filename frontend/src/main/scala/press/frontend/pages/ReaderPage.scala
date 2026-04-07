@@ -17,7 +17,7 @@ import scala.util.Failure
 import scala.util.Success
 import ujson.*
 
-final case class ReaderProps(onLogout: Callback)
+final case class ReaderProps(onLogout: Callback, treeReloadIntervalMs: Long)
 
 object ReaderPage:
   given Reusability[ReaderProps] = Reusability.always
@@ -101,12 +101,30 @@ object ReaderPage:
       .flatMap(ls => Option(ls.getItem(key)))
       .flatMap(raw => Try(raw.toInt).toOption)
 
+  private def withReadingMode(body: Value, mode: String): Value =
+    val cp = read(write(body))
+    cp.obj.update("readingMode", Str(mode))
+    cp
+
+  private object ReaderPageSync:
+    @volatile var selFeed: Option[Long] = None
+    @volatile var readType: String = "UNREAD"
+    @volatile var order: String = "DESC"
+    @volatile var pollHandle: Option[Int] = None
+    def updateKeys(sf: Option[Long], rt: String, o: String): Unit =
+      selFeed = sf
+      readType = rt
+      order = o
+    def clearPoll(): Unit =
+      pollHandle.foreach(dom.window.clearInterval)
+      pollHandle = None
+
   val component =
     ScalaFn
       .withHooks[ReaderProps]
       .useState(Option.empty[Value])
       .useState(Option.empty[Long])
-      .useState("ALL")
+      .useState("UNREAD")
       .useState(Option.empty[Value])
       .useState(Option.empty[String])
       .useState(Option.empty[String])
@@ -119,6 +137,8 @@ object ReaderPage:
       .useState(defaultSubscriptionPanePx)
       .useState(defaultListingPanePx)
       .useState(false)
+      .useState(false)
+      .useState(Option.empty[Value])
       .useEffectOnMountBy { ctx =>
         Callback {
           creds match
@@ -126,8 +146,11 @@ object ReaderPage:
             case Some(c) =>
               ApiClient.getJson("/rest/user/settings", Some(c)).onComplete:
                 case Success(Right(sv)) =>
-                  sv.obj.get("readingMode").collect { case Str(rm) if rm == "UNREAD" || rm == "ALL" => rm }.foreach:
-                    rm => ctx.hook3.setState.value(rm).runNow()
+                  ctx.hook17.setState.value(Some(sv)).runNow()
+                  sv.obj.get("readingMode") match
+                    case Some(Str(rm)) if rm == "UNREAD" || rm == "ALL" || rm == "READ" =>
+                      ctx.hook3.setState.value(rm).runNow()
+                    case _ => ()
                   ctx.hook12.setState.value(settingsFrom(sv)).runNow()
                 case Success(Left(msg)) if ApiClient.isHttpUnauthorized(msg) =>
                   ctx.props.onLogout.runNow()
@@ -149,6 +172,42 @@ object ReaderPage:
           readStoredInt(listingPaneStorageKey)
             .map(v => clamp(v, minListingPanePx, maxListingPanePx))
             .foreach(v => ctx.hook14.setState.value(v).runNow())
+        }
+      }
+      .useEffectOnMountBy { ctx =>
+        Callback {
+          val intervalMs = ctx.props.treeReloadIntervalMs
+          val onLogoutCb = ctx.props.onLogout
+          def runSync(): Unit =
+            Session.load() match
+              case None => ()
+              case Some(c) =>
+                def onErr(msg: String): Unit =
+                  if ApiClient.isHttpUnauthorized(msg) then onLogoutCb.runNow()
+                  else ctx.hook5.setState.value(Some(msg)).runNow()
+                ApiClient.getJson("/rest/category/get", Some(c)).onComplete:
+                  case Success(Right(v)) => ctx.hook1.setState.value(Some(v)).runNow()
+                  case Success(Left(msg)) => onErr(msg)
+                  case Failure(_) => ()
+                val path =
+                  entriesPath(ReaderPageSync.selFeed, ReaderPageSync.readType, ReaderPageSync.order)
+                ApiClient.getJson(path, Some(c)).onComplete:
+                  case Success(Right(v)) => ctx.hook4.setState(Some(v)).runNow()
+                  case Success(Left(msg)) => onErr(msg)
+                  case Failure(_) => ()
+          val visHandler: js.Function1[dom.Event, Unit] =
+            (_: dom.Event) =>
+              if dom.document.visibilityState == "visible" then runSync()
+          dom.document.addEventListener("visibilitychange", visHandler)
+          ReaderPageSync.clearPoll()
+          if intervalMs > 0 then
+            val h = dom.window.setInterval(
+              () =>
+                if dom.document.visibilityState == "visible" then runSync()
+              ,
+              intervalMs.toDouble
+            )
+            ReaderPageSync.pollHandle = Some(h)
         }
       }
       .useEffectWithDepsBy(ctx => (ctx.hook13.value, ctx.hook14.value)) { _ => dims =>
@@ -245,12 +304,14 @@ object ReaderPage:
         val selEntry = ctx.hook6.value
         val entryJv = ctx.hook7.value
         val order = ctx.hook9.value
+        ReaderPageSync.updateKeys(selFeed, readType, order)
         val subscriptionSearch = ctx.hook10.value
         val postSearch = ctx.hook11.value.trim.toLowerCase
         val settings = ctx.hook12.value
         val subscriptionPanePx = ctx.hook13.value
         val listingPanePx = ctx.hook14.value
         val feedRefreshInProgress = ctx.hook15.value
+        val refreshAllInProgress = ctx.hook16.value
         val viewportWidth = dom.window.innerWidth.toInt
         val maxSubscriptionFromViewport =
           math.max(minSubscriptionPanePx, viewportWidth - listingPanePx - minPreviewPanePx - 48)
@@ -259,7 +320,22 @@ object ReaderPage:
           math.max(minListingPanePx, viewportWidth - effectiveSubscriptionPanePx - minPreviewPanePx - 48)
         val effectiveListingPanePx = clamp(listingPanePx, minListingPanePx, maxListingFromViewport)
         def setSel(f: Option[Long]): Callback = ctx.hook2.setState.value(f)
-        def setRead(t: String): Callback = ctx.hook3.setState.value(t)
+        def setRead(t: String): Callback =
+          ctx.hook3.setState.value(t) >> Callback {
+            creds match
+              case None => ()
+              case Some(c) =>
+                ctx.hook17.value match
+                  case None => ()
+                  case Some(body) =>
+                    val payload = withReadingMode(body, t)
+                    ApiClient.postJson("/rest/user/settings", payload, Some(c)).onComplete:
+                      case Success(Right(_)) => ctx.hook17.setState.value(Some(payload)).runNow()
+                      case Success(Left(msg)) =>
+                        if ApiClient.isHttpUnauthorized(msg) then props.onLogout.runNow()
+                        else ctx.hook5.setState.value(Some(msg)).runNow()
+                      case Failure(_) => ()
+          }
         def setSelEntry(id: Option[String]): Callback = ctx.hook6.setState.value(id)
         def setOrder(v: String): Callback = ctx.hook9.setState.value(v) >> ctx.hook6.setState.value(None)
         def refreshTree: Callback =
@@ -342,6 +418,25 @@ object ReaderPage:
                     case Failure(_) =>
                       ctx.hook15.setState.value(false).runNow()
             }
+        def refreshAllFeeds: Callback =
+          Callback {
+            creds match
+              case None => ()
+              case Some(c) =>
+                ctx.hook16.setState.value(true).runNow()
+                ApiClient.getIgnoreBody("/rest/feed/refreshAll", Some(c)).onComplete:
+                  case Success(Right(_)) =>
+                    ctx.hook16.setState.value(false).runNow()
+                    refreshEntries.runNow()
+                    refreshTree.runNow()
+                  case Success(Left(msg)) =>
+                    ctx.hook16.setState.value(false).runNow()
+                    if ApiClient.isHttpUnauthorized(msg) then props.onLogout.runNow()
+                    else ctx.hook5.setState.value(Some(msg)).runNow()
+                  case Failure(ex) =>
+                    ctx.hook16.setState.value(false).runNow()
+                    ctx.hook5.setState.value(Some(ex.getMessage)).runNow()
+          }
         def openArticleUrl(url: String, entryId: String): Callback =
           Callback {
             creds match
@@ -487,12 +582,22 @@ object ReaderPage:
                   <.button(^.width := "100%", ^.marginBottom := "0.2rem", ^.onClick --> markSelectedFeed(false), "Mark all unread"),
                   <.button(
                     ^.width := "100%",
-                    ^.disabled := feedRefreshInProgress,
+                    ^.disabled := feedRefreshInProgress || refreshAllInProgress,
                     ^.onClick --> refreshSelectedFeed,
                     "refresh feed"
                   ),
                   IndeterminateRefreshProgress.when(feedRefreshInProgress)
                 )
+            ),
+            <.div(
+              ^.marginTop := "0.35rem",
+              <.button(
+                ^.width := "100%",
+                ^.disabled := refreshAllInProgress || feedRefreshInProgress,
+                ^.onClick --> refreshAllFeeds,
+                "Refresh all feeds"
+              ),
+              IndeterminateRefreshProgress.when(refreshAllInProgress)
             ),
             <.p(^.marginTop := "0.5rem", ^.fontSize := "0.9rem", <.a(^.href := "#/subscriptions", "Manage subscriptions…"))
           ),

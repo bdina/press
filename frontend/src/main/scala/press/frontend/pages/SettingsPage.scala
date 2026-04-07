@@ -38,7 +38,7 @@ object SettingsPage:
     ScalaFn
       .withHooks[SettingsProps]
       .useState(Option.empty[Value])
-      .useState("ALL")
+      .useState("UNREAD")
       .useState(Option.empty[String])
       .useState(false)
       .useState("2")

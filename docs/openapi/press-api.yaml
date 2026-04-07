@@ -101,7 +101,7 @@ components:
       properties:
         readingMode:
           type: string
-          enum: [ALL, UNREAD]
+          enum: [ALL, UNREAD, READ]
         readingOrder:
           type: string
           enum: [ASC, DESC]
