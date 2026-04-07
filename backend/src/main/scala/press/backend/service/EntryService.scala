@@ -2,6 +2,7 @@ package press.backend.service
 
 import press.backend.api.AuthUser
 import press.backend.api.dto.ApiError
+import press.backend.api.dto.Entry
 import press.backend.api.dto.MarkRequest
 import press.backend.api.dto.EntryMarkItem
 import press.backend.api.dto.MultipleMarkRequest
@@ -14,6 +15,12 @@ import scala.util.Using
 
 object EntryService:
   private val synthetic = """^e-(\d+)-(\d+)$""".r
+
+  def getEntry(ds: DataSource, auth: AuthUser, rawId: String): Either[ApiError, Entry] =
+    Using.resource(ds.getConnection): c =>
+      JdbcFeedEntryRepository.findEntryForUser(c, auth.userId, rawId) match
+        case None => Left(ApiError("entry not found", Some("NOT_FOUND")))
+        case Some(e) => Right(e)
 
   def markMultiple(ds: DataSource, auth: AuthUser, req: MultipleMarkRequest): Either[ApiError, Unit] =
     def loop(xs: List[EntryMarkItem]): Either[ApiError, Unit] =

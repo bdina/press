@@ -50,15 +50,23 @@ object AppRoot:
                           case Success(Right(pv)) =>
                             ApiClient.storeProfileApiKey(pv)
                             ApiClient.storeProfileAdmin(pv)
-                            ctx.hook1.setState(View.Reader).runNow()
-                            Router.navigate(View.Reader)
+                            val cur = Router.current()
+                            if cur == View.Login then
+                              ctx.hook1.setState(View.Reader).runNow()
+                              Router.navigate(View.Reader)
+                            else
+                              ctx.hook1.setState(cur).runNow()
                           case Success(Left(msg)) if ApiClient.isHttpUnauthorized(msg) =>
                             Session.clear()
                             ctx.hook1.setState(View.Login).runNow()
                             Router.navigate(View.Login)
                           case Success(Left(_)) | Failure(_) =>
-                            ctx.hook1.setState(View.Reader).runNow()
-                            Router.navigate(View.Reader)
+                            val cur = Router.current()
+                            if cur == View.Login then
+                              ctx.hook1.setState(View.Reader).runNow()
+                              Router.navigate(View.Reader)
+                            else
+                              ctx.hook1.setState(cur).runNow()
                       case Success(Left(_)) | Failure(_) =>
                         Session.clear()
                         ctx.hook1.setState(View.Login).runNow()

@@ -173,6 +173,13 @@ object JdbcFeedEntryRepository:
     case All, Starred
     case Category(subscriptionIds: List[Long])
 
+  private val subscriptionFilterPredicate =
+    """ AND (
+      |  TRIM(COALESCE(fs.filter, '')) = ''
+      |  OR COALESCE(fec.title, '') LIKE ('%' || fs.filter || '%')
+      |  OR COALESCE(fec.content, '') LIKE ('%' || fs.filter || '%')
+      |) """.stripMargin.replace('\n', ' ')
+
   def subscriptionIdsAll(c: Connection, userId: Long): List[Long] =
     Using.resource(
       c.prepareStatement("SELECT id FROM feed_subscription WHERE user_id = ? ORDER BY id")
@@ -194,7 +201,8 @@ object JdbcFeedEntryRepository:
       order: String,
       keywords: Option[String],
       excludedSubscriptionIds: Option[List[Long]],
-      tag: Option[String]
+      tag: Option[String],
+      includeContent: Boolean
   ): (List[Entry], Boolean) =
     val ignoredRead =
       scope == EntryScope.Starred || keywords.exists(_.trim.nonEmpty) || tag.exists(_.trim.nonEmpty)
@@ -202,12 +210,13 @@ object JdbcFeedEntryRepository:
     val kw = keywords.map(_.trim).filter(_.nonEmpty)
     val kwPat = kw.map(k => s"%${k.replace("%", "\\%").replace("_", "\\_")}%")
     val excl = excludedSubscriptionIds.filter(_.nonEmpty)
+    val contentSel = if includeContent then "fec.content" else "CAST(NULL AS CLOB)"
     val sql = StringBuilder()
     sql.append(
-      """SELECT fe.id, fes.id, fe.guid, fec.title, fe.url,
+      s"""SELECT fe.id, fes.id, fe.guid, fec.title, fe.url,
         |CASE WHEN fes.id IS NULL THEN FALSE ELSE fes.is_read END,
         |CASE WHEN fes.id IS NULL THEN FALSE ELSE fes.starred END,
-        |fe.author, fe.published, fe.inserted_at, fec.content, fs.title, f.rss_url, fs.id
+        |fe.author, fe.published, fe.inserted_at, $contentSel, fs.title, f.rss_url, fs.id
         |FROM feed_entry fe
         |JOIN feed_subscription fs ON fs.feed_id = fe.feed_id
         |JOIN feed f ON f.id = fs.feed_id
@@ -227,8 +236,11 @@ object JdbcFeedEntryRepository:
     readType match
       case "UNREAD" if !ignoredRead =>
         sql.append(" AND (fes.id IS NULL OR fes.is_read = FALSE) ")
+      case "READ" if !ignoredRead =>
+        sql.append(" AND fes.id IS NOT NULL AND fes.is_read = TRUE ")
       case _ =>
         ()
+    sql.append(subscriptionFilterPredicate)
     newerThan.foreach: _ =>
       sql.append(" AND COALESCE(fe.published, fe.inserted_at) > ? ")
     kwPat.foreach: _ =>
@@ -295,6 +307,81 @@ object JdbcFeedEntryRepository:
         val trimmed = if hasMore then rows.dropRight(1) else rows
         (trimmed, hasMore)
 
+  def findEntryForUser(c: Connection, userId: Long, rawId: String): Option[Entry] =
+    val t = rawId.trim
+    val synthetic = """^e-(\d+)-(\d+)$""".r
+    def mapRow(rs: java.sql.ResultSet): Entry =
+      val entryId = rs.getLong(1)
+      val statusId = rs.getLong(2)
+      val hasStatus = !rs.wasNull()
+      val published = Option(rs.getTimestamp(9)).map(_.toInstant.toEpochMilli)
+      val rssUrl = rs.getString(13)
+      val subId = rs.getLong(14)
+      val idStr =
+        if hasStatus then statusId.toString
+        else s"e-${entryId}-${subId}"
+      Entry(
+        id = idStr,
+        guid = Option(rs.getString(3)).filter(_.nonEmpty),
+        title = Option(rs.getString(4)).filter(_.nonEmpty),
+        url = Option(rs.getString(5)).filter(_.nonEmpty),
+        read = rs.getBoolean(6),
+        starred = rs.getBoolean(7),
+        published = published,
+        updated = None,
+        tags = Nil,
+        content = Option(rs.getString(11)).filter(_.nonEmpty),
+        author = Option(rs.getString(8)).filter(_.nonEmpty),
+        feedName = Option(rs.getString(12)).filter(_.nonEmpty),
+        feedUrl = Option(rssUrl).filter(_.nonEmpty),
+        feedId = Some(subId),
+        iconUrl = None
+      )
+    val baseFrom =
+      """FROM feed_entry fe
+        |JOIN feed_subscription fs ON fs.feed_id = fe.feed_id
+        |JOIN feed f ON f.id = fs.feed_id
+        |LEFT JOIN feed_entry_content fec ON fec.entry_id = fe.id
+        |LEFT JOIN feed_entry_status fes
+        | ON fes.entry_id = fe.id AND fes.user_id = fs.user_id AND fes.subscription_id = fs.id
+        |""".stripMargin
+    t match
+      case synthetic(entStr, subStr) =>
+        (entStr.toLongOption, subStr.toLongOption) match
+          case (Some(entryId), Some(subId)) =>
+            val sql =
+              s"""SELECT fe.id, fes.id, fe.guid, fec.title, fe.url,
+                |CASE WHEN fes.id IS NULL THEN FALSE ELSE fes.is_read END,
+                |CASE WHEN fes.id IS NULL THEN FALSE ELSE fes.starred END,
+                |fe.author, fe.published, fe.inserted_at, fec.content, fs.title, f.rss_url, fs.id
+                |$baseFrom
+                |WHERE fs.user_id = ? AND fe.id = ? AND fs.id = ? """.stripMargin
+            Using.resource(c.prepareStatement(sql)): st =>
+              st.setLong(1, userId)
+              st.setLong(2, entryId)
+              st.setLong(3, subId)
+              Using.resource(st.executeQuery()): rs =>
+                if rs.next() then Some(mapRow(rs)) else None
+          case _ => None
+      case digits if digits.nonEmpty && digits.forall(_.isDigit) =>
+        digits.toLongOption match
+          case Some(statusId) =>
+            val sql =
+              s"""SELECT fe.id, fes.id, fe.guid, fec.title, fe.url,
+                |CASE WHEN fes.id IS NULL THEN FALSE ELSE fes.is_read END,
+                |CASE WHEN fes.id IS NULL THEN FALSE ELSE fes.starred END,
+                |fe.author, fe.published, fe.inserted_at, fec.content, fs.title, f.rss_url, fs.id
+                |$baseFrom
+                |WHERE fs.user_id = ? AND fes.id = ? AND fes.user_id = ? """.stripMargin
+            Using.resource(c.prepareStatement(sql)): st =>
+              st.setLong(1, userId)
+              st.setLong(2, statusId)
+              st.setLong(3, userId)
+              Using.resource(st.executeQuery()): rs =>
+                if rs.next() then Some(mapRow(rs)) else None
+          case None => None
+      case _ => None
+
   def markScope(
       c: Connection,
       userId: Long,
@@ -344,6 +431,7 @@ object JdbcFeedEntryRepository:
           ins.append(" AND 1=0 ")
         case _ =>
           ()
+      ins.append(subscriptionFilterPredicate)
       ins.append(timeConds.toString)
       Using.resource(c.prepareStatement(ins.toString)): st =>
         var i = 1
@@ -387,6 +475,7 @@ object JdbcFeedEntryRepository:
       )
       upd.append(inList)
       upd.append(") ")
+      upd.append(subscriptionFilterPredicate)
       upd.append(timeConds.toString)
       upd.append(")")
       Using.resource(c.prepareStatement(upd.toString)): st =>

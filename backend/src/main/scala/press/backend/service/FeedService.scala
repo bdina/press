@@ -98,7 +98,8 @@ object FeedService:
       offset: Int,
       limit: Int,
       order: Option[String],
-      keywords: Option[String]
+      keywords: Option[String],
+      includeContent: Boolean
   ): Either[ApiError, Entries] =
     val rt = readType.getOrElse("ALL").trim
     val ord = order.getOrElse("DESC").trim
@@ -119,7 +120,8 @@ object FeedService:
             ord,
             keywords,
             None,
-            None
+            None,
+            includeContent
           )
           Right(
             Entries(
@@ -145,7 +147,8 @@ object FeedService:
       offset: Int,
       limit: Int,
       order: Option[String],
-      keywords: Option[String]
+      keywords: Option[String],
+      includeContent: Boolean
   ): Either[ApiError, String] =
     val rt = readType.getOrElse("ALL").trim
     val ord = order.getOrElse("DESC").trim
@@ -166,7 +169,8 @@ object FeedService:
             ord,
             keywords,
             None,
-            None
+            None,
+            includeContent
           )
           Right(RssXmlBuilder.build(sub.title, Some(sub.rssUrl), rows))
 
@@ -243,9 +247,30 @@ object FeedService:
       catField: Option[Option[Long]]
   ): Either[ApiError, Unit] =
     val titleField = body.name.map(_.trim).filter(_.nonEmpty)
-    if !JdbcFeedSubscriptionRepository.updateModify(c, userId, body.id, titleField, catField, body.position) then
-      Left(ApiError("subscription not found", Some("NOT_FOUND")))
+    val filterField = subscriptionFilterUpdate(body)
+    if !JdbcFeedSubscriptionRepository.updateModify(
+        c,
+        userId,
+        body.id,
+        titleField,
+        catField,
+        body.position,
+        filterField
+      )
+    then Left(ApiError("subscription not found", Some("NOT_FOUND")))
     else Right(())
+
+  private def subscriptionFilterUpdate(body: FeedModificationRequest): Option[Option[String]] =
+    body.filter match
+      case None => None
+      case Some(None) => Some(None)
+      case Some(Some(raw)) =>
+        val t = raw.trim
+        if t.isEmpty then Some(None)
+        else
+          val cleaned = t.filter(ch => ch != '%' && ch != '_' && ch != '\\')
+          if cleaned.isEmpty then Some(None)
+          else Some(Some(cleaned))
 
   private def rowToSubscription(s: SubscriptionRow, unread: Int): Subscription =
     Subscription(
@@ -259,7 +284,7 @@ object FeedService:
       unread = Some(unread),
       categoryId = s.categoryId.map(_.toString),
       position = Some(s.position),
-      filter = None
+      filter = s.filter
     )
 
   private def parseCategoryId(raw: Option[String]): Either[ApiError, Option[Long]] =

@@ -17,14 +17,15 @@ object JdbcFeedSubscriptionRepository:
     rssUrl: String,
     feedMessage: Option[String],
     errorCount: Int,
-    lastRefresh: Option[Timestamp]
+    lastRefresh: Option[Timestamp],
+    filter: Option[String]
   )
 
   def findByIdForUser(c: Connection, userId: Long, subscriptionId: Long): Option[SubscriptionRow] =
     Using.resource(
       c.prepareStatement(
         """SELECT fs.id, fs.user_id, fs.feed_id, fs.category_id, fs.title, fs.position,
-          |fs.last_force_refresh, f.rss_url, f.message, f.error_count, f.last_refresh
+          |fs.last_force_refresh, f.rss_url, f.message, f.error_count, f.last_refresh, fs.filter
           |FROM feed_subscription fs
           |JOIN feed f ON f.id = fs.feed_id
           |WHERE fs.user_id = ? AND fs.id = ?""".stripMargin
@@ -49,7 +50,8 @@ object JdbcFeedSubscriptionRepository:
               rssUrl = rs.getString(8),
               feedMessage = Option(rs.getString(9)).filter(_.nonEmpty),
               errorCount = rs.getInt(10),
-              lastRefresh = Option(rs.getTimestamp(11)).filter(_ => !rs.wasNull())
+              lastRefresh = Option(rs.getTimestamp(11)).filter(_ => !rs.wasNull()),
+              filter = Option(rs.getString(12)).filter(_.nonEmpty)
             )
           )
 
@@ -118,7 +120,8 @@ object JdbcFeedSubscriptionRepository:
       subscriptionId: Long,
       title: Option[String],
       categoryId: Option[Option[Long]],
-      position: Option[Int]
+      position: Option[Int],
+      filter: Option[Option[String]]
   ): Boolean =
     val sets = List.newBuilder[String]
     title.foreach: _ =>
@@ -129,6 +132,10 @@ object JdbcFeedSubscriptionRepository:
       case Some(Some(_)) => sets += "category_id = ?"
     position.foreach: _ =>
       sets += "position = ?"
+    filter match
+      case None => ()
+      case Some(None) => sets += "filter = NULL"
+      case Some(Some(_)) => sets += "filter = ?"
     val parts = sets.result()
     if parts.isEmpty then return true
     val sql =
@@ -146,6 +153,11 @@ object JdbcFeedSubscriptionRepository:
       position.foreach: p =>
         st.setInt(i, p)
         i += 1
+      filter match
+        case Some(Some(fv)) =>
+          st.setString(i, fv)
+          i += 1
+        case _ => ()
       st.setLong(i, userId)
       i += 1
       st.setLong(i, subscriptionId)
@@ -155,7 +167,7 @@ object JdbcFeedSubscriptionRepository:
     Using.resource(
       c.prepareStatement(
         """SELECT fs.id, fs.user_id, fs.feed_id, fs.category_id, fs.title, fs.position,
-          |fs.last_force_refresh, f.rss_url, f.message, f.error_count, f.last_refresh
+          |fs.last_force_refresh, f.rss_url, f.message, f.error_count, f.last_refresh, fs.filter
           |FROM feed_subscription fs
           |JOIN feed f ON f.id = fs.feed_id
           |WHERE fs.user_id = ?
@@ -179,7 +191,8 @@ object JdbcFeedSubscriptionRepository:
             rssUrl = rs.getString(8),
             feedMessage = Option(rs.getString(9)).filter(_.nonEmpty),
             errorCount = rs.getInt(10),
-            lastRefresh = Option(rs.getTimestamp(11)).filter(_ => !rs.wasNull())
+            lastRefresh = Option(rs.getTimestamp(11)).filter(_ => !rs.wasNull()),
+            filter = Option(rs.getString(12)).filter(_.nonEmpty)
           )
         b.result()
 

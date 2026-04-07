@@ -34,7 +34,7 @@ object CategoryService:
           unread = Some(unread.getOrElse(s.id, 0)),
           categoryId = s.categoryId.map(_.toString),
           position = Some(s.position),
-          filter = None
+          filter = s.filter
         )
       def buildNode(row: CategoryRow): Category =
         val childRows = cats.filter(_.parentId.contains(row.id)).sortBy(r => (r.position, r.id))
@@ -92,7 +92,8 @@ object CategoryService:
       order: Option[String],
       keywords: Option[String],
       excludedSubscriptionIds: Option[String],
-      tag: Option[String]
+      tag: Option[String],
+      includeContent: Boolean
   ): Either[ApiError, Entries] =
     val id = idParam.getOrElse("all").trim
     val rt = readType.getOrElse("ALL").trim
@@ -116,7 +117,8 @@ object CategoryService:
             ord,
             keywords,
             excl,
-            tag
+            tag,
+            includeContent
           )
           val ignored =
             sc == EntryScope.Starred || keywords.exists(_.trim.nonEmpty) || tag.exists(_.trim.nonEmpty)
@@ -169,7 +171,8 @@ object CategoryService:
             ord,
             keywords,
             excl,
-            tag
+            tag,
+            includeContent = true
           )
           val chTitle =
             id match

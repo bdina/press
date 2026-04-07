@@ -452,23 +452,32 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
           case JsNull => None
           case JsBoolean(b) => Some(b)
           case _ => None
+      val filterField = o.get("filter") match
+        case None => None
+        case Some(JsNull) => Some(None)
+        case Some(JsString(s)) => Some(Some(s))
+        case _ => throw DeserializationException("filter must be string or null")
       FeedModificationRequest(
         id,
         strOpt("name"),
         strOpt("categoryId"),
         intOpt("position"),
-        strOpt("filter"),
+        filterField,
         boolOpt("pushNotificationsEnabled"),
         intOpt("autoMarkAsReadAfterDays")
       )
 
     def write(m: FeedModificationRequest): JsValue =
+      val filterJson = m.filter match
+        case None => JsNull
+        case Some(None) => JsNull
+        case Some(Some(s)) => JsString(s)
       JsObject(
         "id" -> JsNumber(m.id),
         "name" -> m.name.map(JsString(_)).getOrElse(JsNull),
         "categoryId" -> m.categoryId.map(JsString(_)).getOrElse(JsNull),
         "position" -> m.position.map(JsNumber(_)).getOrElse(JsNull),
-        "filter" -> m.filter.map(JsString(_)).getOrElse(JsNull),
+        "filter" -> filterJson,
         "pushNotificationsEnabled" ->
           m.pushNotificationsEnabled.map(JsBoolean(_)).getOrElse(JsNull),
         "autoMarkAsReadAfterDays" ->

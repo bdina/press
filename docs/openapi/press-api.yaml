@@ -298,7 +298,10 @@ components:
         name: { type: string, nullable: true }
         categoryId: { type: string, nullable: true }
         position: { type: integer, nullable: true }
-        filter: { type: string, nullable: true }
+        filter:
+          type: string
+          nullable: true
+          description: Keyword substring for title/content; null or empty clears. Wildcards % _ \\ stripped on save.
         pushNotificationsEnabled: { type: boolean, nullable: true }
         autoMarkAsReadAfterDays: { type: integer, nullable: true }
     MultipleMarkRequest:
@@ -509,7 +512,7 @@ paths:
           schema: { type: string }
         - name: readType
           in: query
-          schema: { type: string, enum: [ALL, UNREAD] }
+          schema: { type: string, enum: [ALL, UNREAD, READ] }
         - name: newerThan
           in: query
           schema: { type: integer, format: int64 }
@@ -531,6 +534,10 @@ paths:
         - name: tag
           in: query
           schema: { type: string }
+        - name: includeContent
+          in: query
+          schema: { type: boolean, default: false }
+          description: When false, entry bodies are omitted in the list to save bandwidth.
       responses:
         '200':
           content:
@@ -547,7 +554,7 @@ paths:
           schema: { type: string }
         - name: readType
           in: query
-          schema: { type: string, enum: [ALL, UNREAD] }
+          schema: { type: string, enum: [ALL, UNREAD, READ] }
         - name: newerThan
           in: query
           schema: { type: integer, format: int64 }
@@ -651,7 +658,7 @@ paths:
           schema: { type: string }
         - name: readType
           in: query
-          schema: { type: string, enum: [ALL, UNREAD] }
+          schema: { type: string, enum: [ALL, UNREAD, READ] }
         - name: newerThan
           in: query
           schema: { type: integer, format: int64 }
@@ -667,6 +674,9 @@ paths:
         - name: keywords
           in: query
           schema: { type: string }
+        - name: includeContent
+          in: query
+          schema: { type: boolean, default: false }
       responses:
         '200':
           content:
@@ -683,7 +693,7 @@ paths:
           schema: { type: string }
         - name: readType
           in: query
-          schema: { type: string, enum: [ALL, UNREAD] }
+          schema: { type: string, enum: [ALL, UNREAD, READ] }
         - name: newerThan
           in: query
           schema: { type: integer, format: int64 }
@@ -834,6 +844,21 @@ paths:
           content:
             application/xml:
               schema: { type: string }
+  /rest/entry/get:
+    get:
+      operationId: getEntry
+      parameters:
+        - name: id
+          in: query
+          required: true
+          schema: { type: string }
+          description: Entry status id (numeric) or synthetic e-{entryId}-{subscriptionId}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Entry' }
+        '404': { description: Entry not found }
   /rest/entry/mark:
     post:
       operationId: markEntry

@@ -108,8 +108,9 @@ object PressRoutes:
                       "order".?,
                       "keywords".?,
                       "excludedSubscriptionIds".?,
-                      "tag".?
-                    ): (id, readType, newerThan, offset, limit, order, keywords, excl, tag) =>
+                      "tag".?,
+                      "includeContent".as[Boolean].?(false)
+                    ): (id, readType, newerThan, offset, limit, order, keywords, excl, tag, includeContent) =>
                       onSuccess(
                         Future(
                           blocking(
@@ -124,7 +125,8 @@ object PressRoutes:
                               order,
                               keywords,
                               excl,
-                              tag
+                              tag,
+                              includeContent
                             )
                           )
                         )
@@ -276,8 +278,9 @@ object PressRoutes:
                       "offset".as[Int].?(0),
                       "limit".as[Int].?(20),
                       "order".?,
-                      "keywords".?
-                    ): (id, readType, newerThan, offset, limit, order, keywords) =>
+                      "keywords".?,
+                      "includeContent".as[Boolean].?(false)
+                    ): (id, readType, newerThan, offset, limit, order, keywords, includeContent) =>
                       id.toLongOption match
                         case None =>
                           complete((StatusCodes.BadRequest, ApiError("invalid id", Some("BAD_REQUEST"))))
@@ -294,7 +297,8 @@ object PressRoutes:
                                   offset,
                                   limit,
                                   order,
-                                  keywords
+                                  keywords,
+                                  includeContent
                                 )
                               )
                             )
@@ -332,7 +336,8 @@ object PressRoutes:
                                   offset,
                                   limit,
                                   order,
-                                  keywords
+                                  keywords,
+                                  includeContent = true
                                 )
                               )
                             )
@@ -406,6 +411,17 @@ object PressRoutes:
               ),
             pathPrefix("entry"):
               concat(
+                get:
+                  path("get"):
+                    parameters("id")((id: String) =>
+                      onSuccess(Future(blocking(EntryService.getEntry(ds, auth, id)))):
+                        case Right(e) => complete(e)
+                        case Left(err) =>
+                          val sc = err.code match
+                            case Some("NOT_FOUND") => StatusCodes.NotFound
+                            case _ => StatusCodes.BadRequest
+                          complete((sc, err))
+                    ),
                 post:
                   path("mark"):
                     entity(as[MarkRequest]): req =>

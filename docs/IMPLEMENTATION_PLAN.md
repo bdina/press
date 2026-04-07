@@ -182,6 +182,16 @@ Minimum UX for MVP: multi-feed subscribe, list posts, mark read, toggle all vs u
 
 **Exit**: `./gradlew :backend:test` green for new cases.
 
+## Phase 12 — Subscription filters, reader pane, READ list mode
+
+- [x] `V002__subscription_filter.sql`: `feed_subscription.filter`; incremental [SchemaMigrationRunner](backend/src/main/scala/press/backend/db/SchemaMigrationRunner.scala).
+- [x] Persist and apply per-subscription keyword filter in [JdbcFeedEntryRepository.listEntries](backend/src/main/scala/press/backend/repository/jdbc/JdbcFeedEntryRepository.scala); same predicate on bulk [markScope](backend/src/main/scala/press/backend/repository/jdbc/JdbcFeedEntryRepository.scala).
+- [x] `GET /rest/entry/get?id=…` full entry for reader pane; list APIs `includeContent` default false.
+- [x] `readType=READ` for read-only listing; OpenAPI and [ReaderPage](frontend/src/main/scala/press/frontend/pages/ReaderPage.scala) toggle.
+- [x] Subscriptions UI filter field; reader two-pane layout, 10s dwell + open-link mark read.
+
+**Exit**: [FeedRoutesSpec](backend/src/test/scala/press/backend/FeedRoutesSpec.scala) filter/get/READ path; [MigrationSpec](backend/src/test/scala/press/backend/MigrationSpec.scala) V002.
+
 ## Traceability
 
 | Phase | Primary doc |
@@ -190,3 +200,4 @@ Minimum UX for MVP: multi-feed subscribe, list posts, mark read, toggle all vs u
 | 2–4 | [API_CONTRACT.md](API_CONTRACT.md), [openapi/press-api.yaml](openapi/press-api.yaml) |
 | 5–7 | [ARCHITECTURE.md](ARCHITECTURE.md), [NATIVE_IMAGE.md](NATIVE_IMAGE.md), [TEST_STRATEGY.md](TEST_STRATEGY.md) |
 | 8–11 | [TEST_STRATEGY.md](TEST_STRATEGY.md), [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) Phase 8–11 |
+| 12 | [DATA_MODEL.md](DATA_MODEL.md), [openapi/press-api.yaml](openapi/press-api.yaml), Phase 12 above |

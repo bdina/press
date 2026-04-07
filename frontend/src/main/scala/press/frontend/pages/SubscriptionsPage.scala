@@ -33,6 +33,7 @@ object SubscriptionsPage:
       .useState("")
       .useState(Option.empty[String])
       .useState(false)
+      .useState("")
       .useEffectOnMountBy { ctx =>
         Callback {
           creds match
@@ -61,6 +62,7 @@ object SubscriptionsPage:
         val editCat = ctx.hook5.value
         val err = ctx.hook6.value
         val loading = ctx.hook7.value
+        val editFilter = ctx.hook8.value
         def setErr(m: Option[String]): Callback = ctx.hook6.setState.value(m)
         def refresh: Callback = Callback {
           creds match
@@ -83,11 +85,13 @@ object SubscriptionsPage:
           ctx.hook3.setState.value(Some(row)) >>
             ctx.hook4.setState.value(row.title) >>
             ctx.hook5.setState.value(row.categoryId.getOrElse("")) >>
+            ctx.hook8.setState.value(row.filter.getOrElse("")) >>
             setErr(None)
         def cancelEdit: Callback =
           ctx.hook3.setState.value(None) >>
             ctx.hook4.setState.value("") >>
             ctx.hook5.setState.value("") >>
+            ctx.hook8.setState.value("") >>
             setErr(None)
         def saveEdit: Callback =
           setErr(None) >> Callback {
@@ -97,10 +101,13 @@ object SubscriptionsPage:
                 val nameTrim = editName.trim
                 if nameTrim.isEmpty then ctx.hook6.setState.value(Some("Title is required.")).runNow()
                 else
+                  val filtField: Value =
+                    if editFilter.trim.isEmpty then Null else Str(editFilter.trim)
                   val body = Obj(
                     "id" -> Num(row.id.toDouble),
                     "name" -> Str(nameTrim),
-                    "categoryId" -> Str(editCat.trim)
+                    "categoryId" -> Str(editCat.trim),
+                    "filter" -> filtField
                   )
                   creds match
                     case None => ()
@@ -234,6 +241,16 @@ object SubscriptionsPage:
                     catOpts.map: (cid, label) =>
                       <.option(^.key := s"cat-$cid", ^.value := cid, label)
                     .toIndexedSeq*
+                  ),
+                  <.label(^.display := "block", ^.marginTop := "0.35rem", "Keyword filter (optional)"),
+                  <.input(
+                    ^.`type` := "text",
+                    ^.width := "100%",
+                    ^.placeholder := "Only show posts matching this text in title or body",
+                    ^.value := editFilter,
+                    ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                      ctx.hook8.setState.value(e.target.value)
+                    )
                   ),
                   <.div(
                     ^.marginTop := "0.5rem",

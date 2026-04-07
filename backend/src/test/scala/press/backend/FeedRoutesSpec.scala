@@ -32,6 +32,7 @@ import org.apache.pekko.http.scaladsl.marshalling.Marshal
 import org.apache.pekko.http.scaladsl.model.Multipart
 import org.apache.pekko.http.scaladsl.model.RequestEntity
 import press.backend.api.dto.Category
+import press.backend.api.dto.Entry
 import press.backend.api.dto.Subscription
 import spray.json.JsArray
 import spray.json.JsString
@@ -393,4 +394,68 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
         status shouldBe StatusCodes.OK
       Get(s"/rest/feed/get/$subId") ~> addCredentials(creds) ~> route ~> check:
         status shouldBe StatusCodes.NotFound
+    finally server.shutdown()
+
+  test("subscription filter, entry get, readType READ"):
+    val server = MockWebServer()
+    server.enqueue(
+      MockResponse()
+        .setBody(rssFixture)
+        .addHeader("Content-Type", "application/rss+xml; charset=utf-8")
+    )
+    server.start()
+    try
+      val feedUrl = server.url("/feed.xml").toString
+      val (route, _, _) = routeWithDs("press_feed_filter_read")
+      Post(
+        "/rest/user/initialSetup",
+        HttpEntity(ContentTypes.`application/json`, """{"name":"fr","password":"secret12","email":"a@b.c"}""")
+      ) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      val creds = BasicHttpCredentials("fr", "secret12")
+      var subId = 0L
+      var eid = ""
+      Post(
+        "/rest/feed/subscribe",
+        HttpEntity(ContentTypes.`application/json`, s"""{"title":"F","url":"$feedUrl"}""")
+      ) ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+        subId = responseAs[Long]
+      Get(s"/rest/feed/entries?id=$subId&readType=ALL&includeContent=false") ~> addCredentials(creds) ~> route ~> check:
+        val ent0 = responseAs[Entries]
+        ent0.entries should have length 1
+        ent0.entries.head.content shouldBe empty
+        eid = ent0.entries.head.id
+      Get(s"/rest/entry/get?id=$eid") ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+        val one = responseAs[Entry]
+        one.content.nonEmpty shouldBe true
+      Post(
+        "/rest/feed/modify",
+        HttpEntity(
+          ContentTypes.`application/json`,
+          s"""{"id":$subId,"filter":"nomatch"}"""
+        )
+      ) ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      Get(s"/rest/feed/entries?id=$subId&readType=ALL") ~> addCredentials(creds) ~> route ~> check:
+        responseAs[Entries].entries shouldBe empty
+      Get("/rest/category/entries?id=all&readType=ALL") ~> addCredentials(creds) ~> route ~> check:
+        responseAs[Entries].entries shouldBe empty
+      Post(
+        "/rest/feed/modify",
+        HttpEntity(ContentTypes.`application/json`, s"""{"id":$subId,"filter":"Hello"}""")
+      ) ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      Get(s"/rest/feed/entries?id=$subId&readType=ALL") ~> addCredentials(creds) ~> route ~> check:
+        responseAs[Entries].entries should have length 1
+      Post(
+        "/rest/entry/mark",
+        HttpEntity(ContentTypes.`application/json`, s"""{"id":"$eid","read":true}""")
+      ) ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      Get(s"/rest/feed/entries?id=$subId&readType=UNREAD") ~> addCredentials(creds) ~> route ~> check:
+        responseAs[Entries].entries shouldBe empty
+      Get(s"/rest/feed/entries?id=$subId&readType=READ") ~> addCredentials(creds) ~> route ~> check:
+        responseAs[Entries].entries should have length 1
     finally server.shutdown()

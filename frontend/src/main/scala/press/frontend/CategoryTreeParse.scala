@@ -3,7 +3,14 @@ package press.frontend
 import ujson.*
 
 object CategoryTreeParse:
-  final case class FeedRow(id: Long, title: String, feedUrl: String, unread: Int, categoryId: Option[String])
+  final case class FeedRow(
+      id: Long,
+      title: String,
+      feedUrl: String,
+      unread: Int,
+      categoryId: Option[String],
+      filter: Option[String]
+  )
 
   def feedsFromTree(v: Value): List[FeedRow] =
     v match
@@ -53,5 +60,6 @@ object CategoryTreeParse:
             val url = fo.obj.get("feedUrl").collect { case Str(s) => s }.getOrElse("")
             val unread = fo.obj.get("unread").collect { case Num(n) => n.toInt }.getOrElse(0)
             val cat = fo.obj.get("categoryId").collect { case Str(s) if s.nonEmpty => s }
-            FeedRow(id, title, url, unread, cat)
+            val filt = fo.obj.get("filter").collect { case Str(s) if s.nonEmpty => s }
+            FeedRow(id, title, url, unread, cat, filt)
       case _ => Nil

@@ -217,7 +217,7 @@ final case class FeedModificationRequest(
     name: Option[String],
     categoryId: Option[String],
     position: Option[Int],
-    filter: Option[String],
+    filter: Option[Option[String]],
     pushNotificationsEnabled: Option[Boolean],
     autoMarkAsReadAfterDays: Option[Int]
 )

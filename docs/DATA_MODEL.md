@@ -119,6 +119,7 @@ Unique: `(rss_url)`.
 | title | VARCHAR(1024) NOT NULL | User-visible. |
 | position | INT NOT NULL DEFAULT 0 | Order among siblings. |
 | last_force_refresh | TIMESTAMP | User-driven throttle anchor. |
+| filter | VARCHAR(1024) | Optional keyword substring; limits listed entries to title/content matches (see V002 migration). |
 
 Indexes: `(user_id, category_id, position)`, unique `(user_id, feed_id)` so each user subscribes once per canonical feed.
 

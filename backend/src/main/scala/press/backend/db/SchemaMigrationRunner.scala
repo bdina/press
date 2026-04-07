@@ -12,22 +12,43 @@ object SchemaMigrationRunner:
       c.setAutoCommit(false)
       try
         if !tableExists(c, "PRESS_USER") then
-          val stream = Option(getClass.getResourceAsStream("/db/migration/V001__init.sql"))
-            .getOrElse(throw new IllegalStateException("missing classpath /db/migration/V001__init.sql"))
-          Using.resource(stream): s =>
-            Option(RunScript.execute(c, new InputStreamReader(s, StandardCharsets.UTF_8))) match
-              case Some(rs) =>
-                try ()
-                finally rs.close()
-              case None => ()
-          Using.resource(c.prepareStatement("INSERT INTO press_schema_version (version) VALUES (?)")): st =>
-            st.setInt(1, 1)
-            (st.executeUpdate(): Unit)
+          runScript(c, "/db/migration/V001__init.sql")
+          insertVersionRow(c, 1)
+        applyV002IfNeeded(c)
         c.commit()
       catch
         case e: Exception =>
           c.rollback()
           throw e
+
+  private def applyV002IfNeeded(c: java.sql.Connection): Unit =
+    if hasVersionRow(c, 2) then return ()
+    if tableExists(c, "FEED_SUBSCRIPTION") && !columnExists(c, "FEED_SUBSCRIPTION", "FILTER") then
+      runScript(c, "/db/migration/V002__subscription_filter.sql")
+    if !hasVersionRow(c, 2) then insertVersionRow(c, 2)
+
+  private def runScript(c: java.sql.Connection, classpath: String): Unit =
+    val stream = Option(getClass.getResourceAsStream(classpath))
+      .getOrElse(throw new IllegalStateException(s"missing classpath $classpath"))
+    Using.resource(stream): s =>
+      Option(RunScript.execute(c, new InputStreamReader(s, StandardCharsets.UTF_8))) match
+        case Some(rs) =>
+          try ()
+          finally rs.close()
+        case None => ()
+
+  private def insertVersionRow(c: java.sql.Connection, v: Int): Unit =
+    Using.resource(c.prepareStatement("INSERT INTO press_schema_version (version) VALUES (?)")): st =>
+      st.setInt(1, v)
+      (st.executeUpdate(): Unit)
+
+  private def hasVersionRow(c: java.sql.Connection, v: Int): Boolean =
+    Using.resource(
+      c.prepareStatement("SELECT 1 FROM press_schema_version WHERE version = ?")
+    ): st =>
+      st.setInt(1, v)
+      Using.resource(st.executeQuery()): rs =>
+        rs.next()
 
   private def tableExists(c: java.sql.Connection, name: String): Boolean =
     Using.resource(
@@ -37,5 +58,17 @@ object SchemaMigrationRunner:
       )
     ): st =>
       st.setString(1, name)
+      Using.resource(st.executeQuery()): rs =>
+        rs.next() && rs.getLong(1) > 0
+
+  private def columnExists(c: java.sql.Connection, table: String, column: String): Boolean =
+    Using.resource(
+      c.prepareStatement(
+        """SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+          |WHERE UPPER(TABLE_NAME) = ? AND UPPER(COLUMN_NAME) = ? AND TABLE_SCHEMA = 'PUBLIC'""".stripMargin
+      )
+    ): st =>
+      st.setString(1, table)
+      st.setString(2, column)
       Using.resource(st.executeQuery()): rs =>
         rs.next() && rs.getLong(1) > 0
