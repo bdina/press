@@ -41,7 +41,12 @@ object AuthDirectives:
   private def apiKeyAuth(ds: DataSource, key: String): Option[AuthUser] =
     Using.resource(ds.getConnection): c =>
       JdbcUserRepository.findByApiKey(c, key).filter(!_.disabled).map: row =>
-        AuthUser(row.id, row.name, JdbcUserRepository.isAdmin(c, row.id))
+        AuthUser(
+          row.id,
+          row.name,
+          JdbcUserRepository.isAdmin(c, row.id),
+          row.passwordChangeRequired
+        )
 
   private def basicAuth(ds: DataSource, username: String, password: String): Option[AuthUser] =
     if username.trim.isEmpty then None
@@ -49,5 +54,12 @@ object AuthDirectives:
       Using.resource(ds.getConnection): c =>
         JdbcUserRepository.findByName(c, username).filter(!_.disabled).flatMap: row =>
           if Passwords.verify(password, row.passwordHash, row.salt) then
-            Some(AuthUser(row.id, row.name, JdbcUserRepository.isAdmin(c, row.id)))
+            Some(
+              AuthUser(
+                row.id,
+                row.name,
+                JdbcUserRepository.isAdmin(c, row.id),
+                row.passwordChangeRequired
+              )
+            )
           else None

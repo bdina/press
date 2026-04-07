@@ -8,6 +8,8 @@ import org.apache.pekko.http.scaladsl.model.StatusCodes
 import org.apache.pekko.http.scaladsl.server.AuthenticationFailedRejection
 import org.apache.pekko.http.scaladsl.server.Directives.*
 import org.apache.pekko.http.scaladsl.server.RejectionHandler
+import org.apache.pekko.http.scaladsl.server.Directive
+import org.apache.pekko.http.scaladsl.server.Directive0
 import org.apache.pekko.http.scaladsl.server.Route
 import org.apache.pekko.http.scaladsl.server.directives.SecurityDirectives.authorize
 import org.apache.pekko.stream.Materializer
@@ -91,7 +93,46 @@ object PressRoutes:
                 case Right(_) => complete(StatusCodes.OK)
                 case Left(err) => complete((StatusCodes.BadRequest, err)),
         AuthDirectives.authenticatePress(ds): (auth: AuthUser) =>
+          def requirePasswordCurrent(a: AuthUser): Directive0 =
+            Directive { inner => ctx =>
+              if !a.passwordChangeRequired then inner(())(ctx)
+              else
+                ctx.complete(
+                  (
+                    StatusCodes.Forbidden,
+                    ApiError("Change your password to continue.", Some("PASSWORD_MUST_CHANGE"))
+                  )
+                )
+            }
           concat(
+            pathPrefix("user"):
+              concat(
+                path("profile"):
+                  (get:
+                    onSuccess(Future(blocking(UserProfileService.get(ds, auth)))):
+                      case Some(m) => complete(m)
+                      case None => complete(StatusCodes.NotFound)
+                  ~ post:
+                    entity(as[ProfileModificationRequest]): req =>
+                      onSuccess(Future(blocking(UserProfileService.save(ds, cfg, auth, req)))):
+                        case Right(_) => complete(StatusCodes.OK)
+                        case Left(err) =>
+                          val sc = err.code match
+                            case Some("NOT_FOUND") => StatusCodes.NotFound
+                            case _ => StatusCodes.BadRequest
+                          complete((sc, err))),
+                requirePasswordCurrent(auth):
+                  path("settings"):
+                    (get:
+                      onSuccess(Future(blocking(UserSettingsService.get(ds, auth))))(complete(_))
+                    ~ post:
+                      entity(as[Settings]): body =>
+                        onSuccess(Future(blocking(UserSettingsService.save(ds, auth, body)))):
+                          case Right(_) => complete(StatusCodes.OK)
+                          case Left(err) => complete((StatusCodes.BadRequest, err)))
+              ),
+            requirePasswordCurrent(auth):
+              concat(
             pathPrefix("category"):
               concat(
                 get:
@@ -360,6 +401,20 @@ object PressRoutes:
                       case Right(_) => complete(StatusCodes.OK)
                       case Left(err) => complete((StatusCodes.BadRequest, err)),
                 get:
+                  path("refresh"):
+                    parameters("id"): id =>
+                      id.toLongOption match
+                        case None =>
+                          complete((StatusCodes.BadRequest, ApiError("invalid id", Some("BAD_REQUEST"))))
+                        case Some(subId) =>
+                          onSuccess(Future(blocking(FeedService.refreshOne(ds, auth, subId)))):
+                            case Right(_) => complete(StatusCodes.OK)
+                            case Left(err) =>
+                              val sc = err.code match
+                                case Some("NOT_FOUND") => StatusCodes.NotFound
+                                case _ => StatusCodes.BadRequest
+                              complete((sc, err)),
+                get:
                   path("export"):
                     val xml = blocking(OpmlService.exportOpml(ds, auth))
                     complete(
@@ -513,31 +568,7 @@ object PressRoutes:
                   get:
                     path("metrics"):
                       complete(blocking(AdminUserService.metrics(ds)))
-                ),
-            pathPrefix("user"):
-              concat(
-                path("settings"):
-                  (get:
-                    onSuccess(Future(blocking(UserSettingsService.get(ds, auth))))(complete(_))
-                  ~ post:
-                    entity(as[Settings]): body =>
-                      onSuccess(Future(blocking(UserSettingsService.save(ds, auth, body)))):
-                        case Right(_) => complete(StatusCodes.OK)
-                        case Left(err) => complete((StatusCodes.BadRequest, err))),
-                path("profile"):
-                  (get:
-                    onSuccess(Future(blocking(UserProfileService.get(ds, auth)))):
-                      case Some(m) => complete(m)
-                      case None => complete(StatusCodes.NotFound)
-                  ~ post:
-                    entity(as[ProfileModificationRequest]): req =>
-                      onSuccess(Future(blocking(UserProfileService.save(ds, cfg, auth, req)))):
-                        case Right(_) => complete(StatusCodes.OK)
-                        case Left(err) =>
-                          val sc = err.code match
-                            case Some("NOT_FOUND") => StatusCodes.NotFound
-                            case _ => StatusCodes.BadRequest
-                          complete((sc, err)))
+                )
               )
           )
       )

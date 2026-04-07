@@ -8,11 +8,33 @@ import javax.sql.DataSource
 import scala.util.Using
 
 object UserSettingsService:
+  private val MinPreviewAutoReadDelaySeconds = 1
+  private val MaxPreviewAutoReadDelaySeconds = 600
+  private val MinPreviewMaxChars = 100
+  private val MaxPreviewMaxChars = 100000
+
   def get(ds: DataSource, auth: AuthUser): Settings =
     Using.resource(ds.getConnection): c =>
       JdbcUserSettingsRepository.load(c, auth.userId).getOrElse(Settings.defaultStored)
 
   def save(ds: DataSource, auth: AuthUser, body: Settings): Either[ApiError, Unit] =
+    if body.previewAutoReadDelaySeconds < MinPreviewAutoReadDelaySeconds ||
+        body.previewAutoReadDelaySeconds > MaxPreviewAutoReadDelaySeconds
+    then
+      Left(
+        ApiError(
+          s"previewAutoReadDelaySeconds must be between $MinPreviewAutoReadDelaySeconds and $MaxPreviewAutoReadDelaySeconds",
+          Some("VALIDATION")
+        )
+      )
+    else if body.previewMaxChars < MinPreviewMaxChars || body.previewMaxChars > MaxPreviewMaxChars then
+      Left(
+        ApiError(
+          s"previewMaxChars must be between $MinPreviewMaxChars and $MaxPreviewMaxChars",
+          Some("VALIDATION")
+        )
+      )
+    else
     Using.resource(ds.getConnection): c =>
       if JdbcUserSettingsRepository.load(c, auth.userId).isEmpty then
         Left(ApiError("user settings not found", Some("SETTINGS")))

@@ -34,8 +34,7 @@ object LoginPage:
             def pullKeyAndFinish(): Unit =
               ApiClient.getJson("/rest/user/profile", Some((name.trim, pass))).foreach:
                 case Right(v) =>
-                  ApiClient.storeProfileApiKey(v)
-                  ApiClient.storeProfileAdmin(v)
+                  ApiClient.applyProfileResponse(v)
                   finishOk
                 case Left(msg) => ctx.hook4.setState.value(Some(msg)).runNow()
             if props.initialSetupRequired then
@@ -48,9 +47,7 @@ object LoginPage:
             else if name.trim.isEmpty || pass.isEmpty then
               ctx.hook4.setState.value(Some("User and password required.")).runNow()
             else
-              ApiClient.getJson("/rest/user/settings", Some((name.trim, pass))).foreach:
-                case Right(_) => pullKeyAndFinish()
-                case Left(msg) => ctx.hook4.setState.value(Some(msg)).runNow()
+              pullKeyAndFinish()
           }
         <.div(
           ^.padding := "1rem",

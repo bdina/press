@@ -15,6 +15,8 @@ object SchemaMigrationRunner:
           runScript(c, "/db/migration/V001__init.sql")
           insertVersionRow(c, 1)
         applyV002IfNeeded(c)
+        applyV003IfNeeded(c)
+        applyV004IfNeeded(c)
         c.commit()
       catch
         case e: Exception =>
@@ -26,6 +28,18 @@ object SchemaMigrationRunner:
     if tableExists(c, "FEED_SUBSCRIPTION") && !columnExists(c, "FEED_SUBSCRIPTION", "FILTER") then
       runScript(c, "/db/migration/V002__subscription_filter.sql")
     if !hasVersionRow(c, 2) then insertVersionRow(c, 2)
+
+  private def applyV003IfNeeded(c: java.sql.Connection): Unit =
+    if hasVersionRow(c, 3) then return ()
+    if tableExists(c, "USER_SETTINGS") && !columnExists(c, "USER_SETTINGS", "PREVIEW_AUTO_READ_DELAY_SECONDS") then
+      runScript(c, "/db/migration/V003__user_settings_preview_options.sql")
+    if !hasVersionRow(c, 3) then insertVersionRow(c, 3)
+
+  private def applyV004IfNeeded(c: java.sql.Connection): Unit =
+    if hasVersionRow(c, 4) then return ()
+    if tableExists(c, "PRESS_USER") && !columnExists(c, "PRESS_USER", "PASSWORD_CHANGE_REQUIRED") then
+      runScript(c, "/db/migration/V004_press_user_profile_expiry.sql")
+    if !hasVersionRow(c, 4) then insertVersionRow(c, 4)
 
   private def runScript(c: java.sql.Connection, classpath: String): Unit =
     val stream = Option(getClass.getResourceAsStream(classpath))

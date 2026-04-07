@@ -9,7 +9,9 @@ import press.frontend.ApiClient
 import press.frontend.CategoryTreeParse
 import press.frontend.Session
 import scala.scalajs.concurrent.JSExecutionContext.Implicits.queue
+import scala.scalajs.js
 import scala.scalajs.js.URIUtils
+import scala.util.Try
 import scala.util.Failure
 import scala.util.Success
 import ujson.*
@@ -19,32 +21,63 @@ final case class ReaderProps(onLogout: Callback)
 object ReaderPage:
   given Reusability[ReaderProps] = Reusability.always
 
-  private given Reusability[(Option[Long], String)] =
-    Reusability.by((t: (Option[Long], String)) => (t._1.map(_.toString).getOrElse(""), t._2))
+  private[pages] final case class ReaderSettings(
+      dwellSeconds: Int,
+      previewMaxChars: Int,
+      previewIncludeImages: Boolean
+  )
+
+  private final case class FeedRow(id: Long, label: String, unread: Int, feedUrl: String)
+
+  private given Reusability[(Option[Long], String, String)] =
+    Reusability.by((t: (Option[Long], String, String)) => (t._1.map(_.toString).getOrElse(""), t._2, t._3))
 
   private def creds: Option[(String, String)] = Session.load()
 
-  private def entriesPath(sel: Option[Long], readType: String): String =
+  private def entriesPath(sel: Option[Long], readType: String, order: String): String =
     val rt = readType
+    val ord = order
     sel match
       case None =>
-        s"/rest/category/entries?id=all&readType=$rt&offset=0&limit=50&includeContent=false"
+        s"/rest/category/entries?id=all&readType=$rt&order=$ord&offset=0&limit=50&includeContent=false"
       case Some(id) =>
-        s"/rest/feed/entries?id=$id&readType=$rt&offset=0&limit=50&includeContent=false"
+        s"/rest/feed/entries?id=$id&readType=$rt&order=$ord&offset=0&limit=50&includeContent=false"
 
-  private def stripHtmlToText(raw: String): String =
+  private[pages] def stripHtmlToText(raw: String): String =
     if raw.isEmpty then ""
     else
       val el = dom.document.createElement("div")
       el.innerHTML = raw
       Option(el.textContent).map(_.trim).getOrElse("")
 
-  private def previewText(rawHtml: String, maxLines: Int, maxChars: Int): String =
-    val t = stripHtmlToText(rawHtml)
-    val lines = t.linesIterator.take(maxLines).toList
-    val joined = lines.mkString("\n")
-    if joined.length > maxChars then joined.take(maxChars) + "…"
-    else joined
+  private[pages] def truncateText(raw: String, maxChars: Int): String =
+    if raw.length > maxChars then raw.take(maxChars) + "…"
+    else raw
+
+  private def formatPublished(epochMillis: Option[Long]): String =
+    epochMillis
+      .flatMap(ms => Try(new js.Date(ms.toDouble).toLocaleString()).toOption)
+      .getOrElse("Unknown date")
+
+  private[pages] def settingsFrom(v: Value): ReaderSettings =
+    val o = v.obj
+    val dwell = o.get("previewAutoReadDelaySeconds").collect { case Num(n) => n.toInt }.getOrElse(3).max(1)
+    val maxChars = o.get("previewMaxChars").collect { case Num(n) => n.toInt }.getOrElse(2000).max(100)
+    val includeImages = o.get("previewIncludeImages").collect { case Bool(b) => b }.getOrElse(true)
+    ReaderSettings(dwell, maxChars, includeImages)
+
+  private def iconFromFeedUrl(feedUrl: String): Option[String] =
+    Try:
+      val u = new dom.URL(feedUrl)
+      s"${u.protocol}//${u.host}/favicon.ico"
+    .toOption.filter(_.nonEmpty)
+
+  private def parseFeedRows(v: Value, filter: String): List[FeedRow] =
+    val q = filter.trim.toLowerCase
+    CategoryTreeParse
+      .feedsFromTree(v)
+      .map(fr => FeedRow(fr.id, fr.title, fr.unread, fr.feedUrl))
+      .filter(r => q.isEmpty || r.label.toLowerCase.contains(q))
 
   private def clearDwellTimer(h: Option[Int]): Unit =
     h.foreach(dom.window.clearTimeout)
@@ -52,7 +85,7 @@ object ReaderPage:
   val component =
     ScalaFn
       .withHooks[ReaderProps]
-      .useState(List.empty[(Long, String)])
+      .useState(Option.empty[Value])
       .useState(Option.empty[Long])
       .useState("ALL")
       .useState(Option.empty[Value])
@@ -60,6 +93,10 @@ object ReaderPage:
       .useState(Option.empty[String])
       .useState(Option.empty[Value])
       .useState(Option.empty[Int])
+      .useState("DESC")
+      .useState("")
+      .useState("")
+      .useState(ReaderSettings(3, 2000, true))
       .useEffectOnMountBy { ctx =>
         Callback {
           creds match
@@ -69,19 +106,20 @@ object ReaderPage:
                 case Success(Right(sv)) =>
                   sv.obj.get("readingMode").collect { case Str(rm) if rm == "UNREAD" || rm == "ALL" => rm }.foreach:
                     rm => ctx.hook3.setState.value(rm).runNow()
+                  ctx.hook12.setState.value(settingsFrom(sv)).runNow()
                 case Success(Left(msg)) if ApiClient.isHttpUnauthorized(msg) =>
                   ctx.props.onLogout.runNow()
                 case _ => ()
               ApiClient.getJson("/rest/category/get", Some(c)).onComplete:
                 case Success(Right(v)) =>
-                  ctx.hook1.setState.value(CategoryTreeParse.readerPairs(v)).runNow()
+                  ctx.hook1.setState.value(Some(v)).runNow()
                 case Success(Left(msg)) =>
                   if ApiClient.isHttpUnauthorized(msg) then ctx.props.onLogout.runNow()
                   else ctx.hook5.setState.value(Some(msg)).runNow()
                 case Failure(_) => ()
         }
       }
-      .useEffectWithDepsBy(ctx => (ctx.hook2.value, ctx.hook3.value)) { ctx => key =>
+      .useEffectWithDepsBy(ctx => (ctx.hook2.value, ctx.hook3.value, ctx.hook9.value)) { ctx => key =>
         Callback {
           clearDwellTimer(ctx.hook8.value)
           ctx.hook8.setState.value(None).runNow()
@@ -90,7 +128,7 @@ object ReaderPage:
           creds match
             case None => ()
             case Some(c) =>
-              val path = entriesPath(key._1, key._2)
+              val path = entriesPath(key._1, key._2, key._3)
               ApiClient.getJson(path, Some(c)).onComplete:
                 case Success(Right(v)) =>
                   ctx.hook4.setState(Some(v)).runNow()
@@ -119,6 +157,7 @@ object ReaderPage:
                       val eo = v.obj
                       val read = eo.get("read").exists(_.bool)
                       if !read then
+                        val dwellMs = ctx.hook12.value.dwellSeconds * 1000
                         val tid =
                           dom.window.setTimeout(
                             () => {
@@ -129,10 +168,14 @@ object ReaderPage:
                                     val mark = Obj("id" -> Str(eid), "read" -> true)
                                     ApiClient.postJson("/rest/entry/mark", mark, Some(c2)).onComplete:
                                       case Success(Right(_)) =>
-                                        val path = entriesPath(ctx.hook2.value, ctx.hook3.value)
+                                        val path = entriesPath(ctx.hook2.value, ctx.hook3.value, ctx.hook9.value)
                                         ApiClient.getJson(path, Some(c2)).onComplete:
                                           case Success(Right(jv)) =>
                                             ctx.hook4.setState(Some(jv)).runNow()
+                                          case _ => ()
+                                        ApiClient.getJson("/rest/category/get", Some(c2)).onComplete:
+                                          case Success(Right(jv)) =>
+                                            ctx.hook1.setState.value(Some(jv)).runNow()
                                           case _ => ()
                                         val enc2 = URIUtils.encodeURIComponent(eid)
                                         ApiClient.getJson(s"/rest/entry/get?id=$enc2", Some(c2)).onComplete:
@@ -141,9 +184,10 @@ object ReaderPage:
                                           case _ => ()
                                       case Success(Left(msg)) =>
                                         if ApiClient.isHttpUnauthorized(msg) then ctx.props.onLogout.runNow()
+                                        else ctx.hook5.setState.value(Some(msg)).runNow()
                                       case Failure(_) => ()
                             },
-                            10000
+                            dwellMs
                           )
                         ctx.hook8.setState(Some(tid)).runNow()
                     case Success(Left(msg)) =>
@@ -154,22 +198,40 @@ object ReaderPage:
       }
       .render: ctx =>
         val props = ctx.props
-        val treeRows = ctx.hook1.value
+        val treeJv = ctx.hook1.value
         val selFeed = ctx.hook2.value
         val readType = ctx.hook3.value
         val entriesJv = ctx.hook4.value
         val err = ctx.hook5.value
         val selEntry = ctx.hook6.value
         val entryJv = ctx.hook7.value
+        val order = ctx.hook9.value
+        val subscriptionSearch = ctx.hook10.value
+        val postSearch = ctx.hook11.value.trim.toLowerCase
+        val settings = ctx.hook12.value
         def setSel(f: Option[Long]): Callback = ctx.hook2.setState.value(f)
         def setRead(t: String): Callback = ctx.hook3.setState.value(t)
         def setSelEntry(id: Option[String]): Callback = ctx.hook6.setState.value(id)
+        def setOrder(v: String): Callback = ctx.hook9.setState.value(v) >> ctx.hook6.setState.value(None)
+        def refreshTree: Callback =
+          Callback {
+            creds match
+              case None => ()
+              case Some(c) =>
+                ApiClient.getJson("/rest/category/get", Some(c)).onComplete:
+                  case Success(Right(v)) =>
+                    ctx.hook1.setState.value(Some(v)).runNow()
+                  case Success(Left(msg)) =>
+                    if ApiClient.isHttpUnauthorized(msg) then props.onLogout.runNow()
+                    else ctx.hook5.setState(Some(msg)).runNow()
+                  case Failure(_) => ()
+          }
         def refreshEntries: Callback =
           Callback {
             creds match
               case None => ()
               case Some(c) =>
-                val path = entriesPath(selFeed, readType)
+                val path = entriesPath(selFeed, readType, order)
                 ApiClient.getJson(path, Some(c)).onComplete:
                   case Success(Right(v)) =>
                     ctx.hook4.setState(Some(v)).runNow()
@@ -178,6 +240,55 @@ object ReaderPage:
                     else ctx.hook5.setState(Some(msg)).runNow()
                   case Failure(_) => ()
           }
+        def markSelected(readValue: Boolean): Callback =
+          selEntry.fold(Callback.empty): eid =>
+            Callback {
+              creds match
+                case None => ()
+                case Some(c) =>
+                  ApiClient.postJson("/rest/entry/mark", Obj("id" -> Str(eid), "read" -> Bool(readValue)), Some(c)).onComplete:
+                    case Success(Right(_)) =>
+                      refreshEntries.runNow()
+                      refreshTree.runNow()
+                      val enc = URIUtils.encodeURIComponent(eid)
+                      ApiClient.getJson(s"/rest/entry/get?id=$enc", Some(c)).onComplete:
+                        case Success(Right(v)) => ctx.hook7.setState.value(Some(v)).runNow()
+                        case _ => ()
+                    case Success(Left(msg)) =>
+                      if ApiClient.isHttpUnauthorized(msg) then props.onLogout.runNow()
+                      else ctx.hook5.setState.value(Some(msg)).runNow()
+                    case Failure(_) => ()
+            }
+        def markSelectedFeed(readValue: Boolean): Callback =
+          selFeed.fold(Callback.empty): fid =>
+            Callback {
+              creds match
+                case None => ()
+                case Some(c) =>
+                  ApiClient.postJson("/rest/feed/mark", Obj("id" -> Str(fid.toString), "read" -> Bool(readValue)), Some(c)).onComplete:
+                    case Success(Right(_)) =>
+                      refreshEntries.runNow()
+                      refreshTree.runNow()
+                    case Success(Left(msg)) =>
+                      if ApiClient.isHttpUnauthorized(msg) then props.onLogout.runNow()
+                      else ctx.hook5.setState.value(Some(msg)).runNow()
+                    case Failure(_) => ()
+            }
+        def refreshSelectedFeed: Callback =
+          selFeed.fold(Callback.empty): fid =>
+            Callback {
+              creds match
+                case None => ()
+                case Some(c) =>
+                  ApiClient.getIgnoreBody(s"/rest/feed/refresh?id=$fid", Some(c)).onComplete:
+                    case Success(Right(_)) =>
+                      refreshEntries.runNow()
+                      refreshTree.runNow()
+                    case Success(Left(msg)) =>
+                      if ApiClient.isHttpUnauthorized(msg) then props.onLogout.runNow()
+                      else ctx.hook5.setState.value(Some(msg)).runNow()
+                    case Failure(_) => ()
+            }
         def openArticleUrl(url: String, entryId: String): Callback =
           Callback {
             creds match
@@ -187,10 +298,12 @@ object ReaderPage:
                 ApiClient.postJson("/rest/entry/mark", mark, Some(c)).onComplete:
                   case Success(Right(_)) =>
                     refreshEntries.runNow()
+                    refreshTree.runNow()
                     dom.window.open(url, "_blank", "noopener,noreferrer")
                   case _ =>
                     dom.window.open(url, "_blank", "noopener,noreferrer")
           }
+        val feedRows = treeJv.map(v => parseFeedRows(v, subscriptionSearch)).getOrElse(Nil)
         <.div(
           ^.display := "flex",
           ^.minHeight := "100vh",
@@ -200,30 +313,68 @@ object ReaderPage:
             ^.flexShrink := "0",
             ^.borderRight := "1px solid #ccc",
             ^.padding := "0.5rem",
-            <.div(
-              ^.display := "flex",
-              ^.justifyContent := "space-between",
-              ^.alignItems := "center",
-              <.strong("Subscriptions"),
-              <.button(^.onClick --> props.onLogout, "Logout")
+            <.div(^.marginBottom := "0.35rem", <.strong("Subscriptions")),
+            <.input(
+              ^.`type` := "text",
+              ^.placeholder := "Search subscriptions",
+              ^.width := "100%",
+              ^.margin := "0.35rem 0",
+              ^.value := subscriptionSearch,
+              ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                ctx.hook10.setState.value(e.target.value)
+              )
             ),
-            <.button(
+            <.div(
               ^.width := "100%",
               ^.margin := "0.25rem 0",
               ^.onClick --> setSel(None),
+              ^.cursor := "pointer",
+              ^.padding := "0.25rem 0.35rem",
+              ^.borderRadius := "4px",
+              ^.backgroundColor := (if selFeed.isEmpty then "#f0f7ff" else "transparent"),
               if selFeed.isEmpty then <.strong("All feeds") else "All feeds"
             ),
             <.div(
-              treeRows.map: (id, label) =>
-                <.button(
-                  ^.key := id.toString,
+              feedRows.map: row =>
+                <.div(
+                  ^.key := row.id.toString,
                   ^.width := "100%",
                   ^.textAlign := "left",
                   ^.margin := "0.1rem 0",
-                  ^.onClick --> setSel(Some(id)),
-                  label
+                  ^.padding := "0.25rem 0.35rem",
+                  ^.borderRadius := "4px",
+                  ^.cursor := "pointer",
+                  ^.display := "flex",
+                  ^.alignItems := "center",
+                  ^.justifyContent := "space-between",
+                  ^.backgroundColor := (if selFeed.contains(row.id) then "#f0f7ff" else "transparent"),
+                  ^.onClick --> setSel(Some(row.id)),
+                  <.span(
+                    ^.display := "flex",
+                    ^.alignItems := "center",
+                    iconFromFeedUrl(row.feedUrl).fold[TagMod](EmptyVdom): icon =>
+                      <.img(
+                        ^.src := icon,
+                        ^.width := "14px",
+                        ^.height := "14px",
+                        ^.marginRight := "0.35rem"
+                      ),
+                    row.label
+                  ),
+                  <.span(^.color := "#555", row.unread.toString)
                 )
               .toIndexedSeq*
+            ),
+            <.hr(),
+            <.div(
+              if selFeed.isEmpty then
+                <.p(^.fontSize := "0.8rem", ^.color := "#666", "Select a subscription to use feed actions.")
+              else
+                TagMod(
+                  <.button(^.width := "100%", ^.marginBottom := "0.2rem", ^.onClick --> markSelectedFeed(true), "Mark all read"),
+                  <.button(^.width := "100%", ^.marginBottom := "0.2rem", ^.onClick --> markSelectedFeed(false), "Mark all unread"),
+                  <.button(^.width := "100%", ^.onClick --> refreshSelectedFeed, "Refresh selected feed")
+                )
             ),
             <.p(^.marginTop := "0.5rem", ^.fontSize := "0.9rem", <.a(^.href := "#/subscriptions", "Manage subscriptions…"))
           ),
@@ -256,14 +407,32 @@ object ReaderPage:
                 <.button(
                   ^.onClick --> setRead("READ"),
                   if readType == "READ" then <.strong("Read") else "Read"
+                ),
+                <.span(^.marginLeft := "0.75rem", "Order: "),
+                <.button(^.marginRight := "0.25rem", ^.onClick --> setOrder("DESC"), if order == "DESC" then <.strong("Newest") else "Newest"),
+                <.button(^.onClick --> setOrder("ASC"), if order == "ASC" then <.strong("Oldest") else "Oldest"),
+                <.input(
+                  ^.`type` := "text",
+                  ^.placeholder := "Search posts",
+                  ^.marginLeft := "0.5rem",
+                  ^.value := ctx.hook11.value,
+                  ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                    ctx.hook11.setState.value(e.target.value)
+                  )
                 )
               ),
               entriesJv.fold[TagMod](<.p("Loading…")): jv =>
                 val entries: Arr = jv.obj.get("entries") match
                   case Some(a: Arr) => a
                   case _ => Arr()
-                <.div(
-                  entries.value.toList
+                val filtered = entries.value.toList
+                  .filter: ev =>
+                    val title = ev.obj.get("title").collect { case Str(s) => s }.getOrElse("(no title)")
+                    postSearch.isEmpty || title.toLowerCase.contains(postSearch)
+                if filtered.isEmpty then <.p(^.color := "#666", "No posts match the current filter.")
+                else
+                  <.div(
+                    filtered
                     .flatMap: ev =>
                       val eo = ev.obj
                       val idOpt = eo.get("id") flatMap:
@@ -273,7 +442,8 @@ object ReaderPage:
                       idOpt.toList.map: id =>
                         val title = eo.get("title").collect { case Str(s) => s }.getOrElse("(no title)")
                         val read = eo.get("read").exists(_.bool)
-                        val url = eo.get("url").collect { case Str(s) => s }
+                        val feedName = eo.get("feedName").collect { case Str(s) => s }
+                        val published = formatPublished(eo.get("published").collect { case Num(n) => n.toLong })
                         val rowSelected = selEntry.contains(id)
                         <.div(
                           ^.key := id,
@@ -282,36 +452,8 @@ object ReaderPage:
                           ^.cursor := "pointer",
                           ^.backgroundColor := (if rowSelected then "#f0f7ff" else "transparent"),
                           ^.onClick --> setSelEntry(Some(id)),
-                          <.div(
-                            url.fold[TagMod](<.span(title))(u =>
-                              <.a(
-                                ^.href := "#",
-                                ^.onClick ==> ((e: japgolly.scalajs.react.ReactEvent) =>
-                                  Callback(e.preventDefault()) >> openArticleUrl(u, id)
-                                ),
-                                title
-                              )
-                            ),
-                            " ",
-                            if read then <.span(^.color := "#888", "read")
-                            else
-                              <.button(
-                                ^.onClick ==> ((e: japgolly.scalajs.react.ReactEvent) =>
-                                  Callback(e.stopPropagation()) >> Callback {
-                                    creds match
-                                      case None => ()
-                                      case Some(c) =>
-                                        val mark = Obj("id" -> Str(id), "read" -> true)
-                                        ApiClient.postJson("/rest/entry/mark", mark, Some(c)).onComplete:
-                                          case Success(Right(_)) => refreshEntries.runNow()
-                                          case Success(Left(msg)) =>
-                                            if ApiClient.isHttpUnauthorized(msg) then props.onLogout.runNow()
-                                          case Failure(_) => ()
-                                  }
-                                ),
-                                "Mark read"
-                              )
-                          )
+                          <.div(if read then <.span(^.color := "#888", title) else <.strong(title)),
+                          <.div(^.fontSize := "0.8rem", ^.color := "#666", feedName.getOrElse(""), " ", published)
                         )
                     .toIndexedSeq*
                 )
@@ -328,9 +470,17 @@ object ReaderPage:
                 val title = o.get("title").collect { case Str(s) => s }.getOrElse("(no title)")
                 val url = o.get("url").collect { case Str(s) => s }
                 val content = o.get("content").collect { case Str(s) => s }.getOrElse("")
-                val preview = previewText(content, 200, 16000)
+                val previewTextOnly = truncateText(stripHtmlToText(content), settings.previewMaxChars)
+                val previewHtml = truncateText(content, settings.previewMaxChars)
+                val selectedRead = o.get("read").exists(_.bool)
                 <.div(
                   <.h2(^.fontSize := "1.15rem", ^.marginTop := "0", title),
+                  <.p(
+                    <.button(^.marginRight := "0.35rem", ^.onClick --> markSelected(true), "Mark read"),
+                    <.button(^.onClick --> markSelected(false), "Mark unread"),
+                    " ",
+                    if selectedRead then <.span(^.color := "#666", "read") else <.span(^.color := "#1a6f2b", "unread")
+                  ),
                   url.fold[TagMod](EmptyVdom): u =>
                     <.p(
                       <.a(
@@ -342,14 +492,21 @@ object ReaderPage:
                         "Open original in new tab →"
                       )
                     ),
-                  <.pre(
-                    ^.whiteSpace := "pre-wrap",
-                    ^.fontFamily := "system-ui, sans-serif",
-                    ^.fontSize := "0.95rem",
-                    ^.lineHeight := "1.5",
-                    preview
-                  ),
-                  <.p(^.fontSize := "0.8rem", ^.color := "#666", "Showing plain-text preview (first ~200 lines / 16k chars). Unread: marks read after 10s or when you open the link.")
+                  if settings.previewIncludeImages then
+                    <.div(^.dangerouslySetInnerHtml := previewHtml)
+                  else
+                    <.pre(
+                      ^.whiteSpace := "pre-wrap",
+                      ^.fontFamily := "system-ui, sans-serif",
+                      ^.fontSize := "0.95rem",
+                      ^.lineHeight := "1.5",
+                      previewTextOnly
+                    ),
+                  <.p(
+                    ^.fontSize := "0.8rem",
+                    ^.color := "#666",
+                    s"Preview max ${settings.previewMaxChars} chars. Auto-mark after ${settings.dwellSeconds}s or when opening the link."
+                  )
                 )
             )
           )

@@ -7,6 +7,7 @@ object Session:
   private val kPass = "press.password"
   private val kApiKey = "press.apiKey"
   private val kAdmin = "press.admin"
+  private val kPwdChange = "press.passwordChangeRequired"
 
   def loadApiKey(): Option[String] =
     Option(dom.window.localStorage.getItem(kApiKey)).map(_.trim).filter(_.nonEmpty)
@@ -30,8 +31,15 @@ object Session:
   def loadAdmin(): Boolean =
     Option(dom.window.localStorage.getItem(kAdmin)).contains("1")
 
+  def savePasswordChangeRequired(required: Boolean): Unit =
+    dom.window.localStorage.setItem(kPwdChange, if required then "1" else "0")
+
+  def loadPasswordChangeRequired(): Boolean =
+    Option(dom.window.localStorage.getItem(kPwdChange)).contains("1")
+
   def clear(): Unit =
     dom.window.localStorage.removeItem(kUser)
     dom.window.localStorage.removeItem(kPass)
     dom.window.localStorage.removeItem(kApiKey)
     dom.window.localStorage.removeItem(kAdmin)
+    dom.window.localStorage.removeItem(kPwdChange)

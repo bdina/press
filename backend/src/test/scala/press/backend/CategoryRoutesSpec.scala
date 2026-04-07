@@ -158,3 +158,33 @@ final class CategoryRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest
       status shouldBe StatusCodes.OK
     Get("/rest/category/entries?id=99999") ~> addCredentials(BasicHttpCredentials("u", "secret12")) ~> route ~> check:
       status shouldBe StatusCodes.NotFound
+
+  test("unknown category id returns 404 for mark"):
+    val (route, _) = routeWithDs("press_cat_routes_c")
+    Post(
+      "/rest/user/initialSetup",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"u2","password":"secret12","email":"a@b.c"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    Post(
+      "/rest/category/mark",
+      HttpEntity(ContentTypes.`application/json`, """{"id":"99999","read":true}""")
+    ) ~> addCredentials(BasicHttpCredentials("u2", "secret12")) ~> route ~> check:
+      status shouldBe StatusCodes.NotFound
+
+  test("category entries respects order parameter ASC and DESC"):
+    val (route, ds) = routeWithDs("press_cat_routes_d")
+    Post(
+      "/rest/user/initialSetup",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"u3","password":"secret12","email":"a@b.c"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    insertFeedWithEntry(ds, 1L)
+    Get("/rest/category/entries?id=all&readType=ALL&order=DESC") ~>
+      addCredentials(BasicHttpCredentials("u3", "secret12")) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      responseAs[Entries].entries should not be empty
+    Get("/rest/category/entries?id=all&readType=ALL&order=ASC") ~>
+      addCredentials(BasicHttpCredentials("u3", "secret12")) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      responseAs[Entries].entries should not be empty

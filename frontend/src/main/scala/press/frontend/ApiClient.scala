@@ -32,6 +32,11 @@ object ApiClient:
   def storeProfileAdmin(body: Value): Unit =
     Session.saveAdmin(body.obj.get("admin").exists(_.bool))
 
+  def applyProfileResponse(body: Value): Unit =
+    storeProfileApiKey(body)
+    storeProfileAdmin(body)
+    Session.savePasswordChangeRequired(body.obj.get("passwordChangeRequired").exists(_.bool))
+
   def isHttpUnauthorized(errorMessage: String): Boolean =
     errorMessage.startsWith("HTTP 401:")
 

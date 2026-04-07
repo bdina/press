@@ -71,3 +71,61 @@ final class MigrationSpec extends AnyFunSuite:
         assert(rs2.next())
         assert(rs2.getLong(1) == 1L)
       finally st2.close()
+
+  test("V003 adds preview settings columns with expected defaults"):
+    val cfg = testConfig("jdbc:h2:mem:press_migration_d;DB_CLOSE_DELAY=-1")
+    val ds = DataSourceBuilder.build(cfg)
+    SchemaMigrationRunner.run(ds)
+    Using.resource(ds.getConnection): c =>
+      val st = c.createStatement()
+      try
+        val rs = st.executeQuery("SELECT version FROM press_schema_version WHERE version = 3")
+        assert(rs.next())
+        assert(rs.getInt(1) == 3)
+      finally st.close()
+      val st2 = c.createStatement()
+      try
+        val rs2 = st2.executeQuery(
+          """SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+            |WHERE TABLE_SCHEMA = 'PUBLIC' AND UPPER(TABLE_NAME) = 'USER_SETTINGS'
+            |AND UPPER(COLUMN_NAME) IN
+            |('PREVIEW_AUTO_READ_DELAY_SECONDS', 'PREVIEW_MAX_CHARS', 'PREVIEW_INCLUDE_IMAGES')""".stripMargin
+        )
+        assert(rs2.next())
+        assert(rs2.getLong(1) == 3L)
+      finally st2.close()
+
+  test("V003 is idempotent when schema already migrated"):
+    val cfg = testConfig("jdbc:h2:mem:press_migration_e;DB_CLOSE_DELAY=-1")
+    val ds = DataSourceBuilder.build(cfg)
+    SchemaMigrationRunner.run(ds)
+    SchemaMigrationRunner.run(ds)
+    Using.resource(ds.getConnection): c =>
+      val st = c.createStatement()
+      try
+        val rs = st.executeQuery("SELECT COUNT(*) FROM press_schema_version WHERE version = 3")
+        assert(rs.next())
+        assert(rs.getInt(1) == 1)
+      finally st.close()
+
+  test("V004 adds press_user full_name and password_change_required"):
+    val cfg = testConfig("jdbc:h2:mem:press_migration_f;DB_CLOSE_DELAY=-1")
+    val ds = DataSourceBuilder.build(cfg)
+    SchemaMigrationRunner.run(ds)
+    Using.resource(ds.getConnection): c =>
+      val st = c.createStatement()
+      try
+        val rs = st.executeQuery("SELECT version FROM press_schema_version WHERE version = 4")
+        assert(rs.next())
+        assert(rs.getInt(1) == 4)
+      finally st.close()
+      val st2 = c.createStatement()
+      try
+        val rs2 = st2.executeQuery(
+          """SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+            |WHERE TABLE_SCHEMA = 'PUBLIC' AND UPPER(TABLE_NAME) = 'PRESS_USER'
+            |AND UPPER(COLUMN_NAME) IN ('FULL_NAME', 'PASSWORD_CHANGE_REQUIRED')""".stripMargin
+        )
+        assert(rs2.next())
+        assert(rs2.getLong(1) == 2L)
+      finally st2.close()

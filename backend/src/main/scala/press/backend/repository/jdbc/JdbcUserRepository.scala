@@ -16,7 +16,8 @@ object JdbcUserRepository:
     passwordHash: Array[Byte],
     salt: Array[Byte],
     apiKey: Option[String],
-    disabled: Boolean
+    disabled: Boolean,
+    passwordChangeRequired: Boolean
   )
 
   def countUsers(c: Connection): Long =
@@ -25,10 +26,18 @@ object JdbcUserRepository:
         rs.next()
         rs.getLong(1)
 
-  def insertUser(c: Connection, name: String, email: Option[String], hash: Array[Byte], salt: Array[Byte]): Long =
+  def insertUser(
+      c: Connection,
+      name: String,
+      email: Option[String],
+      hash: Array[Byte],
+      salt: Array[Byte],
+      fullName: Option[String] = None
+  ): Long =
     Using.resource(
       c.prepareStatement(
-        "INSERT INTO press_user (name, email, password_hash, salt) VALUES (?, ?, ?, ?)",
+        """INSERT INTO press_user (name, email, password_hash, salt, full_name)
+          |VALUES (?, ?, ?, ?, ?)""".stripMargin,
         Statement.RETURN_GENERATED_KEYS
       )
     ): st =>
@@ -38,6 +47,9 @@ object JdbcUserRepository:
         case None => st.setNull(2, Types.VARCHAR)
       st.setBytes(3, hash)
       st.setBytes(4, salt)
+      fullName match
+        case Some(fn) if fn.trim.nonEmpty => st.setString(5, fn.trim)
+        case _ => st.setNull(5, Types.VARCHAR)
       st.executeUpdate()
       Using.resource(st.getGeneratedKeys): keys =>
         keys.next()
@@ -52,7 +64,8 @@ object JdbcUserRepository:
   def findById(c: Connection, userId: Long): Option[StoredUserAuth] =
     Using.resource(
       c.prepareStatement(
-        """SELECT id, name, email, password_hash, salt, api_key, disabled FROM press_user WHERE id = ?"""
+        """SELECT id, name, email, password_hash, salt, api_key, disabled, password_change_required
+          |FROM press_user WHERE id = ?""".stripMargin
       )
     ): st =>
       st.setLong(1, userId)
@@ -62,7 +75,8 @@ object JdbcUserRepository:
   def findByName(c: Connection, name: String): Option[StoredUserAuth] =
     Using.resource(
       c.prepareStatement(
-        """SELECT id, name, email, password_hash, salt, api_key, disabled FROM press_user WHERE name = ?"""
+        """SELECT id, name, email, password_hash, salt, api_key, disabled, password_change_required
+          |FROM press_user WHERE name = ?""".stripMargin
       )
     ): st =>
       st.setString(1, name)
@@ -72,8 +86,8 @@ object JdbcUserRepository:
   def findByApiKey(c: Connection, apiKey: String): Option[StoredUserAuth] =
     Using.resource(
       c.prepareStatement(
-        """SELECT id, name, email, password_hash, salt, api_key, disabled FROM press_user
-          |WHERE api_key = ?""".stripMargin
+        """SELECT id, name, email, password_hash, salt, api_key, disabled, password_change_required
+          |FROM press_user WHERE api_key = ?""".stripMargin
       )
     ): st =>
       st.setString(1, apiKey)
@@ -91,7 +105,9 @@ object JdbcUserRepository:
   def loadUserModel(c: Connection, userId: Long): Option[UserModel] =
     Using.resource(
       c.prepareStatement(
-        """SELECT id, name, email, disabled, api_key, last_force_refresh, created, last_login
+        """SELECT id, name, full_name, email, disabled, api_key, last_force_refresh, created, last_login,
+          |password_change_required,
+          |(SELECT EXISTS (SELECT 1 FROM user_role r WHERE r.user_id = press_user.id AND r.role = 'ADMIN')) AS admin_flag
           |FROM press_user WHERE id = ?""".stripMargin
       )
     ): st =>
@@ -99,18 +115,19 @@ object JdbcUserRepository:
       Using.resource(st.executeQuery()): rs =>
         if !rs.next() then None
         else
-          val admin = isAdmin(c, userId)
           Some(
             UserModel(
               id = rs.getLong(1),
               name = rs.getString(2),
-              email = Option(rs.getString(3)).filter(_.nonEmpty),
-              enabled = !rs.getBoolean(4),
-              apiKey = Option(rs.getString(5)).filter(_.nonEmpty),
-              lastForceRefresh = Option(rs.getTimestamp(6)).map(tsIso),
-              admin = admin,
-              created = Option(rs.getTimestamp(7)).map(tsIso),
-              lastLogin = Option(rs.getTimestamp(8)).map(tsIso)
+              fullName = Option(rs.getString(3)).filter(_.nonEmpty),
+              email = Option(rs.getString(4)).filter(_.nonEmpty),
+              enabled = !rs.getBoolean(5),
+              apiKey = Option(rs.getString(6)).filter(_.nonEmpty),
+              lastForceRefresh = Option(rs.getTimestamp(7)).map(tsIso),
+              admin = rs.getBoolean(11),
+              passwordChangeRequired = rs.getBoolean(10),
+              created = Option(rs.getTimestamp(8)).map(tsIso),
+              lastLogin = Option(rs.getTimestamp(9)).map(tsIso)
             )
           )
 
@@ -123,10 +140,30 @@ object JdbcUserRepository:
       (st.executeUpdate(): Unit)
 
   def updatePassword(c: Connection, userId: Long, hash: Array[Byte], salt: Array[Byte]): Unit =
-    Using.resource(c.prepareStatement("UPDATE press_user SET password_hash = ?, salt = ? WHERE id = ?")): st =>
+    Using.resource(
+      c.prepareStatement(
+        """UPDATE press_user SET password_hash = ?, salt = ?, password_change_required = FALSE WHERE id = ?"""
+      )
+    ): st =>
       st.setBytes(1, hash)
       st.setBytes(2, salt)
       st.setLong(3, userId)
+      (st.executeUpdate(): Unit)
+
+  def updateFullName(c: Connection, userId: Long, fullName: Option[String]): Unit =
+    Using.resource(c.prepareStatement("UPDATE press_user SET full_name = ? WHERE id = ?")): st =>
+      fullName match
+        case Some(s) if s.nonEmpty => st.setString(1, s)
+        case _ => st.setNull(1, Types.VARCHAR)
+      st.setLong(2, userId)
+      (st.executeUpdate(): Unit)
+
+  def setPasswordChangeRequired(c: Connection, userId: Long, required: Boolean): Unit =
+    Using.resource(
+      c.prepareStatement("UPDATE press_user SET password_change_required = ? WHERE id = ?")
+    ): st =>
+      st.setBoolean(1, required)
+      st.setLong(2, userId)
       (st.executeUpdate(): Unit)
 
   def setApiKey(c: Connection, userId: Long, apiKey: Option[String]): Unit =
@@ -161,7 +198,8 @@ object JdbcUserRepository:
     Using.resource(c.createStatement()): st =>
       Using.resource(
         st.executeQuery(
-          """SELECT u.id, u.name, u.email, u.disabled, u.api_key, u.last_force_refresh, u.created, u.last_login,
+          """SELECT u.id, u.name, u.full_name, u.email, u.disabled, u.api_key, u.last_force_refresh, u.created, u.last_login,
+            |u.password_change_required,
             |EXISTS (SELECT 1 FROM user_role r WHERE r.user_id = u.id AND r.role = 'ADMIN') AS admin_flag
             |FROM press_user u ORDER BY u.id""".stripMargin
         )
@@ -171,13 +209,15 @@ object JdbcUserRepository:
           b += UserModel(
             id = rs.getLong(1),
             name = rs.getString(2),
-            email = Option(rs.getString(3)).filter(_.nonEmpty),
-            enabled = !rs.getBoolean(4),
-            apiKey = Option(rs.getString(5)).filter(_.nonEmpty),
-            lastForceRefresh = Option(rs.getTimestamp(6)).map(tsIso),
-            admin = rs.getBoolean(9),
-            created = Option(rs.getTimestamp(7)).map(tsIso),
-            lastLogin = Option(rs.getTimestamp(8)).map(tsIso)
+            fullName = Option(rs.getString(3)).filter(_.nonEmpty),
+            email = Option(rs.getString(4)).filter(_.nonEmpty),
+            enabled = !rs.getBoolean(5),
+            apiKey = Option(rs.getString(6)).filter(_.nonEmpty),
+            lastForceRefresh = Option(rs.getTimestamp(7)).map(tsIso),
+            admin = rs.getBoolean(11),
+            passwordChangeRequired = rs.getBoolean(10),
+            created = Option(rs.getTimestamp(8)).map(tsIso),
+            lastLogin = Option(rs.getTimestamp(9)).map(tsIso)
           )
         b.result()
 
@@ -235,7 +275,8 @@ object JdbcUserRepository:
       passwordHash = rs.getBytes(4),
       salt = rs.getBytes(5),
       apiKey = Option(rs.getString(6)).filter(_.nonEmpty),
-      disabled = rs.getBoolean(7)
+      disabled = rs.getBoolean(7),
+      passwordChangeRequired = rs.getBoolean(8)
     )
 
   private def tsIso(ts: Timestamp): String =

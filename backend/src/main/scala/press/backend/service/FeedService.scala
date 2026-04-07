@@ -203,6 +203,14 @@ object FeedService:
       refreshSingleFeed(ds, sub.feedId, sub.rssUrl)
     Right(())
 
+  def refreshOne(ds: DataSource, auth: AuthUser, subscriptionId: Long): Either[ApiError, Unit] =
+    Using.resource(ds.getConnection): c =>
+      JdbcFeedSubscriptionRepository.findByIdForUser(c, auth.userId, subscriptionId) match
+        case None => Left(ApiError("subscription not found", Some("NOT_FOUND")))
+        case Some(sub) =>
+          refreshSingleFeed(ds, sub.feedId, sub.rssUrl)
+          Right(())
+
   def markFeed(ds: DataSource, auth: AuthUser, req: MarkRequest): Either[ApiError, Unit] =
     req.id.trim.toLongOption match
       case None => Left(ApiError("invalid subscription id", Some("BAD_REQUEST")))

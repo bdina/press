@@ -40,6 +40,8 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
           case _ => fallback
       def bool(k: String, defv: Boolean) =
         o.get(k).collect { case JsBoolean(b) => b }.getOrElse(defv)
+      def int(k: String, fallback: Int) =
+        o.get(k).collect { case JsNumber(n) if n.isValidInt => n.intValue }.getOrElse(fallback)
       val sharing = o.get("sharingSettings") match
         case Some(js) => js.convertTo[SharingSettings]
         case None => d.sharingSettings
@@ -47,6 +49,10 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
         readingMode = str("readingMode", d.readingMode),
         readingOrder = str("readingOrder", d.readingOrder),
         showRead = bool("showRead", d.showRead),
+        previewAutoReadDelaySeconds =
+          int("previewAutoReadDelaySeconds", d.previewAutoReadDelaySeconds),
+        previewMaxChars = int("previewMaxChars", d.previewMaxChars),
+        previewIncludeImages = bool("previewIncludeImages", d.previewIncludeImages),
         sharingSettings = sharing,
         scrollMarks = bool("scrollMarks", d.scrollMarks),
         customCss = strOpt("customCss", d.customCss),
@@ -76,6 +82,9 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
         "readingMode" -> JsString(s.readingMode),
         "readingOrder" -> JsString(s.readingOrder),
         "showRead" -> JsBoolean(s.showRead),
+        "previewAutoReadDelaySeconds" -> JsNumber(s.previewAutoReadDelaySeconds),
+        "previewMaxChars" -> JsNumber(s.previewMaxChars),
+        "previewIncludeImages" -> JsBoolean(s.previewIncludeImages),
         "sharingSettings" -> sh.write(s.sharingSettings),
         "scrollMarks" -> JsBoolean(s.scrollMarks),
         "customCss" -> s.customCss.map(JsString(_)).getOrElse(JsNull),
@@ -98,7 +107,7 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
         "primaryColor" -> s.primaryColor.map(JsString(_)).getOrElse(JsNull)
       )
 
-  given RootJsonFormat[UserModel] = jsonFormat9(UserModel.apply)
+  given RootJsonFormat[UserModel] = jsonFormat11(UserModel.apply)
 
   given RootJsonFormat[List[UserModel]] with
     private val um = summon[RootJsonFormat[UserModel]]
@@ -132,16 +141,30 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
         case _ => None
       val enabled = o.get("enabled").collect { case JsBoolean(b) => b }
       val admin = o.get("admin").collect { case JsBoolean(b) => b }
-      AdminSaveUserRequest(id, n, email, password, enabled, admin)
+      val fullName: Option[Option[String]] = o.get("fullName") match
+        case None => None
+        case Some(JsNull) => Some(None)
+        case Some(JsString(s)) => Some(Some(s))
+        case _ => None
+      val expirePassword = o.get("expirePassword") match
+        case Some(JsBoolean(b)) => Some(b)
+        case _ => None
+      AdminSaveUserRequest(id, n, email, password, enabled, admin, fullName, expirePassword)
 
     def write(r: AdminSaveUserRequest): JsValue =
+      val fullJson = r.fullName match
+        case None => JsNull
+        case Some(None) => JsNull
+        case Some(Some(s)) => JsString(s)
       JsObject(
         "id" -> r.id.map(JsNumber(_)).getOrElse(JsNull),
         "name" -> JsString(r.name),
         "email" -> r.email.map(JsString(_)).getOrElse(JsNull),
         "password" -> r.password.map(JsString(_)).getOrElse(JsNull),
         "enabled" -> r.enabled.map(JsBoolean(_)).getOrElse(JsNull),
-        "admin" -> r.admin.map(JsBoolean(_)).getOrElse(JsNull)
+        "admin" -> r.admin.map(JsBoolean(_)).getOrElse(JsNull),
+        "fullName" -> fullJson,
+        "expirePassword" -> r.expirePassword.map(JsBoolean(_)).getOrElse(JsNull)
       )
 
   given RootJsonFormat[ProfileModificationRequest] with

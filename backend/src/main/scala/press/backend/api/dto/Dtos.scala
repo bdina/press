@@ -40,6 +40,9 @@ final case class Settings(
   readingMode: String,
   readingOrder: String,
   showRead: Boolean,
+  previewAutoReadDelaySeconds: Int,
+  previewMaxChars: Int,
+  previewIncludeImages: Boolean,
   sharingSettings: SharingSettings,
   scrollMarks: Boolean,
   customCss: Option[String],
@@ -66,6 +69,9 @@ object Settings:
       readingMode = "ALL",
       readingOrder = "DESC",
       showRead = true,
+      previewAutoReadDelaySeconds = 3,
+      previewMaxChars = 2000,
+      previewIncludeImages = true,
       sharingSettings = SharingSettings.default,
       scrollMarks = true,
       customCss = None,
@@ -89,11 +95,13 @@ object Settings:
 final case class UserModel(
   id: Long,
   name: String,
+  fullName: Option[String],
   email: Option[String],
   enabled: Boolean,
   apiKey: Option[String],
   lastForceRefresh: Option[String],
   admin: Boolean,
+  passwordChangeRequired: Boolean,
   created: Option[String],
   lastLogin: Option[String]
 )
@@ -111,7 +119,9 @@ final case class AdminSaveUserRequest(
   email: Option[String],
   password: Option[String],
   enabled: Option[Boolean],
-  admin: Option[Boolean]
+  admin: Option[Boolean],
+  fullName: Option[Option[String]] = None,
+  expirePassword: Option[Boolean] = None
 )
 
 final case class AdminMetricsSnapshot(users: Long, feeds: Long)

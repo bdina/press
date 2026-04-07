@@ -459,3 +459,32 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
       Get(s"/rest/feed/entries?id=$subId&readType=READ") ~> addCredentials(creds) ~> route ~> check:
         responseAs[Entries].entries should have length 1
     finally server.shutdown()
+
+  test("feed refresh route returns unauthorized without credentials"):
+    val (route, _, _) = routeWithDs("press_feed_refresh_auth")
+    Get("/rest/feed/refresh?id=1") ~> route ~> check:
+      status shouldBe StatusCodes.Unauthorized
+
+  test("feed refresh route returns bad request for invalid subscription id format"):
+    val (route, _, _) = routeWithDs("press_feed_refresh_bad_id")
+    Post(
+      "/rest/user/initialSetup",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"ref","password":"secret12","email":"a@b.c"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    val creds = BasicHttpCredentials("ref", "secret12")
+    Get("/rest/feed/refresh?id=abc") ~> addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.BadRequest
+
+  test("feed refresh route returns clear not found message for missing subscription id"):
+    val (route, _, _) = routeWithDs("press_feed_refresh_missing")
+    Post(
+      "/rest/user/initialSetup",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"ref2","password":"secret12","email":"a@b.c"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    val creds = BasicHttpCredentials("ref2", "secret12")
+    Get("/rest/feed/refresh?id=999") ~> addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.NotFound
+      val body = responseAs[ApiError]
+      body.code shouldBe Some("NOT_FOUND")

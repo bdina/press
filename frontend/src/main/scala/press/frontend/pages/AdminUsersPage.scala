@@ -14,6 +14,8 @@ import ujson.*
 
 final case class AdminUsersProps(onUnauthorized: Callback)
 
+private final case class AdminListRow(id: Long, fullName: Option[String], name: String, email: Option[String])
+
 object AdminUsersPage:
   given Reusability[AdminUsersProps] = Reusability.always
 
@@ -24,30 +26,33 @@ object AdminUsersPage:
       case None => ()
       case Some(c) =>
         ApiClient.getJson("/rest/user/profile", Some(c)).foreach:
-          case Right(v) => ApiClient.storeProfileAdmin(v)
+          case Right(v) => ApiClient.applyProfileResponse(v)
           case _ => ()
 
-  private def parseUserRows(v: Value): List[(Long, String)] =
+  private def parseUserRows(v: Value): List[AdminListRow] =
     v match
       case a: Arr =>
         a.value.toList.flatMap: e =>
           val o = e.obj
-          val idOpt = o.obj.get("id").collect:
-            case n: Num if n.num == n.num.toLong => n.num.toLong
-          idOpt.map: id =>
+          o.obj.get("id").collect { case n: Num if n.num == n.num.toLong => n.num.toLong }.map: id =>
             val nm = o.obj.get("name").collect { case Str(s) => s }.getOrElse("?")
-            (id, nm)
+            val fn = o.obj.get("fullName").collect { case Str(s) if s.nonEmpty => s }
+            val em = o.obj.get("email").collect { case Str(s) if s.nonEmpty => s }
+            AdminListRow(id, fn, nm, em)
       case _ => Nil
 
   val component =
     ScalaFn
       .withHooks[AdminUsersProps]
-      .useState(List.empty[(Long, String)])
+      .useState(List.empty[AdminListRow])
       .useState(Option.empty[Long])
+      .useState(false)
+      .useState("")
       .useState("")
       .useState("")
       .useState("")
       .useState(true)
+      .useState(false)
       .useState(false)
       .useState(Option.empty[String])
       .useState(false)
@@ -57,31 +62,34 @@ object AdminUsersPage:
           creds match
             case None => ()
             case Some(c) =>
-              ctx.hook9.setState.value(true).runNow()
+              ctx.hook12.setState.value(true).runNow()
               ApiClient.getJson("/rest/admin/user/getAll", Some(c)).onComplete:
                 case Success(Right(v)) =>
                   ctx.hook1.setState.value(parseUserRows(v)).runNow()
-                  ctx.hook9.setState.value(false).runNow()
+                  ctx.hook12.setState.value(false).runNow()
                 case Success(Left(msg)) =>
-                  ctx.hook9.setState.value(false).runNow()
+                  ctx.hook12.setState.value(false).runNow()
                   if ApiClient.isHttpUnauthorized(msg) then ctx.props.onUnauthorized.runNow()
-                  else ctx.hook8.setState.value(Some(msg)).runNow()
+                  else ctx.hook11.setState.value(Some(msg)).runNow()
                 case Failure(_) =>
-                  ctx.hook9.setState.value(false).runNow()
+                  ctx.hook12.setState.value(false).runNow()
         }
       }
       .render: ctx =>
         val props = ctx.props
         val rows = ctx.hook1.value
         val selId = ctx.hook2.value
-        val nameV = ctx.hook3.value
-        val emailV = ctx.hook4.value
-        val passwordV = ctx.hook5.value
-        val enabledV = ctx.hook6.value
-        val roleAdminV = ctx.hook7.value
-        val err = ctx.hook8.value
-        val loading = ctx.hook9.value
-        def setErr(m: Option[String]): Callback = ctx.hook8.setState.value(m)
+        val formOpen = ctx.hook3.value
+        val fullNameV = ctx.hook4.value
+        val nameV = ctx.hook5.value
+        val emailV = ctx.hook6.value
+        val passwordV = ctx.hook7.value
+        val enabledV = ctx.hook8.value
+        val roleAdminV = ctx.hook9.value
+        val expirePwdV = ctx.hook10.value
+        val err = ctx.hook11.value
+        val loading = ctx.hook12.value
+        def setErr(m: Option[String]): Callback = ctx.hook11.setState.value(m)
         def refreshList: Callback = Callback {
           creds match
             case None => ()
@@ -90,65 +98,79 @@ object AdminUsersPage:
                 case Success(Right(v)) => ctx.hook1.setState.value(parseUserRows(v)).runNow()
                 case Success(Left(msg)) =>
                   if ApiClient.isHttpUnauthorized(msg) then props.onUnauthorized.runNow()
-                  else ctx.hook8.setState.value(Some(msg)).runNow()
+                  else ctx.hook11.setState.value(Some(msg)).runNow()
                 case Failure(_) => ()
         }
+        def closeForm: Callback =
+          ctx.hook3.setState.value(false) >>
+            ctx.hook2.setState.value(None) >> setErr(None)
         def selectNew: Callback =
-          ctx.hook2.setState.value(None) >>
-            ctx.hook3.setState.value("") >>
+          ctx.hook3.setState.value(true) >>
+            ctx.hook2.setState.value(None) >>
             ctx.hook4.setState.value("") >>
             ctx.hook5.setState.value("") >>
-            ctx.hook6.setState.value(true) >>
-            ctx.hook7.setState.value(false) >>
+            ctx.hook6.setState.value("") >>
+            ctx.hook7.setState.value("") >>
+            ctx.hook8.setState.value(true) >>
+            ctx.hook9.setState.value(false) >>
+            ctx.hook10.setState.value(false) >>
             setErr(None)
         def selectUser(id: Long): Callback =
-          ctx.hook2.setState.value(Some(id)) >> setErr(None) >> Callback {
+          ctx.hook3.setState.value(true) >> ctx.hook2.setState.value(Some(id)) >> setErr(None) >> Callback {
             creds match
               case None => ()
               case Some(c) =>
                 ApiClient.getJson(s"/rest/admin/user/get/$id", Some(c)).onComplete:
                   case Success(Right(o: Obj)) =>
-                    ctx.hook3.setState.value(o.obj.get("name").collect { case Str(s) => s }.getOrElse("")).runNow()
-                    ctx.hook4.setState.value(o.obj.get("email").collect { case Str(s) => s }.getOrElse("")).runNow()
+                    ctx.hook4.setState.value(
+                      o.obj.get("fullName").collect { case Str(s) => s }.getOrElse("")
+                    ).runNow()
+                    ctx.hook5.setState.value(o.obj.get("name").collect { case Str(s) => s }.getOrElse("")).runNow()
+                    ctx.hook6.setState.value(o.obj.get("email").collect { case Str(s) => s }.getOrElse("")).runNow()
                     val en = o.obj.get("enabled").map(_.bool).getOrElse(true)
-                    ctx.hook6.setState.value(en).runNow()
-                    ctx.hook7.setState.value(o.obj.get("admin").exists(_.bool)).runNow()
-                    ctx.hook5.setState.value("").runNow()
+                    ctx.hook8.setState.value(en).runNow()
+                    ctx.hook9.setState.value(o.obj.get("admin").exists(_.bool)).runNow()
+                    ctx.hook10.setState.value(false).runNow()
+                    ctx.hook7.setState.value("").runNow()
                   case Success(Left(msg)) =>
                     if ApiClient.isHttpUnauthorized(msg) then props.onUnauthorized.runNow()
-                    else ctx.hook8.setState.value(Some(msg)).runNow()
+                    else ctx.hook11.setState.value(Some(msg)).runNow()
                   case Success(Right(_)) | Failure(_) => ()
           }
         def save: Callback =
           setErr(None) >> Callback {
-            if nameV.trim.isEmpty then ctx.hook8.setState.value(Some("Name is required.")).runNow()
+            if nameV.trim.isEmpty then ctx.hook11.setState.value(Some("Username is required.")).runNow()
             else if selId.isEmpty && passwordV.trim.isEmpty then
-              ctx.hook8.setState.value(Some("Password is required for new users.")).runNow()
+              ctx.hook11.setState.value(Some("Password is required for new users.")).runNow()
             else
               val parts = scala.collection.mutable.ArrayBuffer[(String, Value)]()
+              val fnTrim = fullNameV.trim
+              parts += "fullName" -> (if fnTrim.nonEmpty then Str(fnTrim) else Null)
               parts += "name" -> Str(nameV.trim)
               parts += "email" -> (if emailV.trim.nonEmpty then Str(emailV.trim) else Null)
               parts += "enabled" -> Bool(enabledV)
               parts += "admin" -> Bool(roleAdminV)
               selId.foreach(id => parts += "id" -> Num(id.toDouble))
               if passwordV.trim.nonEmpty then parts += "password" -> Str(passwordV.trim)
+              selId.foreach(_ => if expirePwdV then parts += "expirePassword" -> Bool(true))
               val body = Obj.from(parts.toSeq)
               creds match
                 case None => ()
                 case Some(c) =>
                   ApiClient.postJsonParsed("/rest/admin/user/save", body, Some(c)).onComplete:
                     case Success(Right(_)) =>
-                      ctx.hook5.setState.value("").runNow()
+                      ctx.hook7.setState.value("").runNow()
+                      ctx.hook10.setState.value(false).runNow()
                       refreshList.runNow()
                     case Success(Left(msg)) =>
                       if ApiClient.isHttpUnauthorized(msg) then props.onUnauthorized.runNow()
-                      else ctx.hook8.setState.value(Some(msg)).runNow()
-                    case Failure(ex) => ctx.hook8.setState.value(Some(ex.getMessage)).runNow()
+                      else ctx.hook11.setState.value(Some(msg)).runNow()
+                    case Failure(ex) => ctx.hook11.setState.value(Some(ex.getMessage)).runNow()
             }
         def deleteSelected: Callback =
           setErr(None) >> Callback {
             selId match
-              case None => ctx.hook8.setState.value(Some("Select a user to delete.")).runNow()
+              case None => ctx.hook11.setState.value(Some("Select a user to delete.")).runNow()
               case Some(uid) =>
                 if !dom.window.confirm(s"Delete user $uid?") then ()
                 else
@@ -158,13 +180,13 @@ object AdminUsersPage:
                     case Some(c) =>
                       ApiClient.postJson("/rest/admin/user/delete", body, Some(c)).onComplete:
                         case Success(Right(_)) =>
-                          selectNew.runNow()
+                          closeForm.runNow()
                           refreshList.runNow()
                         case Success(Left(msg)) =>
                           if ApiClient.isHttpUnauthorized(msg) then props.onUnauthorized.runNow()
-                          else ctx.hook8.setState.value(Some(msg)).runNow()
-                        case Failure(ex) => ctx.hook8.setState.value(Some(ex.getMessage)).runNow()
-          }
+                          else ctx.hook11.setState.value(Some(msg)).runNow()
+                        case Failure(ex) => ctx.hook11.setState.value(Some(ex.getMessage)).runNow()
+            }
         if !Session.loadAdmin() then
           <.div(
             ^.padding := "1rem",
@@ -180,89 +202,132 @@ object AdminUsersPage:
             if loading then <.p("Loading…")
             else
               TagMod(
-                <.div(^.marginBottom := "0.75rem", <.button(^.onClick --> selectNew, "New user")),
+                <.div(
+                  ^.marginBottom := "0.75rem",
+                  <.button(^.marginRight := "0.5rem", ^.onClick --> selectNew, "New user"),
+                  TagMod.when(formOpen)(<.button(^.onClick --> closeForm, "Close"))
+                ),
                 <.table(
                   ^.width := "100%",
                   ^.borderCollapse := "collapse",
                   <.thead(
-                    <.tr(<.th(^.textAlign := "left", "Id"), <.th(^.textAlign := "left", "Name"))
+                    <.tr(
+                      <.th(^.textAlign := "left", "Id"),
+                      <.th(^.textAlign := "left", "Full name"),
+                      <.th(^.textAlign := "left", "Username"),
+                      <.th(^.textAlign := "left", "Email")
+                    )
                   ),
                   <.tbody(
-                    rows.map: (id, nm) =>
+                    rows.map: r =>
+                      val selected = selId.contains(r.id)
                       <.tr(
-                        ^.key := id.toString,
-                        <.td(id.toString),
-                        <.td(
-                          <.button(
-                            ^.onClick --> selectUser(id),
-                            if selId.contains(id) then <.strong(nm) else nm
-                          )
-                        )
+                        ^.key := r.id.toString,
+                        ^.cursor := "pointer",
+                        ^.background := (if selected then "#e8f4ff" else "transparent"),
+                        ^.onClick --> selectUser(r.id),
+                        <.td(r.id.toString),
+                        <.td(r.fullName.getOrElse("")),
+                        <.td(r.name),
+                        <.td(r.email.getOrElse(""))
                       )
                     .toIndexedSeq*
                   )
                 ),
-                <.h3(^.marginTop := "1rem", if selId.isEmpty then "Create user" else s"Edit user ${selId.get}"),
-                <.label(^.htmlFor := "adm-n", "Name"),
-                <.input(
-                  ^.`type` := "text",
-                  ^.id := "adm-n",
-                  ^.width := "100%",
-                  ^.value := nameV,
-                  ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
-                    ctx.hook3.setState.value(e.target.value)
-                  )
-                ),
-                <.label(^.htmlFor := "adm-e", "Email"),
-                <.input(
-                  ^.`type` := "text",
-                  ^.id := "adm-e",
-                  ^.width := "100%",
-                  ^.value := emailV,
-                  ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
-                    ctx.hook4.setState.value(e.target.value)
-                  )
-                ),
-                <.label(^.htmlFor := "adm-p", "Password (leave blank to keep unchanged)"),
-                <.input(
-                  ^.`type` := "password",
-                  ^.id := "adm-p",
-                  ^.width := "100%",
-                  ^.value := passwordV,
-                  ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
-                    ctx.hook5.setState.value(e.target.value)
-                  )
-                ),
-                <.div(
-                  ^.marginTop := "0.35rem",
-                  <.label(
+                TagMod.when(formOpen):
+                  TagMod(
+                    <.h3(
+                      ^.marginTop := "1rem",
+                      if selId.isEmpty then "New user" else s"Edit user ${selId.get}"
+                    ),
+                    <.label(^.htmlFor := "adm-fn", "Full name"),
                     <.input(
-                      ^.`type` := "checkbox",
-                      ^.checked := enabledV,
+                      ^.`type` := "text",
+                      ^.id := "adm-fn",
+                      ^.width := "100%",
+                      ^.value := fullNameV,
                       ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
-                        ctx.hook6.setState.value(e.target.checked)
+                        ctx.hook4.setState.value(e.target.value)
                       )
                     ),
-                    " Enabled"
-                  )
-                ),
-                <.div(
-                  ^.marginTop := "0.35rem",
-                  <.label(
+                    <.label(^.htmlFor := "adm-n", "Username"),
                     <.input(
-                      ^.`type` := "checkbox",
-                      ^.checked := roleAdminV,
+                      ^.`type` := "text",
+                      ^.id := "adm-n",
+                      ^.width := "100%",
+                      ^.value := nameV,
                       ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
-                        ctx.hook7.setState.value(e.target.checked)
+                        ctx.hook5.setState.value(e.target.value)
                       )
                     ),
-                    " Admin"
+                    <.label(^.htmlFor := "adm-e", "Email"),
+                    <.input(
+                      ^.`type` := "text",
+                      ^.id := "adm-e",
+                      ^.width := "100%",
+                      ^.value := emailV,
+                      ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                        ctx.hook6.setState.value(e.target.value)
+                      )
+                    ),
+                    <.label(^.htmlFor := "adm-p", "Password"),
+                    <.input(
+                      ^.`type` := "password",
+                      ^.id := "adm-p",
+                      ^.width := "100%",
+                      ^.placeholder := "Required for new users; leave blank to keep when editing",
+                      ^.value := passwordV,
+                      ^.autoComplete := "new-password",
+                      ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                        ctx.hook7.setState.value(e.target.value)
+                      )
+                    ),
+                    TagMod.when(selId.isDefined)(
+                      <.div(
+                        ^.marginTop := "0.35rem",
+                        <.label(
+                          <.input(
+                            ^.`type` := "checkbox",
+                            ^.checked := expirePwdV,
+                            ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                              ctx.hook10.setState.value(e.target.checked)
+                            )
+                          ),
+                          " Require password change on next sign-in (user signs in with the current password, then sets a new one)"
+                        )
+                      )
+                    ),
+                    <.div(
+                      ^.marginTop := "0.35rem",
+                      <.label(
+                        <.input(
+                          ^.`type` := "checkbox",
+                          ^.checked := enabledV,
+                          ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                            ctx.hook8.setState.value(e.target.checked)
+                          )
+                        ),
+                        " Enabled"
+                      )
+                    ),
+                    <.div(
+                      ^.marginTop := "0.35rem",
+                      <.label(
+                        <.input(
+                          ^.`type` := "checkbox",
+                          ^.checked := roleAdminV,
+                          ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                            ctx.hook9.setState.value(e.target.checked)
+                          )
+                        ),
+                        " Admin"
+                      )
+                    ),
+                    <.div(
+                      ^.marginTop := "0.75rem",
+                      <.button(^.marginRight := "0.5rem", ^.onClick --> save, "Save"),
+                      TagMod.when(selId.isDefined)(<.button(^.onClick --> deleteSelected, "Delete user"))
+                    )
                   )
-                ),
-                <.div(
-                  ^.marginTop := "0.75rem",
-                  <.button(^.marginRight := "0.5rem", ^.onClick --> save, "Save"),
-                  TagMod.when(selId.isDefined)(<.button(^.onClick --> deleteSelected, "Delete user"))
-                )
               )
           )

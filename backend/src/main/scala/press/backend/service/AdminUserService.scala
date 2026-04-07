@@ -47,10 +47,12 @@ object AdminUserService:
                 else if em.exists(e => JdbcUserRepository.emailTakenByOther(c, e, -1L)) then
                   Left(ApiError("email already taken", Some("CONFLICT")))
                 else
+                  val fullNameOpt =
+                    req.fullName.flatMap(_.flatMap(s => Option(s.trim).filter(_.nonEmpty)))
                   val idOpt =
                     try
                       val (h, s) = Passwords.hash(pw)
-                      Some(JdbcUserRepository.insertUser(c, name, em, h, s))
+                      Some(JdbcUserRepository.insertUser(c, name, em, h, s, fullNameOpt))
                     catch case _: java.sql.SQLException => None
                   idOpt match
                     case None => Left(ApiError("name already taken", Some("CONFLICT")))
@@ -100,6 +102,14 @@ object AdminUserService:
                         case Left(e) => Left(e)
                         case Right(_) =>
                           JdbcUserRepository.setUserAdmin(c, targetId, wantAdmin)
+                          req.fullName.foreach: fo =>
+                            JdbcUserRepository.updateFullName(
+                              c,
+                              targetId,
+                              fo.flatMap(s => Option(s.trim).filter(_.nonEmpty))
+                            )
+                          if req.expirePassword.getOrElse(false) then
+                            JdbcUserRepository.setPasswordChangeRequired(c, targetId, true)
                           Right(targetId)
           result match
             case Left(e) =>

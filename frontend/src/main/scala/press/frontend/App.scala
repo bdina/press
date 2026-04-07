@@ -10,6 +10,8 @@ import press.frontend.components.LoggedInNav
 import press.frontend.components.LoggedInNavProps
 import press.frontend.pages.AdminUsersPage
 import press.frontend.pages.AdminUsersProps
+import press.frontend.pages.ChangePasswordPage
+import press.frontend.pages.ChangePasswordProps
 import press.frontend.pages.LoginPage
 import press.frontend.pages.LoginProps
 import press.frontend.pages.ReaderPage
@@ -44,29 +46,29 @@ object AppRoot:
                   case None =>
                     ctx.hook1.setState(Router.current()).runNow()
                   case Some(c) =>
-                    ApiClient.getJson("/rest/user/settings", Some(c)).onComplete:
-                      case Success(Right(_)) =>
-                        ApiClient.getJson("/rest/user/profile", Some(c)).onComplete:
-                          case Success(Right(pv)) =>
-                            ApiClient.storeProfileApiKey(pv)
-                            ApiClient.storeProfileAdmin(pv)
-                            val cur = Router.current()
-                            if cur == View.Login then
-                              ctx.hook1.setState(View.Reader).runNow()
-                              Router.navigate(View.Reader)
-                            else
-                              ctx.hook1.setState(cur).runNow()
-                          case Success(Left(msg)) if ApiClient.isHttpUnauthorized(msg) =>
-                            Session.clear()
-                            ctx.hook1.setState(View.Login).runNow()
-                            Router.navigate(View.Login)
-                          case Success(Left(_)) | Failure(_) =>
-                            val cur = Router.current()
-                            if cur == View.Login then
-                              ctx.hook1.setState(View.Reader).runNow()
-                              Router.navigate(View.Reader)
-                            else
-                              ctx.hook1.setState(cur).runNow()
+                    ApiClient.getJson("/rest/user/profile", Some(c)).onComplete:
+                      case Success(Right(pv)) =>
+                        ApiClient.applyProfileResponse(pv)
+                        if Session.loadPasswordChangeRequired() then
+                          ctx.hook1.setState(View.ChangePassword).runNow()
+                          Router.navigate(View.ChangePassword)
+                        else
+                          ApiClient.getJson("/rest/user/settings", Some(c)).onComplete:
+                            case Success(Right(_)) =>
+                              val cur = Router.current()
+                              if cur == View.Login then
+                                ctx.hook1.setState(View.Reader).runNow()
+                                Router.navigate(View.Reader)
+                              else
+                                ctx.hook1.setState(cur).runNow()
+                            case Success(Left(_)) | Failure(_) =>
+                              Session.clear()
+                              ctx.hook1.setState(View.Login).runNow()
+                              Router.navigate(View.Login)
+                      case Success(Left(msg)) if ApiClient.isHttpUnauthorized(msg) =>
+                        Session.clear()
+                        ctx.hook1.setState(View.Login).runNow()
+                        Router.navigate(View.Login)
                       case Success(Left(_)) | Failure(_) =>
                         Session.clear()
                         ctx.hook1.setState(View.Login).runNow()
@@ -85,6 +87,11 @@ object AppRoot:
         val view = ctx.hook1.value
         val server = ctx.hook2.value
         val needSetup = server.flatMap(_.obj.get("initialSetupRequired")).exists(_.bool)
+        val sessionPresent = Session.load().isDefined
+        val effectiveView =
+          if sessionPresent && Session.loadPasswordChangeRequired() && view != View.Login then
+            View.ChangePassword
+          else view
         def goLogin: Callback =
           ctx.hook1.setState(View.Login) >> Callback(Router.navigate(View.Login))
         def goReader: Callback =
@@ -96,6 +103,24 @@ object AppRoot:
         def goAdminUsers: Callback =
           ctx.hook1.setState(View.AdminUsers) >> Callback(Router.navigate(View.AdminUsers))
         def onLogout: Callback = Callback(Session.clear()) >> goLogin
+        def afterPasswordChangeOk: Callback =
+          Session.load() match
+            case None => goLogin
+            case Some(c) =>
+              Callback {
+                ApiClient.getJson("/rest/user/settings", Some(c)).onComplete:
+                  case Success(Right(_)) =>
+                    ctx.hook1.setState(View.Reader).runNow()
+                    Router.navigate(View.Reader)
+                  case Success(Left(msg)) if ApiClient.isHttpUnauthorized(msg) =>
+                    Session.clear()
+                    ctx.hook1.setState(View.Login).runNow()
+                    Router.navigate(View.Login)
+                  case Success(Left(_)) | Failure(_) =>
+                    Session.clear()
+                    ctx.hook1.setState(View.Login).runNow()
+                    Router.navigate(View.Login)
+              }
         def loggedInNav(active: View): TagMod =
           LoggedInNav.component(
             LoggedInNavProps(
@@ -111,9 +136,20 @@ object AppRoot:
         <.div(
           ^.minHeight := "100vh",
           server.fold[TagMod](<.p("Loading…")): _ =>
-            view match
+            effectiveView match
             case View.Login =>
               LoginPage.component(LoginProps(needSetup, onDone = goReader))
+            case View.ChangePassword =>
+              Session.load() match
+                case None =>
+                  <.div(
+                    <.p("Sign in required."),
+                    <.button(^.onClick --> goLogin, "Go to login")
+                  )
+                case Some(_) =>
+                  ChangePasswordPage.component(
+                    ChangePasswordProps(onDone = afterPasswordChangeOk, onUnauthorized = onLogout)
+                  )
             case View.Reader =>
               Session.load() match
                 case None =>

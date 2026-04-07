@@ -14,6 +14,7 @@ import org.scalatest.matchers.should.Matchers
 import org.scalatestplus.junit.JUnitRunner
 import press.backend.api.JsonFormats.given
 import press.backend.api.PressRoutes
+import press.backend.api.dto.ApiError
 import press.backend.api.dto.Settings
 import press.backend.api.dto.UserModel
 import press.backend.config.AppConfig
@@ -58,14 +59,27 @@ final class UserAuthRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest
       status shouldBe StatusCodes.OK
       val s = responseAs[Settings]
       s.readingMode shouldBe "ALL"
-      val updated = s.copy(readingMode = "UNREAD", showRead = false)
+      s.previewAutoReadDelaySeconds shouldBe 3
+      s.previewMaxChars shouldBe 2000
+      s.previewIncludeImages shouldBe true
+      val updated = s.copy(
+        readingMode = "UNREAD",
+        showRead = false,
+        previewAutoReadDelaySeconds = 5,
+        previewMaxChars = 2500,
+        previewIncludeImages = false
+      )
       Post(
         "/rest/user/settings",
         HttpEntity(ContentTypes.`application/json`, updated.toJson.compactPrint)
       ) ~> addCredentials(creds) ~> route ~> check:
         status shouldBe StatusCodes.OK
       Get("/rest/user/settings") ~> addCredentials(creds) ~> route ~> check:
-        responseAs[Settings].readingMode shouldBe "UNREAD"
+        val saved = responseAs[Settings]
+        saved.readingMode shouldBe "UNREAD"
+        saved.previewAutoReadDelaySeconds shouldBe 5
+        saved.previewMaxChars shouldBe 2500
+        saved.previewIncludeImages shouldBe false
 
   test("registration and api key header auth"):
     val (route, _) = routeWithDs("press_user_routes_b")
@@ -94,3 +108,88 @@ final class UserAuthRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest
       apiKey = responseAs[UserModel].apiKey.getOrElse(fail("expected api key"))
     Get("/rest/user/settings") ~> addHeader(RawHeader("X-Press-Api-Key", apiKey)) ~> route ~> check:
       status shouldBe StatusCodes.OK
+
+  test("settings save rejects previewAutoReadDelaySeconds below minimum with validation code"):
+    val (route, _) = routeWithDs("press_user_routes_c")
+    Post(
+      "/rest/user/initialSetup",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"admin","password":"secret12","email":"a@b.c"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    val creds = BasicHttpCredentials("admin", "secret12")
+    Get("/rest/user/settings") ~> addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      val s = responseAs[Settings]
+      val invalid = s.copy(previewAutoReadDelaySeconds = 0)
+      Post(
+        "/rest/user/settings",
+        HttpEntity(ContentTypes.`application/json`, invalid.toJson.compactPrint)
+      ) ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.BadRequest
+        val body = responseAs[press.backend.api.dto.ApiError]
+        body.code shouldBe Some("VALIDATION")
+        body.error should include("previewAutoReadDelaySeconds")
+
+  test("settings save rejects previewMaxChars below minimum with validation code"):
+    val (route, _) = routeWithDs("press_user_routes_d")
+    Post(
+      "/rest/user/initialSetup",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"admin","password":"secret12","email":"a@b.c"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    val creds = BasicHttpCredentials("admin", "secret12")
+    Get("/rest/user/settings") ~> addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      val s = responseAs[Settings]
+      val invalid = s.copy(previewMaxChars = 10)
+      Post(
+        "/rest/user/settings",
+        HttpEntity(ContentTypes.`application/json`, invalid.toJson.compactPrint)
+      ) ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.BadRequest
+        val body = responseAs[press.backend.api.dto.ApiError]
+        body.code shouldBe Some("VALIDATION")
+        body.error should include("previewMaxChars")
+
+  test("password change required blocks settings but allows profile with basic auth"):
+    val (route, _) = routeWithDs("press_user_pwd_gate")
+    Post(
+      "/rest/user/initialSetup",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"adm","password":"secret12","email":"a@b.c"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    Post(
+      "/rest/user/register",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"tmp","password":"secret12","email":"t@b.c"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    val adm = BasicHttpCredentials("adm", "secret12")
+    var uid = 0L
+    Get("/rest/admin/user/getAll") ~> addCredentials(adm) ~> route ~> check:
+      uid = responseAs[List[UserModel]].find(_.name == "tmp").map(_.id).getOrElse(fail("tmp"))
+    Post(
+      "/rest/admin/user/save",
+      HttpEntity(
+        ContentTypes.`application/json`,
+        s"""{"id":$uid,"name":"tmp","email":"t@b.c","enabled":true,"admin":false,"expirePassword":true}"""
+      )
+    ) ~> addCredentials(adm) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    val u = BasicHttpCredentials("tmp", "secret12")
+    Get("/rest/user/settings") ~> addCredentials(u) ~> route ~> check:
+      status shouldBe StatusCodes.Forbidden
+      responseAs[ApiError].code shouldBe Some("PASSWORD_MUST_CHANGE")
+
+  test("settings save returns unauthorized without credentials for preview settings payload"):
+    val (route, _) = routeWithDs("press_user_routes_e")
+    val body =
+      """{"readingMode":"ALL","readingOrder":"DESC","showRead":true,
+        |"previewAutoReadDelaySeconds":3,"previewMaxChars":2000,"previewIncludeImages":true,
+        |"sharingSettings":{"email":false,"gmail":false,"facebook":false,"twitter":false,"tumblr":false,"pocket":false,"instapaper":false,"buffer":false},
+        |"scrollMarks":true,"customCss":null,"customJs":null,"language":null,"scrollSpeed":null,
+        |"scrollMode":null,"entriesToKeepOnTopWhenScrolling":null,"starIconDisplayMode":null,
+        |"externalLinkIconDisplayMode":null,"markAllAsReadConfirmation":false,"markAllAsReadNavigateToNextUnread":false,
+        |"customContextMenu":false,"mobileFooter":false,"unreadCountTitle":false,"unreadCountFavicon":false,
+        |"disablePullToRefresh":false,"primaryColor":null}""".stripMargin
+    Post("/rest/user/settings", HttpEntity(ContentTypes.`application/json`, body)) ~> route ~> check:
+      status shouldBe StatusCodes.Unauthorized

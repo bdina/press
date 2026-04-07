@@ -14,6 +14,7 @@ import org.scalatestplus.junit.JUnitRunner
 import press.backend.api.JsonFormats.given
 import press.backend.api.PressRoutes
 import press.backend.api.dto.AdminMetricsSnapshot
+import press.backend.api.dto.ApiError
 import press.backend.api.dto.UserModel
 import press.backend.config.AppConfig
 import press.backend.db.DataSourceBuilder
@@ -124,4 +125,51 @@ final class AdminUserRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTes
     Get("/rest/user/settings") ~> addCredentials(BasicHttpCredentials("pat", "secret12")) ~> route ~> check:
       status shouldBe StatusCodes.Unauthorized
     Get("/rest/user/settings") ~> addCredentials(BasicHttpCredentials("pat", "freshpass99")) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+
+  test("admin can require password change; profile works until password updated"):
+    val (route, _) = routeWithDs("press_admin_expire_pw")
+    Post(
+      "/rest/user/initialSetup",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"root","password":"secret12","email":"r@b.c"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    Post(
+      "/rest/user/register",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"leo","password":"secret12","email":"leo@b.c"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    val adminCreds = BasicHttpCredentials("root", "secret12")
+    var leoId = 0L
+    Get("/rest/admin/user/getAll") ~> addCredentials(adminCreds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      val users = responseAs[List[UserModel]]
+      leoId = users.find(_.name == "leo").map(_.id).getOrElse(fail("leo missing"))
+    Post(
+      "/rest/admin/user/save",
+      HttpEntity(
+        ContentTypes.`application/json`,
+        s"""{"id":$leoId,"name":"leo","email":"leo@b.c","enabled":true,"admin":false,"expirePassword":true}"""
+      )
+    ) ~> addCredentials(adminCreds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    val leoCreds = BasicHttpCredentials("leo", "secret12")
+    Get("/rest/user/profile") ~> addCredentials(leoCreds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      responseAs[UserModel].passwordChangeRequired shouldBe true
+    Get("/rest/user/settings") ~> addCredentials(leoCreds) ~> route ~> check:
+      status shouldBe StatusCodes.Forbidden
+      responseAs[ApiError].code shouldBe Some("PASSWORD_MUST_CHANGE")
+    Post(
+      "/rest/user/profile",
+      HttpEntity(
+        ContentTypes.`application/json`,
+        """{"currentPassword":"secret12","newPassword":"freshpass99"}"""
+      )
+    ) ~> addCredentials(leoCreds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    Get("/rest/user/profile") ~> addCredentials(BasicHttpCredentials("leo", "freshpass99")) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      responseAs[UserModel].passwordChangeRequired shouldBe false
+    Get("/rest/user/settings") ~> addCredentials(BasicHttpCredentials("leo", "freshpass99")) ~> route ~> check:
       status shouldBe StatusCodes.OK
