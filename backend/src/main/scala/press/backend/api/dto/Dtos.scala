@@ -103,14 +103,17 @@ final case class UserModel(
   admin: Boolean,
   passwordChangeRequired: Boolean,
   created: Option[String],
-  lastLogin: Option[String]
+  lastLogin: Option[String],
+  readerApiPasswordConfigured: Boolean
 )
 
 final case class ProfileModificationRequest(
   currentPassword: String,
   newPassword: Option[String] = None,
   email: Option[String] = None,
-  newApiKey: Option[Boolean] = None
+  newApiKey: Option[Boolean] = None,
+  readerApiPassword: Option[String] = None,
+  clearReaderApiPassword: Option[Boolean] = None
 )
 
 final case class AdminSaveUserRequest(

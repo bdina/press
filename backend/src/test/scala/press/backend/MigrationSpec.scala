@@ -129,3 +129,25 @@ final class MigrationSpec extends AnyFunSuite:
         assert(rs2.next())
         assert(rs2.getLong(1) == 2L)
       finally st2.close()
+
+  test("V005 adds reader API password columns"):
+    val cfg = testConfig("jdbc:h2:mem:press_migration_g;DB_CLOSE_DELAY=-1")
+    val ds = DataSourceBuilder.build(cfg)
+    SchemaMigrationRunner.run(ds)
+    Using.resource(ds.getConnection): c =>
+      val st = c.createStatement()
+      try
+        val rs = st.executeQuery("SELECT version FROM press_schema_version WHERE version = 5")
+        assert(rs.next())
+        assert(rs.getInt(1) == 5)
+      finally st.close()
+      val st2 = c.createStatement()
+      try
+        val rs2 = st2.executeQuery(
+          """SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+            |WHERE TABLE_SCHEMA = 'PUBLIC' AND UPPER(TABLE_NAME) = 'PRESS_USER'
+            |AND UPPER(COLUMN_NAME) IN ('READER_API_PASSWORD_HASH', 'READER_API_SALT')""".stripMargin
+        )
+        assert(rs2.next())
+        assert(rs2.getLong(1) == 2L)
+      finally st2.close()

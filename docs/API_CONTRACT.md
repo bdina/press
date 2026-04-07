@@ -11,6 +11,16 @@ All paths are relative to the server root. JSON request and response bodies are 
 
 CommaFeed also supports form login and cookies; PRESS MVP should document the chosen cookie name once implemented.
 
+## NetNewsWire (Google Reader–compatible / FreshRSS account)
+
+PRESS exposes a **FreshRSS-style Google Reader API** for NetNewsWire and similar clients. It uses the **same** user,
+subscriptions, read state, and stars as the web UI, but a **separate Reader API password** (set under Settings; not the web login
+password).
+
+- **Account type in NetNewsWire:** **FreshRSS** (self-hosted).
+- **API URL:** `https://<host>/api/greader.php` (no path suffix in the app; NNW appends `/accounts/ClientLogin`, `/reader/api/0/…` itself). Use **HTTPS** when syncing from phones or over the internet; reverse proxies must forward `/api/greader.php` to the Press server.
+- **Login in the app:** Use your Press **username** and the **Reader API password** from Settings.
+
 ## Error representation
 
 - Prefer **`application/json`** error body `{ "error": "message", "code": "optional_machine_code" }` with appropriate

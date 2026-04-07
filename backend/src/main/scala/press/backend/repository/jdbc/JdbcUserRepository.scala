@@ -9,6 +9,14 @@ import press.backend.api.dto.UserModel
 import scala.util.Using
 
 object JdbcUserRepository:
+  final case class GReaderStoredCredentials(
+    id: Long,
+    name: String,
+    readerPasswordHash: Array[Byte],
+    readerSalt: Array[Byte],
+    disabled: Boolean
+  )
+
   final case class StoredUserAuth(
     id: Long,
     name: String,
@@ -83,6 +91,51 @@ object JdbcUserRepository:
       Using.resource(st.executeQuery()): rs =>
         Option.when(rs.next())(readAuthRow(rs))
 
+  def findGReaderCredentials(c: Connection, name: String): Option[GReaderStoredCredentials] =
+    Using.resource(
+      c.prepareStatement(
+        """SELECT id, name, reader_api_password_hash, reader_api_salt, disabled
+          |FROM press_user WHERE name = ?""".stripMargin
+      )
+    ): st =>
+      st.setString(1, name.trim)
+      Using.resource(st.executeQuery()): rs =>
+        if !rs.next() then None
+        else
+          val rh = rs.getBytes(3)
+          val rsalt = rs.getBytes(4)
+          if rh == null || rsalt == null || rh.length == 0 || rsalt.length == 0 then None
+          else
+            Some(
+              GReaderStoredCredentials(
+                id = rs.getLong(1),
+                name = rs.getString(2),
+                readerPasswordHash = rh,
+                readerSalt = rsalt,
+                disabled = rs.getBoolean(5)
+              )
+            )
+
+  def setReaderApiPassword(c: Connection, userId: Long, hash: Array[Byte], salt: Array[Byte]): Unit =
+    Using.resource(
+      c.prepareStatement(
+        """UPDATE press_user SET reader_api_password_hash = ?, reader_api_salt = ? WHERE id = ?"""
+      )
+    ): st =>
+      st.setBytes(1, hash)
+      st.setBytes(2, salt)
+      st.setLong(3, userId)
+      (st.executeUpdate(): Unit)
+
+  def clearReaderApiPassword(c: Connection, userId: Long): Unit =
+    Using.resource(
+      c.prepareStatement(
+        """UPDATE press_user SET reader_api_password_hash = NULL, reader_api_salt = NULL WHERE id = ?"""
+      )
+    ): st =>
+      st.setLong(1, userId)
+      (st.executeUpdate(): Unit)
+
   def findByApiKey(c: Connection, apiKey: String): Option[StoredUserAuth] =
     Using.resource(
       c.prepareStatement(
@@ -107,7 +160,8 @@ object JdbcUserRepository:
       c.prepareStatement(
         """SELECT id, name, full_name, email, disabled, api_key, last_force_refresh, created, last_login,
           |password_change_required,
-          |(SELECT EXISTS (SELECT 1 FROM user_role r WHERE r.user_id = press_user.id AND r.role = 'ADMIN')) AS admin_flag
+          |(SELECT EXISTS (SELECT 1 FROM user_role r WHERE r.user_id = press_user.id AND r.role = 'ADMIN')) AS admin_flag,
+          |(reader_api_password_hash IS NOT NULL) AS reader_api_configured
           |FROM press_user WHERE id = ?""".stripMargin
       )
     ): st =>
@@ -127,7 +181,8 @@ object JdbcUserRepository:
               admin = rs.getBoolean(11),
               passwordChangeRequired = rs.getBoolean(10),
               created = Option(rs.getTimestamp(8)).map(tsIso),
-              lastLogin = Option(rs.getTimestamp(9)).map(tsIso)
+              lastLogin = Option(rs.getTimestamp(9)).map(tsIso),
+              readerApiPasswordConfigured = rs.getBoolean(12)
             )
           )
 
@@ -198,9 +253,10 @@ object JdbcUserRepository:
     Using.resource(c.createStatement()): st =>
       Using.resource(
         st.executeQuery(
-          """SELECT u.id, u.name, u.full_name, u.email, u.disabled, u.api_key, u.last_force_refresh, u.created, u.last_login,
+            """SELECT u.id, u.name, u.full_name, u.email, u.disabled, u.api_key, u.last_force_refresh, u.created, u.last_login,
             |u.password_change_required,
-            |EXISTS (SELECT 1 FROM user_role r WHERE r.user_id = u.id AND r.role = 'ADMIN') AS admin_flag
+            |EXISTS (SELECT 1 FROM user_role r WHERE r.user_id = u.id AND r.role = 'ADMIN') AS admin_flag,
+            |(u.reader_api_password_hash IS NOT NULL) AS reader_api_configured
             |FROM press_user u ORDER BY u.id""".stripMargin
         )
       ): rs =>
@@ -217,7 +273,8 @@ object JdbcUserRepository:
             admin = rs.getBoolean(11),
             passwordChangeRequired = rs.getBoolean(10),
             created = Option(rs.getTimestamp(8)).map(tsIso),
-            lastLogin = Option(rs.getTimestamp(9)).map(tsIso)
+            lastLogin = Option(rs.getTimestamp(9)).map(tsIso),
+            readerApiPasswordConfigured = rs.getBoolean(12)
           )
         b.result()
 

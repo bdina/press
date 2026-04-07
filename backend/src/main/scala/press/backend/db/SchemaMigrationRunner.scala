@@ -17,6 +17,7 @@ object SchemaMigrationRunner:
         applyV002IfNeeded(c)
         applyV003IfNeeded(c)
         applyV004IfNeeded(c)
+        applyV005IfNeeded(c)
         c.commit()
       catch
         case e: Exception =>
@@ -40,6 +41,12 @@ object SchemaMigrationRunner:
     if tableExists(c, "PRESS_USER") && !columnExists(c, "PRESS_USER", "PASSWORD_CHANGE_REQUIRED") then
       runScript(c, "/db/migration/V004_press_user_profile_expiry.sql")
     if !hasVersionRow(c, 4) then insertVersionRow(c, 4)
+
+  private def applyV005IfNeeded(c: java.sql.Connection): Unit =
+    if hasVersionRow(c, 5) then return ()
+    if tableExists(c, "PRESS_USER") && !columnExists(c, "PRESS_USER", "READER_API_PASSWORD_HASH") then
+      runScript(c, "/db/migration/V005__reader_api_password.sql")
+    if !hasVersionRow(c, 5) then insertVersionRow(c, 5)
 
   private def runScript(c: java.sql.Connection, classpath: String): Unit =
     val stream = Option(getClass.getResourceAsStream(classpath))

@@ -58,3 +58,7 @@ Default HTTP in the container: `0.0.0.0:8082`. From the laptop browser after
 ## Frontend
 
 Scala.js + scalajs-react UI lives in the `frontend` Gradle module (Phase 6 in [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md)). Link output is copied into the backend JAR as `public/assets/press-frontend.js`; open `http://<host>:<port>/` after `./gradlew :backend:run` (or `:backend:shadowJar`). Build the bundle with `./gradlew :frontend:link` (Node is provisioned by the Scala.js Gradle plugin).
+
+## NetNewsWire
+
+Add a **FreshRSS** self-hosted account in NetNewsWire. API URL: `https://<your-host>/api/greader.php`. Set a **Reader API password** in the Press web UI (Settings); use that password and your Press username in the app. See [docs/API_CONTRACT.md](docs/API_CONTRACT.md#netnewswire-google-readercompatible--freshrss-account).

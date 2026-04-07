@@ -40,6 +40,29 @@ object JdbcFeedCategoryRepository:
           )
         b.result()
 
+  def findByUserAndName(c: Connection, userId: Long, name: String): Option[CategoryRow] =
+    Using.resource(
+      c.prepareStatement(
+        """SELECT id, user_id, parent_id, name, position, collapsed
+          |FROM feed_category WHERE user_id = ? AND name = ? ORDER BY id""".stripMargin
+      )
+    ): st =>
+      st.setLong(1, userId)
+      st.setString(2, name)
+      Using.resource(st.executeQuery()): rs =>
+       if !rs.next() then None
+       else
+          Some(
+            CategoryRow(
+              rs.getLong(1),
+              rs.getLong(2),
+              readParentId(rs, 3),
+              rs.getString(4),
+              rs.getInt(5),
+              rs.getBoolean(6)
+            )
+          )
+
   def findByIdForUser(c: Connection, userId: Long, categoryId: Long): Option[CategoryRow] =
     Using.resource(
       c.prepareStatement(

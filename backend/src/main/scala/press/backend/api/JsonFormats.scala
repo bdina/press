@@ -107,7 +107,7 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
         "primaryColor" -> s.primaryColor.map(JsString(_)).getOrElse(JsNull)
       )
 
-  given RootJsonFormat[UserModel] = jsonFormat11(UserModel.apply)
+  given RootJsonFormat[UserModel] = jsonFormat12(UserModel.apply)
 
   given RootJsonFormat[List[UserModel]] with
     private val um = summon[RootJsonFormat[UserModel]]
@@ -184,14 +184,22 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
         case Some(JsString(s)) => Some(s)
         case _ => None
       val nak = o.get("newApiKey").collect { case JsBoolean(b) => b }
-      ProfileModificationRequest(cp, np, em, nak)
+      val rap = o.get("readerApiPassword").flatMap {
+        case JsString(s) => Some(s)
+        case JsNull => None
+        case _ => None
+      }
+      val crap = o.get("clearReaderApiPassword").collect { case JsBoolean(b) => b }
+      ProfileModificationRequest(cp, np, em, nak, rap, crap)
 
     def write(p: ProfileModificationRequest): JsValue =
       JsObject(
         "currentPassword" -> JsString(p.currentPassword),
         "newPassword" -> p.newPassword.map(JsString(_)).getOrElse(JsNull),
         "email" -> p.email.map(JsString(_)).getOrElse(JsNull),
-        "newApiKey" -> p.newApiKey.map(JsBoolean(_)).getOrElse(JsNull)
+        "newApiKey" -> p.newApiKey.map(JsBoolean(_)).getOrElse(JsNull),
+        "readerApiPassword" -> p.readerApiPassword.map(JsString(_)).getOrElse(JsNull),
+        "clearReaderApiPassword" -> p.clearReaderApiPassword.map(JsBoolean(_)).getOrElse(JsNull)
       )
 
   given RootJsonFormat[ServerInfo] with

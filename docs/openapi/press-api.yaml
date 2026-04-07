@@ -143,6 +143,7 @@ components:
         admin: { type: boolean }
         created: { type: string, format: date-time, nullable: true }
         lastLogin: { type: string, format: date-time, nullable: true }
+        readerApiPasswordConfigured: { type: boolean }
     ProfileModificationRequest:
       type: object
       required: [currentPassword]
@@ -151,6 +152,8 @@ components:
         newPassword: { type: string, nullable: true }
         email: { type: string, nullable: true }
         newApiKey: { type: boolean }
+        readerApiPassword: { type: string, nullable: true }
+        clearReaderApiPassword: { type: boolean }
     AdminSaveUserRequest:
       type: object
       required: [name]

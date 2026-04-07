@@ -43,6 +43,7 @@ import press.backend.service.InitialSetupService
 import press.backend.service.RegistrationService
 import press.backend.service.UserProfileService
 import press.backend.service.UserSettingsService
+import press.backend.greader.GReaderSessionStore
 import javax.sql.DataSource
 import scala.concurrent.ExecutionContext
 import scala.concurrent.Future
@@ -54,6 +55,7 @@ import spray.json.JsString
 object PressRoutes:
   def build(ds: DataSource, cfg: AppConfig)(using ExecutionContext, Materializer): Route =
     import JsonFormats.given
+    val greaderSessions = GReaderSessionStore.create()
     val authRejectionHandler =
       RejectionHandler
         .newBuilder()
@@ -571,8 +573,10 @@ object PressRoutes:
                 )
               )
           )
+        )
+      ,
+      GReaderRoutes.build(ds, greaderSessions)
       )
-    )
 
   private def serverInfo(cfg: AppConfig, initialSetupRequired: Boolean) =
     ServerInfo(

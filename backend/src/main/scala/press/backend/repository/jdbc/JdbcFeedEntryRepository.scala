@@ -637,3 +637,144 @@ object JdbcFeedEntryRepository:
         val b = List.newBuilder[String]
         while rs.next() do b += rs.getString(1)
         b.result()
+
+  final case class GreaderItemCandidate(
+      entryId: Long,
+      subscriptionId: Long,
+      statusIdOpt: Option[Long]
+  )
+
+  def ensureEntryStatusRow(c: Connection, userId: Long, subscriptionId: Long, entryId: Long): Long =
+    val existingId =
+      Using.resource(
+        c.prepareStatement(
+          """SELECT id FROM feed_entry_status WHERE user_id = ? AND subscription_id = ? AND entry_id = ?"""
+        )
+      ): st =>
+        st.setLong(1, userId)
+        st.setLong(2, subscriptionId)
+        st.setLong(3, entryId)
+        Using.resource(st.executeQuery()): rs =>
+          if rs.next() then Some(rs.getLong(1)) else None
+    existingId match
+      case Some(id) => id
+      case None =>
+        Using.resource(
+          c.prepareStatement(
+            """INSERT INTO feed_entry_status (user_id, subscription_id, entry_id, is_read, starred)
+              |VALUES (?, ?, ?, FALSE, FALSE)""".stripMargin,
+            java.sql.Statement.RETURN_GENERATED_KEYS
+          )
+        ): st =>
+          st.setLong(1, userId)
+          st.setLong(2, subscriptionId)
+          st.setLong(3, entryId)
+          st.executeUpdate()
+          Using.resource(st.getGeneratedKeys): k =>
+            k.next()
+            k.getLong(1)
+
+  def greaderListItemCandidates(
+      c: Connection,
+      userId: Long,
+      restrictSubscriptionIds: Option[List[Long]],
+      onlyStarred: Boolean,
+      excludeRead: Boolean,
+      newerThanMs: Option[Long],
+      offset: Int,
+      fetchLimit: Int
+  ): List[GreaderItemCandidate] =
+    val sql = StringBuilder()
+    sql.append(
+      """SELECT fe.id, fs.id, fes.id
+        |FROM feed_entry fe
+        |JOIN feed_subscription fs ON fs.feed_id = fe.feed_id AND fs.user_id = ?
+        |LEFT JOIN feed_entry_status fes
+        | ON fes.entry_id = fe.id AND fes.user_id = fs.user_id AND fes.subscription_id = fs.id
+        |WHERE fs.user_id = ? """.stripMargin
+    )
+    restrictSubscriptionIds match
+      case Some(ids) if ids.isEmpty => sql.append(" AND 1=0 ")
+      case Some(ids) => sql.append(s" AND fs.id IN (${ids.mkString(",")}) ")
+      case None => ()
+    if onlyStarred then sql.append(" AND fes.id IS NOT NULL AND fes.starred = TRUE ")
+    if excludeRead then sql.append(" AND (fes.id IS NULL OR fes.is_read = FALSE) ")
+    newerThanMs.foreach: _ =>
+      sql.append(" AND COALESCE(fe.published, fe.inserted_at) > ? ")
+    sql.append(subscriptionFilterPredicate)
+    sql.append(" ORDER BY COALESCE(fe.published, fe.inserted_at) DESC, fe.id DESC ")
+    val lim = fetchLimit.max(0)
+    val off = offset.max(0)
+    sql.append(s" LIMIT $lim OFFSET $off ")
+    Using.resource(c.prepareStatement(sql.toString)): st =>
+      var i = 1
+      st.setLong(i, userId)
+      i += 1
+      st.setLong(i, userId)
+      i += 1
+      newerThanMs.foreach: ms =>
+        st.setTimestamp(i, Timestamp.from(Instant.ofEpochMilli(ms)))
+        i += 1
+      Using.resource(st.executeQuery()): rs =>
+        val b = List.newBuilder[GreaderItemCandidate]
+        while rs.next() do
+          val sid = rs.getLong(3)
+          val hasSt = !rs.wasNull()
+          b += GreaderItemCandidate(
+            entryId = rs.getLong(1),
+            subscriptionId = rs.getLong(2),
+            statusIdOpt = if hasSt then Some(sid) else None
+          )
+        b.result()
+
+  final case class GreaderEntryRow(
+      statusId: Long,
+      entryId: Long,
+      subscriptionId: Long,
+      title: Option[String],
+      url: Option[String],
+      author: Option[String],
+      published: Option[java.sql.Timestamp],
+      feedTitle: String,
+      feedLink: Option[String],
+      rssUrl: String,
+      content: Option[String],
+      categoryLabel: Option[String]
+  )
+
+  def greaderEntriesByStatusIds(c: Connection, userId: Long, statusIds: Seq[Long]): List[GreaderEntryRow] =
+    if statusIds.isEmpty then Nil
+    else
+      val in = statusIds.distinct.mkString(",")
+      Using.resource(
+        c.prepareStatement(
+          s"""SELECT fes.id, fe.id, fs.id, fec.title, fe.url, fe.author, fe.published, fs.title, f.link, f.rss_url,
+            |fec.content, fc.name
+            |FROM feed_entry_status fes
+            |JOIN feed_entry fe ON fe.id = fes.entry_id
+            |JOIN feed_subscription fs ON fs.id = fes.subscription_id AND fs.user_id = fes.user_id
+            |JOIN feed f ON f.id = fs.feed_id
+            |LEFT JOIN feed_entry_content fec ON fec.entry_id = fe.id
+            |LEFT JOIN feed_category fc ON fc.id = fs.category_id AND fc.user_id = fs.user_id
+            |WHERE fes.user_id = ? AND fes.id IN ($in) """.stripMargin
+        )
+      ): st =>
+        st.setLong(1, userId)
+        Using.resource(st.executeQuery()): rs =>
+          val b = List.newBuilder[GreaderEntryRow]
+          while rs.next() do
+            b += GreaderEntryRow(
+              statusId = rs.getLong(1),
+              entryId = rs.getLong(2),
+              subscriptionId = rs.getLong(3),
+              title = Option(rs.getString(4)).filter(_.nonEmpty),
+              url = Option(rs.getString(5)).filter(_.nonEmpty),
+              author = Option(rs.getString(6)).filter(_.nonEmpty),
+              published = Option(rs.getTimestamp(7)),
+              feedTitle = rs.getString(8),
+              feedLink = Option(rs.getString(9)).filter(_.nonEmpty),
+              rssUrl = rs.getString(10),
+              content = Option(rs.getString(11)).filter(_.nonEmpty),
+              categoryLabel = Option(rs.getString(12)).filter(_.nonEmpty)
+            )
+          b.result()

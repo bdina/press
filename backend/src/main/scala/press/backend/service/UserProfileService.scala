@@ -66,6 +66,21 @@ object UserProfileService:
                   JdbcUserRepository.updatePassword(c, auth.userId, h, s)
                 if req.newApiKey.getOrElse(false) then
                   JdbcUserRepository.setApiKey(c, auth.userId, Some(UUID.randomUUID.toString))
+                if req.clearReaderApiPassword.getOrElse(false) then
+                  JdbcUserRepository.clearReaderApiPassword(c, auth.userId)
+                req.readerApiPassword.filter(_.trim.nonEmpty).foreach: p =>
+                  if p.length < cfg.minimumPasswordLength then
+                    c.rollback()
+                    break(
+                      Left(
+                        ApiError(
+                          s"reader API password must be at least ${cfg.minimumPasswordLength} characters",
+                          Some("VALIDATION")
+                        )
+                      )
+                    )
+                  val (h, s) = Passwords.hash(p)
+                  JdbcUserRepository.setReaderApiPassword(c, auth.userId, h, s)
                 c.commit()
                 Right(())
         catch
