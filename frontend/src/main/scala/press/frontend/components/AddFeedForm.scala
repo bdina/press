@@ -59,7 +59,7 @@ object AddFeedForm:
           err.fold[TagMod](EmptyVdom)(m => <.p(^.color := "crimson", m)),
           <.input(
             ^.`type` := "text",
-            ^.placeholder := "Title",
+            ^.placeholder := "Title (optional)",
             ^.value := title,
             ^.width := "100%",
             ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>

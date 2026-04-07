@@ -159,8 +159,16 @@ object AppRoot:
                   )
                 case Some(_) =>
                   <.div(
+                    ^.height := "100vh",
+                    ^.display := "flex",
+                    ^.flexDirection := "column",
+                    ^.overflow := "hidden",
                     loggedInNav(View.Reader),
-                    ReaderPage.component(ReaderProps(onLogout = onLogout))
+                    <.div(
+                      ^.flex := "1",
+                      ^.minHeight := "0",
+                      ReaderPage.component(ReaderProps(onLogout = onLogout))
+                    )
                   )
             case View.Subscriptions =>
               Session.load() match

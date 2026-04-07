@@ -82,6 +82,24 @@ object ReaderPage:
   private def clearDwellTimer(h: Option[Int]): Unit =
     h.foreach(dom.window.clearTimeout)
 
+  private val subscriptionPaneStorageKey = "press.reader.subscriptionPanePx"
+  private val listingPaneStorageKey = "press.reader.listingPanePx"
+  private val defaultSubscriptionPanePx = 240
+  private val defaultListingPanePx = 460
+  private val minSubscriptionPanePx = 180
+  private val maxSubscriptionPanePx = 420
+  private val minListingPanePx = 280
+  private val maxListingPanePx = 720
+  private val minPreviewPanePx = 320
+
+  private def clamp(value: Int, min: Int, max: Int): Int =
+    math.max(min, math.min(max, value))
+
+  private def readStoredInt(key: String): Option[Int] =
+    Option(dom.window.localStorage)
+      .flatMap(ls => Option(ls.getItem(key)))
+      .flatMap(raw => Try(raw.toInt).toOption)
+
   val component =
     ScalaFn
       .withHooks[ReaderProps]
@@ -97,6 +115,8 @@ object ReaderPage:
       .useState("")
       .useState("")
       .useState(ReaderSettings(3, 2000, true))
+      .useState(defaultSubscriptionPanePx)
+      .useState(defaultListingPanePx)
       .useEffectOnMountBy { ctx =>
         Callback {
           creds match
@@ -117,6 +137,23 @@ object ReaderPage:
                   if ApiClient.isHttpUnauthorized(msg) then ctx.props.onLogout.runNow()
                   else ctx.hook5.setState.value(Some(msg)).runNow()
                 case Failure(_) => ()
+        }
+      }
+      .useEffectOnMountBy { ctx =>
+        Callback {
+          readStoredInt(subscriptionPaneStorageKey)
+            .map(v => clamp(v, minSubscriptionPanePx, maxSubscriptionPanePx))
+            .foreach(v => ctx.hook13.setState.value(v).runNow())
+          readStoredInt(listingPaneStorageKey)
+            .map(v => clamp(v, minListingPanePx, maxListingPanePx))
+            .foreach(v => ctx.hook14.setState.value(v).runNow())
+        }
+      }
+      .useEffectWithDepsBy(ctx => (ctx.hook13.value, ctx.hook14.value)) { ctx => dims =>
+        Callback {
+          Option(dom.window.localStorage).foreach: ls =>
+            ls.setItem(subscriptionPaneStorageKey, dims._1.toString)
+            ls.setItem(listingPaneStorageKey, dims._2.toString)
         }
       }
       .useEffectWithDepsBy(ctx => (ctx.hook2.value, ctx.hook3.value, ctx.hook9.value)) { ctx => key =>
@@ -209,6 +246,8 @@ object ReaderPage:
         val subscriptionSearch = ctx.hook10.value
         val postSearch = ctx.hook11.value.trim.toLowerCase
         val settings = ctx.hook12.value
+        val subscriptionPanePx = ctx.hook13.value
+        val listingPanePx = ctx.hook14.value
         def setSel(f: Option[Long]): Callback = ctx.hook2.setState.value(f)
         def setRead(t: String): Callback = ctx.hook3.setState.value(t)
         def setSelEntry(id: Option[String]): Callback = ctx.hook6.setState.value(id)
@@ -303,14 +342,55 @@ object ReaderPage:
                   case _ =>
                     dom.window.open(url, "_blank", "noopener,noreferrer")
           }
+        def startSubscriptionResizeFrom(startX: Int): Callback =
+          Callback {
+            val startWidth = subscriptionPanePx
+            val moveHandler: js.Function1[dom.MouseEvent, Unit] =
+              (me: dom.MouseEvent) =>
+                val next = startWidth + (me.clientX - startX)
+                ctx.hook13.setState
+                  .value(clamp(next, minSubscriptionPanePx, maxSubscriptionPanePx))
+                  .runNow()
+            var upHandler: js.Function1[dom.MouseEvent, Unit] = null
+            upHandler = (_: dom.MouseEvent) =>
+              dom.document.removeEventListener("mousemove", moveHandler)
+              dom.document.removeEventListener("mouseup", upHandler)
+            dom.document.addEventListener("mousemove", moveHandler)
+            dom.document.addEventListener("mouseup", upHandler)
+          }
+        def startListingResizeFrom(startX: Int): Callback =
+          Callback {
+            val startWidth = listingPanePx
+            val viewportWidth = dom.window.innerWidth.toInt
+            val rightLimitFromViewport = viewportWidth - subscriptionPanePx - minPreviewPanePx - 48
+            val maxListingWidth = clamp(rightLimitFromViewport, minListingPanePx, maxListingPanePx)
+            val moveHandler: js.Function1[dom.MouseEvent, Unit] =
+              (me: dom.MouseEvent) =>
+                val next = startWidth + (me.clientX - startX)
+                ctx.hook14.setState
+                  .value(clamp(next, minListingPanePx, maxListingWidth))
+                  .runNow()
+            var upHandler: js.Function1[dom.MouseEvent, Unit] = null
+            upHandler = (_: dom.MouseEvent) =>
+              dom.document.removeEventListener("mousemove", moveHandler)
+              dom.document.removeEventListener("mouseup", upHandler)
+            dom.document.addEventListener("mousemove", moveHandler)
+            dom.document.addEventListener("mouseup", upHandler)
+          }
         val feedRows = treeJv.map(v => parseFeedRows(v, subscriptionSearch)).getOrElse(Nil)
         <.div(
           ^.display := "flex",
-          ^.minHeight := "100vh",
+          ^.height := "100%",
+          ^.minHeight := "0",
+          ^.overflow := "hidden",
           ^.fontFamily := "system-ui, sans-serif",
           <.aside(
-            ^.width := "14rem",
+            ^.width := s"${subscriptionPanePx}px",
             ^.flexShrink := "0",
+            ^.display := "flex",
+            ^.flexDirection := "column",
+            ^.minHeight := "0",
+            ^.overflow := "hidden",
             ^.borderRight := "1px solid #ccc",
             ^.padding := "0.5rem",
             <.div(^.marginBottom := "0.35rem", <.strong("Subscriptions")),
@@ -335,6 +415,9 @@ object ReaderPage:
               if selFeed.isEmpty then <.strong("All feeds") else "All feeds"
             ),
             <.div(
+              ^.flex := "1",
+              ^.minHeight := "0",
+              ^.overflowY := "auto",
               feedRows.map: row =>
                 <.div(
                   ^.key := row.id.toString,
@@ -378,20 +461,35 @@ object ReaderPage:
             ),
             <.p(^.marginTop := "0.5rem", ^.fontSize := "0.9rem", <.a(^.href := "#/subscriptions", "Manage subscriptions…"))
           ),
+          <.div(
+            ^.width := "6px",
+            ^.cursor := "col-resize",
+            ^.backgroundColor := "#efefef",
+            ^.flexShrink := "0",
+            ^.onMouseDown ==> ((e: japgolly.scalajs.react.ReactMouseEventFrom[dom.html.Element]) =>
+              Callback(e.preventDefault()) >> startSubscriptionResizeFrom(e.clientX)
+            )
+          ),
           <.main(
             ^.flexGrow := "1",
             ^.display := "flex",
             ^.flexDirection := "row",
             ^.minWidth := "0",
+            ^.minHeight := "0",
+            ^.overflow := "hidden",
             ^.padding := "0.75rem",
             <.div(
-              ^.flex := "0 0 42%",
-              ^.minWidth := "12rem",
-              ^.maxWidth := "28rem",
+              ^.width := s"${listingPanePx}px",
+              ^.flexShrink := "0",
+              ^.display := "flex",
+              ^.flexDirection := "column",
+              ^.minWidth := "0",
+              ^.minHeight := "0",
               ^.borderRight := "1px solid #e0e0e0",
               ^.paddingRight := "0.75rem",
               err.fold[TagMod](EmptyVdom)(m => <.p(^.color := "crimson", m)),
               <.div(
+                ^.flexShrink := "0",
                 ^.marginBottom := "0.5rem",
                 <.span("Show: "),
                 <.button(
@@ -421,46 +519,61 @@ object ReaderPage:
                   )
                 )
               ),
-              entriesJv.fold[TagMod](<.p("Loading…")): jv =>
-                val entries: Arr = jv.obj.get("entries") match
-                  case Some(a: Arr) => a
-                  case _ => Arr()
-                val filtered = entries.value.toList
-                  .filter: ev =>
-                    val title = ev.obj.get("title").collect { case Str(s) => s }.getOrElse("(no title)")
-                    postSearch.isEmpty || title.toLowerCase.contains(postSearch)
-                if filtered.isEmpty then <.p(^.color := "#666", "No posts match the current filter.")
-                else
-                  <.div(
-                    filtered
-                    .flatMap: ev =>
-                      val eo = ev.obj
-                      val idOpt = eo.get("id") flatMap:
-                        case Str(s) if s.nonEmpty => Some(s)
-                        case Num(n) => Some(n.toString)
-                        case _ => None
-                      idOpt.toList.map: id =>
-                        val title = eo.get("title").collect { case Str(s) => s }.getOrElse("(no title)")
-                        val read = eo.get("read").exists(_.bool)
-                        val feedName = eo.get("feedName").collect { case Str(s) => s }
-                        val published = formatPublished(eo.get("published").collect { case Num(n) => n.toLong })
-                        val rowSelected = selEntry.contains(id)
-                        <.div(
-                          ^.key := id,
-                          ^.padding := "0.35rem 0.4rem",
-                          ^.borderBottom := "1px solid #eee",
-                          ^.cursor := "pointer",
-                          ^.backgroundColor := (if rowSelected then "#f0f7ff" else "transparent"),
-                          ^.onClick --> setSelEntry(Some(id)),
-                          <.div(if read then <.span(^.color := "#888", title) else <.strong(title)),
-                          <.div(^.fontSize := "0.8rem", ^.color := "#666", feedName.getOrElse(""), " ", published)
-                        )
-                    .toIndexedSeq*
-                )
+              <.div(
+                ^.flex := "1",
+                ^.minHeight := "0",
+                ^.overflowY := "auto",
+                entriesJv.fold[TagMod](<.p("Loading…")): jv =>
+                  val entries: Arr = jv.obj.get("entries") match
+                    case Some(a: Arr) => a
+                    case _ => Arr()
+                  val filtered = entries.value.toList
+                    .filter: ev =>
+                      val title = ev.obj.get("title").collect { case Str(s) => s }.getOrElse("(no title)")
+                      postSearch.isEmpty || title.toLowerCase.contains(postSearch)
+                  if filtered.isEmpty then <.p(^.color := "#666", "No posts match the current filter.")
+                  else
+                    <.div(
+                      filtered
+                      .flatMap: ev =>
+                        val eo = ev.obj
+                        val idOpt = eo.get("id") flatMap:
+                          case Str(s) if s.nonEmpty => Some(s)
+                          case Num(n) => Some(n.toString)
+                          case _ => None
+                        idOpt.toList.map: id =>
+                          val title = eo.get("title").collect { case Str(s) => s }.getOrElse("(no title)")
+                          val read = eo.get("read").exists(_.bool)
+                          val feedName = eo.get("feedName").collect { case Str(s) => s }
+                          val published = formatPublished(eo.get("published").collect { case Num(n) => n.toLong })
+                          val rowSelected = selEntry.contains(id)
+                          <.div(
+                            ^.key := id,
+                            ^.padding := "0.35rem 0.4rem",
+                            ^.borderBottom := "1px solid #eee",
+                            ^.cursor := "pointer",
+                            ^.backgroundColor := (if rowSelected then "#f0f7ff" else "transparent"),
+                            ^.onClick --> setSelEntry(Some(id)),
+                            <.div(if read then <.span(^.color := "#888", title) else <.strong(title)),
+                            <.div(^.fontSize := "0.8rem", ^.color := "#666", feedName.getOrElse(""), " ", published)
+                          )
+                      .toIndexedSeq*
+                  )
+              )
+            ),
+            <.div(
+              ^.width := "6px",
+              ^.cursor := "col-resize",
+              ^.backgroundColor := "#efefef",
+              ^.flexShrink := "0",
+              ^.onMouseDown ==> ((e: japgolly.scalajs.react.ReactMouseEventFrom[dom.html.Element]) =>
+                Callback(e.preventDefault()) >> startListingResizeFrom(e.clientX)
+              )
             ),
             <.div(
               ^.flex := "1",
               ^.minWidth := "0",
+              ^.minHeight := "0",
               ^.paddingLeft := "0.75rem",
               ^.overflowY := "auto",
               entryJv.fold[TagMod](
