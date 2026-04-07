@@ -69,5 +69,5 @@ link {
 
 tasks.withType(org.gradle.api.tasks.scala.ScalaCompile).configureEach {
   scalaCompileOptions.deprecation = true
-  scalaCompileOptions.additionalParameters = ['-release:17', '-Werror', '-Wunused:all', '-Wvalue-discard']
+  scalaCompileOptions.additionalParameters = ['-release:25', '-Werror', '-Wunused:all', '-Wvalue-discard']
 }

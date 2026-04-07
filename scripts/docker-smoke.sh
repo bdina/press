@@ -6,9 +6,15 @@ GIT_PROJECT="${PWD##*/}"
 IMAGE="${IMAGE:-graalvm-dev}"
 TAG="${TAG:-latest}"
 PRESS_HTTP_PORT="${PRESS_HTTP_PORT:-8082}"
+mkdir -p "${PWD}/.gradle-docker" "${PWD}/.gradle-project-docker"
+GRADLE_USER_HOME_IN_CONTAINER="${GRADLE_USER_HOME_IN_CONTAINER:-/git/${GIT_PROJECT}/.gradle-docker}"
+GRADLE_PROJECT_CACHE_IN_CONTAINER="${GRADLE_PROJECT_CACHE_IN_CONTAINER:-/git/${GIT_PROJECT}/.gradle-project-docker}"
+DOCKER_GRADLE_OPTS="-Dorg.gradle.projectcachedir=${GRADLE_PROJECT_CACHE_IN_CONTAINER}"
 
 docker run \
   -e JAVA_TOOL_OPTIONS="--sun-misc-unsafe-memory-access=allow" \
+  -e GRADLE_USER_HOME="${GRADLE_USER_HOME_IN_CONTAINER}" \
+  -e GRADLE_OPTS="${DOCKER_GRADLE_OPTS}" \
   -p "127.0.0.1:${PRESS_HTTP_PORT}:8082" \
   -i --rm \
   -v "${PWD}:/git/${GIT_PROJECT}/" \

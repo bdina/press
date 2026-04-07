@@ -3,3 +3,5 @@ gradle/**
 gradlew
 **/build/**
 **/data/**
+.gradle-docker/**
+.gradle-project-docker/**

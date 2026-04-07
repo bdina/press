@@ -21,18 +21,21 @@ When the host has no JDK on `PATH` (common in CI sandboxes or minimal agents), r
    ./scripts/docker-build ./gradlew clean test --warning-mode all
    ```
 
-   Defaults: `IMAGE=graalvm-dev`, `TAG=latest`, `MEMORY=8gb`. Override with `IMAGE=... TAG=... MEMORY=...` in the
-   environment if needed.
+   Defaults: `IMAGE=graalvm-dev`, `TAG=latest`, `MEMORY=8gb`. One-shot invocations do not publish `8082` unless
+   `PRESS_PUBLISH_HTTP_PORT=1`. Override with `IMAGE=... TAG=... MEMORY=...` in the environment if needed.
 
-2. **Equivalent `docker run`** (matches what the script does; port publish so **Docker Desktop** can reach the app;
-   adjust `PRESS_HTTP_PORT` if needed):
+2. **Equivalent `docker run`** (matches a **one-shot** `./scripts/docker-build` invocation: **no** `-p` by default,
+   avoiding collisions on `8082`. Add `-p "127.0.0.1:${PRESS_HTTP_PORT:-8082}:8082"` when you need host access to HTTP,
+   or use interactive `./scripts/docker-build` / `PRESS_PUBLISH_HTTP_PORT=1`; see `README.md`.)
 
    ```bash
    GIT_PROJECT="${PWD##*/}"
-   PRESS_HTTP_PORT="${PRESS_HTTP_PORT:-8082}"
+   mkdir -p "${PWD}/.gradle-docker" "${PWD}/.gradle-project-docker"
    docker run --name "${GIT_PROJECT}-build-$(date +%s)" \
      -e JAVA_TOOL_OPTIONS="--sun-misc-unsafe-memory-access=allow" \
-     -p "127.0.0.1:${PRESS_HTTP_PORT}:8082" -i --rm \
+     -e GRADLE_USER_HOME="/git/${GIT_PROJECT}/.gradle-docker" \
+     -e GRADLE_OPTS="-Dorg.gradle.projectcachedir=/git/${GIT_PROJECT}/.gradle-project-docker" \
+     -i --rm \
      -v "$PWD:/git/${GIT_PROJECT}/" \
      -w "/git/${GIT_PROJECT}" \
      --memory="${MEMORY:-8gb}" \
@@ -62,8 +65,8 @@ install Java or relying on a personal `~/bin/docker-build` copy; document any ne
 
 | Artifact | Version |
 |----------|---------|
-| Scala 3 (`scala3-library_3`) | 3.8.1 |
-| Pekko Core (`pekko-actor-typed_3`, `pekko-stream_3`) | 1.4.0 |
+| Scala 3 (`scala3-library_3`) | 3.8.3 |
+| Pekko Core (`pekko-actor-typed_3`, `pekko-stream_3`) | 1.5.0 |
 | Pekko HTTP (`pekko-http_3`, `pekko-http-spray-json_3`, testkits) | 1.3.0 |
 | ScalaTest (`scalatest_3`) | 3.2.19 |
 | SLF4J simple | 2.0.17 |
