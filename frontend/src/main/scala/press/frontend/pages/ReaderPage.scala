@@ -87,9 +87,9 @@ object ReaderPage:
   private val defaultSubscriptionPanePx = 240
   private val defaultListingPanePx = 460
   private val minSubscriptionPanePx = 180
-  private val maxSubscriptionPanePx = 420
+  private val maxSubscriptionPanePx = 1600
   private val minListingPanePx = 280
-  private val maxListingPanePx = 720
+  private val maxListingPanePx = 1600
   private val minPreviewPanePx = 320
 
   private def clamp(value: Int, min: Int, max: Int): Int =
@@ -149,7 +149,7 @@ object ReaderPage:
             .foreach(v => ctx.hook14.setState.value(v).runNow())
         }
       }
-      .useEffectWithDepsBy(ctx => (ctx.hook13.value, ctx.hook14.value)) { ctx => dims =>
+      .useEffectWithDepsBy(ctx => (ctx.hook13.value, ctx.hook14.value)) { _ => dims =>
         Callback {
           Option(dom.window.localStorage).foreach: ls =>
             ls.setItem(subscriptionPaneStorageKey, dims._1.toString)
@@ -248,6 +248,13 @@ object ReaderPage:
         val settings = ctx.hook12.value
         val subscriptionPanePx = ctx.hook13.value
         val listingPanePx = ctx.hook14.value
+        val viewportWidth = dom.window.innerWidth.toInt
+        val maxSubscriptionFromViewport =
+          math.max(minSubscriptionPanePx, viewportWidth - listingPanePx - minPreviewPanePx - 48)
+        val effectiveSubscriptionPanePx = clamp(subscriptionPanePx, minSubscriptionPanePx, maxSubscriptionFromViewport)
+        val maxListingFromViewport =
+          math.max(minListingPanePx, viewportWidth - effectiveSubscriptionPanePx - minPreviewPanePx - 48)
+        val effectiveListingPanePx = clamp(listingPanePx, minListingPanePx, maxListingFromViewport)
         def setSel(f: Option[Long]): Callback = ctx.hook2.setState.value(f)
         def setRead(t: String): Callback = ctx.hook3.setState.value(t)
         def setSelEntry(id: Option[String]): Callback = ctx.hook6.setState.value(id)
@@ -342,14 +349,15 @@ object ReaderPage:
                   case _ =>
                     dom.window.open(url, "_blank", "noopener,noreferrer")
           }
-        def startSubscriptionResizeFrom(startX: Int): Callback =
+        def startSubscriptionResizeFrom(startX: Double): Callback =
           Callback {
-            val startWidth = subscriptionPanePx
+            val startWidth = effectiveSubscriptionPanePx
+            val maxWidth = clamp(maxSubscriptionFromViewport, minSubscriptionPanePx, maxSubscriptionPanePx)
             val moveHandler: js.Function1[dom.MouseEvent, Unit] =
               (me: dom.MouseEvent) =>
-                val next = startWidth + (me.clientX - startX)
+                val next = startWidth + (me.clientX - startX).toInt
                 ctx.hook13.setState
-                  .value(clamp(next, minSubscriptionPanePx, maxSubscriptionPanePx))
+                  .value(clamp(next, minSubscriptionPanePx, maxWidth))
                   .runNow()
             var upHandler: js.Function1[dom.MouseEvent, Unit] = null
             upHandler = (_: dom.MouseEvent) =>
@@ -358,15 +366,14 @@ object ReaderPage:
             dom.document.addEventListener("mousemove", moveHandler)
             dom.document.addEventListener("mouseup", upHandler)
           }
-        def startListingResizeFrom(startX: Int): Callback =
+        def startListingResizeFrom(startX: Double): Callback =
           Callback {
-            val startWidth = listingPanePx
-            val viewportWidth = dom.window.innerWidth.toInt
-            val rightLimitFromViewport = viewportWidth - subscriptionPanePx - minPreviewPanePx - 48
+            val startWidth = effectiveListingPanePx
+            val rightLimitFromViewport = viewportWidth - effectiveSubscriptionPanePx - minPreviewPanePx - 48
             val maxListingWidth = clamp(rightLimitFromViewport, minListingPanePx, maxListingPanePx)
             val moveHandler: js.Function1[dom.MouseEvent, Unit] =
               (me: dom.MouseEvent) =>
-                val next = startWidth + (me.clientX - startX)
+                val next = startWidth + (me.clientX - startX).toInt
                 ctx.hook14.setState
                   .value(clamp(next, minListingPanePx, maxListingWidth))
                   .runNow()
@@ -385,12 +392,13 @@ object ReaderPage:
           ^.overflow := "hidden",
           ^.fontFamily := "system-ui, sans-serif",
           <.aside(
-            ^.width := s"${subscriptionPanePx}px",
+            ^.width := s"${effectiveSubscriptionPanePx}px",
             ^.flexShrink := "0",
             ^.display := "flex",
             ^.flexDirection := "column",
             ^.minHeight := "0",
             ^.overflow := "hidden",
+            ^.boxSizing := "border-box",
             ^.borderRight := "1px solid #ccc",
             ^.padding := "0.5rem",
             <.div(^.marginBottom := "0.35rem", <.strong("Subscriptions")),
@@ -398,6 +406,7 @@ object ReaderPage:
               ^.`type` := "text",
               ^.placeholder := "Search subscriptions",
               ^.width := "100%",
+              ^.boxSizing := "border-box",
               ^.margin := "0.35rem 0",
               ^.value := subscriptionSearch,
               ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
@@ -405,7 +414,7 @@ object ReaderPage:
               )
             ),
             <.div(
-              ^.width := "100%",
+              ^.boxSizing := "border-box",
               ^.margin := "0.25rem 0",
               ^.onClick --> setSel(None),
               ^.cursor := "pointer",
@@ -418,35 +427,48 @@ object ReaderPage:
               ^.flex := "1",
               ^.minHeight := "0",
               ^.overflowY := "auto",
-              feedRows.map: row =>
-                <.div(
-                  ^.key := row.id.toString,
-                  ^.width := "100%",
-                  ^.textAlign := "left",
-                  ^.margin := "0.1rem 0",
-                  ^.padding := "0.25rem 0.35rem",
-                  ^.borderRadius := "4px",
-                  ^.cursor := "pointer",
-                  ^.display := "flex",
-                  ^.alignItems := "center",
-                  ^.justifyContent := "space-between",
-                  ^.backgroundColor := (if selFeed.contains(row.id) then "#f0f7ff" else "transparent"),
-                  ^.onClick --> setSel(Some(row.id)),
-                  <.span(
+              ^.overflowX := "hidden",
+              TagMod(
+                feedRows.map: row =>
+                  <.div(
+                    ^.key := row.id.toString,
+                    ^.boxSizing := "border-box",
+                    ^.textAlign := "left",
+                    ^.margin := "0.1rem 0",
+                    ^.padding := "0.25rem 0.35rem",
+                    ^.borderRadius := "4px",
+                    ^.cursor := "pointer",
                     ^.display := "flex",
                     ^.alignItems := "center",
-                    iconFromFeedUrl(row.feedUrl).fold[TagMod](EmptyVdom): icon =>
-                      <.img(
-                        ^.src := icon,
-                        ^.width := "14px",
-                        ^.height := "14px",
-                        ^.marginRight := "0.35rem"
-                      ),
-                    row.label
-                  ),
-                  <.span(^.color := "#555", row.unread.toString)
-                )
-              .toIndexedSeq*
+                    ^.justifyContent := "space-between",
+                    ^.backgroundColor := (if selFeed.contains(row.id) then "#f0f7ff" else "transparent"),
+                    ^.onClick --> setSel(Some(row.id)),
+                    <.span(
+                      ^.display := "flex",
+                      ^.alignItems := "center",
+                    ^.flex := "1",
+                    ^.minWidth := "0",
+                    ^.overflow := "hidden",
+                    ^.whiteSpace := "nowrap",
+                    ^.textOverflow := "ellipsis",
+                      iconFromFeedUrl(row.feedUrl).fold[TagMod](EmptyVdom): icon =>
+                        <.img(
+                          ^.src := icon,
+                          ^.width := "14px",
+                          ^.height := "14px",
+                          ^.marginRight := "0.35rem"
+                        ),
+                      row.label
+                    ),
+                    <.span(
+                      ^.color := "#555",
+                      ^.flexShrink := "0",
+                      ^.marginLeft := "0.4rem",
+                      row.unread.toString
+                    )
+                  )
+                .toIndexedSeq*
+              )
             ),
             <.hr(),
             <.div(
@@ -479,7 +501,7 @@ object ReaderPage:
             ^.overflow := "hidden",
             ^.padding := "0.75rem",
             <.div(
-              ^.width := s"${listingPanePx}px",
+              ^.width := s"${effectiveListingPanePx}px",
               ^.flexShrink := "0",
               ^.display := "flex",
               ^.flexDirection := "column",
