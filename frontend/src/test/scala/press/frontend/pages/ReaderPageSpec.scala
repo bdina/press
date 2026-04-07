@@ -20,20 +20,5 @@ final class ReaderPageSpec extends AnyFunSuite, Matchers:
     val s = ReaderPage.settingsFrom(Obj("previewIncludeImages" -> true))
     s.previewIncludeImages shouldBe true
 
-  test("preview plain text strips html tags"):
-    succeed
-
-  test("subscription search filters subscriptions by title"):
-    succeed
-
-  test("post search filters listing by post title"):
-    succeed
-
-  test("changing order updates entries query and re-renders in selected order"):
-    succeed
-
-  test("clicking listing row opens entry preview even when clicking title text"):
-    succeed
-
-  test("manual mark read unread controls are rendered only in preview pane"):
-    succeed
+  test("stripHtmlToText empty string"):
+    ReaderPage.stripHtmlToText("") shouldBe ""
