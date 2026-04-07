@@ -61,4 +61,4 @@ Scala.js + scalajs-react UI lives in the `frontend` Gradle module (Phase 6 in [d
 
 ## NetNewsWire
 
-Add a **FreshRSS** self-hosted account in NetNewsWire. API URL: `https://<your-host>/api/greader.php`. Set a **Reader API password** in the Press web UI (Settings); use that password and your Press username in the app. See [docs/API_CONTRACT.md](docs/API_CONTRACT.md#netnewswire-google-readercompatible--freshrss-account).
+Add a **FreshRSS** self-hosted account in NetNewsWire. API URL: `https://<your-host>/api/greader.php`. In Press **Settings**, **Generate** or **Regenerate** a system-generated **Reader API password** (shown once); use that password and your Press username in the app. See [docs/API_CONTRACT.md](docs/API_CONTRACT.md#netnewswire-google-readercompatible--freshrss-account).

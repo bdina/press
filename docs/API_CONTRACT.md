@@ -14,12 +14,13 @@ CommaFeed also supports form login and cookies; PRESS MVP should document the ch
 ## NetNewsWire (Google Reader–compatible / FreshRSS account)
 
 PRESS exposes a **FreshRSS-style Google Reader API** for NetNewsWire and similar clients. It uses the **same** user,
-subscriptions, read state, and stars as the web UI, but a **separate Reader API password** (set under Settings; not the web login
-password).
+subscriptions, read state, and stars as the web UI, but a **separate Reader API password** (not the web login password). Under
+Settings, use **Generate** or **Regenerate** to create a **system-generated** secret; the plaintext is shown **once** in the
+response—copy it into NetNewsWire. You can **Clear** the password there as well.
 
 - **Account type in NetNewsWire:** **FreshRSS** (self-hosted).
 - **API URL:** `https://<host>/api/greader.php` (no path suffix in the app; NNW appends `/accounts/ClientLogin`, `/reader/api/0/…` itself). Use **HTTPS** when syncing from phones or over the internet; reverse proxies must forward `/api/greader.php` to the Press server.
-- **Login in the app:** Use your Press **username** and the **Reader API password** from Settings.
+- **Login in the app:** Use your Press **username** and the generated **Reader API password** you copied from Settings.
 
 ## Error representation
 
@@ -46,7 +47,7 @@ password).
 | GET | `/rest/user/settings` | user | |
 | POST | `/rest/user/settings` | user | Full replace or merge per OpenAPI. |
 | GET | `/rest/user/profile` | user | Includes `apiKey`, `admin` flag. |
-| POST | `/rest/user/profile` | user | Password change requires `currentPassword`. |
+| POST | `/rest/user/profile` | user | Password change requires `currentPassword`. JSON body includes optional `readerApiPassword` plaintext only when `generateReaderApiPassword` was set in the request. |
 | POST | `/rest/user/profile/deleteAccount` | user | 403 for last admin or demo policy. |
 
 Password reset endpoints are **optional** for MVP; include in OpenAPI only when `smtp` recovery is implemented.

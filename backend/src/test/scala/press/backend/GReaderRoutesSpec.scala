@@ -12,10 +12,13 @@ import org.junit.runner.RunWith
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 import org.scalatestplus.junit.JUnitRunner
+import press.backend.api.JsonFormats.given
 import press.backend.api.PressRoutes
+import press.backend.api.dto.ProfileSaveResponse
 import press.backend.config.AppConfig
 import press.backend.db.DataSourceBuilder
 import press.backend.db.SchemaMigrationRunner
+import spray.json.*
 
 @RunWith(classOf[JUnitRunner])
 final class GReaderRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
@@ -61,18 +64,22 @@ final class GReaderRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
       "/rest/user/profile",
       HttpEntity(
         ContentTypes.`application/json`,
-        """{"currentPassword":"webpass123","readerApiPassword":"apipasszz"}"""
+        """{"currentPassword":"webpass123","generateReaderApiPassword":true}"""
       )
     ) ~> addCredentials(web) ~> route ~> check:
       status shouldBe StatusCodes.OK
-    Get("/api/greader.php/accounts/ClientLogin?Email=admin&Passwd=apipasszz") ~> route ~> check:
-      status shouldBe StatusCodes.OK
-      val txt = responseAs[String]
-      txt should include("Auth=")
-      txt should include("SID=")
-      val authLine = txt.linesIterator.find(_.startsWith("Auth=")).getOrElse(fail("no Auth"))
-      val authVal = authLine.stripPrefix("Auth=").trim
-      Get("/api/greader.php/reader/api/0/subscription/list?output=json") ~>
-        addHeader(RawHeader("Authorization", s"GoogleLogin auth=$authVal")) ~> route ~> check:
+      val apiPass =
+        responseAs[String].parseJson.convertTo[ProfileSaveResponse].readerApiPassword.getOrElse(
+          fail("expected generated reader API password")
+        )
+      Get(s"/api/greader.php/accounts/ClientLogin?Email=admin&Passwd=$apiPass") ~> route ~> check:
         status shouldBe StatusCodes.OK
-        responseAs[String] should include("subscriptions")
+        val txt = responseAs[String]
+        txt should include("Auth=")
+        txt should include("SID=")
+        val authLine = txt.linesIterator.find(_.startsWith("Auth=")).getOrElse(fail("no Auth"))
+        val authVal = authLine.stripPrefix("Auth=").trim
+        Get("/api/greader.php/reader/api/0/subscription/list?output=json") ~>
+          addHeader(RawHeader("Authorization", s"GoogleLogin auth=$authVal")) ~> route ~> check:
+          status shouldBe StatusCodes.OK
+          responseAs[String] should include("subscriptions")

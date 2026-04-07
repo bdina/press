@@ -170,6 +170,10 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
   given RootJsonFormat[ProfileModificationRequest] with
     def read(json: JsValue): ProfileModificationRequest =
       val o = json.asJsObject.fields
+      if o.contains("readerApiPassword") then
+        throw DeserializationException(
+          "readerApiPassword is no longer supported; use generateReaderApiPassword"
+        )
       val cp = o.get("currentPassword").collect { case JsString(s) => s }.getOrElse(
         throw DeserializationException("currentPassword required")
       )
@@ -184,13 +188,9 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
         case Some(JsString(s)) => Some(s)
         case _ => None
       val nak = o.get("newApiKey").collect { case JsBoolean(b) => b }
-      val rap = o.get("readerApiPassword").flatMap {
-        case JsString(s) => Some(s)
-        case JsNull => None
-        case _ => None
-      }
+      val grp = o.get("generateReaderApiPassword").collect { case JsBoolean(b) => b }
       val crap = o.get("clearReaderApiPassword").collect { case JsBoolean(b) => b }
-      ProfileModificationRequest(cp, np, em, nak, rap, crap)
+      ProfileModificationRequest(cp, np, em, nak, grp, crap)
 
     def write(p: ProfileModificationRequest): JsValue =
       JsObject(
@@ -198,9 +198,11 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
         "newPassword" -> p.newPassword.map(JsString(_)).getOrElse(JsNull),
         "email" -> p.email.map(JsString(_)).getOrElse(JsNull),
         "newApiKey" -> p.newApiKey.map(JsBoolean(_)).getOrElse(JsNull),
-        "readerApiPassword" -> p.readerApiPassword.map(JsString(_)).getOrElse(JsNull),
+        "generateReaderApiPassword" -> p.generateReaderApiPassword.map(JsBoolean(_)).getOrElse(JsNull),
         "clearReaderApiPassword" -> p.clearReaderApiPassword.map(JsBoolean(_)).getOrElse(JsNull)
       )
+
+  given RootJsonFormat[ProfileSaveResponse] = jsonFormat1(ProfileSaveResponse.apply)
 
   given RootJsonFormat[ServerInfo] with
     def read(json: JsValue): ServerInfo =

@@ -4,10 +4,12 @@ import java.util.UUID
 import press.backend.api.AuthUser
 import press.backend.api.dto.ApiError
 import press.backend.api.dto.ProfileModificationRequest
+import press.backend.api.dto.ProfileSaveResponse
 import press.backend.api.dto.UserModel
 import press.backend.config.AppConfig
 import press.backend.repository.jdbc.JdbcUserRepository
 import press.backend.security.Passwords
+import press.backend.security.Secrets
 import javax.sql.DataSource
 import scala.util.Using
 import scala.util.boundary
@@ -29,7 +31,7 @@ object UserProfileService:
     cfg: AppConfig,
     auth: AuthUser,
     req: ProfileModificationRequest
-  ): Either[ApiError, Unit] =
+  ): Either[ApiError, ProfileSaveResponse] =
     boundary:
       req.newPassword.filter(_.nonEmpty).foreach: p =>
         if p.length < cfg.minimumPasswordLength then
@@ -41,9 +43,21 @@ object UserProfileService:
               )
             )
           )
+      val clearRap = req.clearReaderApiPassword.getOrElse(false)
+      val genRap = req.generateReaderApiPassword.getOrElse(false)
+      if clearRap && genRap then
+        break(
+          Left(
+            ApiError(
+              "cannot clear and generate reader API password in the same request",
+              Some("VALIDATION")
+            )
+          )
+        )
       Using.resource(ds.getConnection): c =>
         c.setAutoCommit(false)
         try
+          var generatedPlain: Option[String] = None
           JdbcUserRepository.findById(c, auth.userId) match
             case None =>
               c.rollback()
@@ -66,23 +80,15 @@ object UserProfileService:
                   JdbcUserRepository.updatePassword(c, auth.userId, h, s)
                 if req.newApiKey.getOrElse(false) then
                   JdbcUserRepository.setApiKey(c, auth.userId, Some(UUID.randomUUID.toString))
-                if req.clearReaderApiPassword.getOrElse(false) then
+                if clearRap then
                   JdbcUserRepository.clearReaderApiPassword(c, auth.userId)
-                req.readerApiPassword.filter(_.trim.nonEmpty).foreach: p =>
-                  if p.length < cfg.minimumPasswordLength then
-                    c.rollback()
-                    break(
-                      Left(
-                        ApiError(
-                          s"reader API password must be at least ${cfg.minimumPasswordLength} characters",
-                          Some("VALIDATION")
-                        )
-                      )
-                    )
-                  val (h, s) = Passwords.hash(p)
+                if genRap then
+                  val plain = Secrets.readerApiPassword()
+                  val (h, s) = Passwords.hash(plain)
                   JdbcUserRepository.setReaderApiPassword(c, auth.userId, h, s)
+                  generatedPlain = Some(plain)
                 c.commit()
-                Right(())
+                Right(ProfileSaveResponse(generatedPlain))
         catch
           case e: Exception =>
             c.rollback()

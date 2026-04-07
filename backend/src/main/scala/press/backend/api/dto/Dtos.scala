@@ -112,9 +112,12 @@ final case class ProfileModificationRequest(
   newPassword: Option[String] = None,
   email: Option[String] = None,
   newApiKey: Option[Boolean] = None,
-  readerApiPassword: Option[String] = None,
+  generateReaderApiPassword: Option[Boolean] = None,
   clearReaderApiPassword: Option[Boolean] = None
 )
+
+final case class ProfileSaveResponse(readerApiPassword: Option[String] = None)
+
 
 final case class AdminSaveUserRequest(
   id: Option[Long],

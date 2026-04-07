@@ -26,6 +26,7 @@ import press.backend.api.dto.MultipleMarkRequest
 import press.backend.api.dto.FeedInfoRequest
 import press.backend.api.dto.FeedModificationRequest
 import press.backend.api.dto.ProfileModificationRequest
+import press.backend.api.dto.ProfileSaveResponse
 import press.backend.api.dto.RegistrationRequest
 import press.backend.api.dto.ServerInfo
 import press.backend.api.dto.Settings
@@ -117,7 +118,7 @@ object PressRoutes:
                   ~ post:
                     entity(as[ProfileModificationRequest]): req =>
                       onSuccess(Future(blocking(UserProfileService.save(ds, cfg, auth, req)))):
-                        case Right(_) => complete(StatusCodes.OK)
+                        case Right(r: ProfileSaveResponse) => complete(r)
                         case Left(err) =>
                           val sc = err.code match
                             case Some("NOT_FOUND") => StatusCodes.NotFound

@@ -144,6 +144,10 @@ components:
         created: { type: string, format: date-time, nullable: true }
         lastLogin: { type: string, format: date-time, nullable: true }
         readerApiPasswordConfigured: { type: boolean }
+    ProfileSaveResponse:
+      type: object
+      properties:
+        readerApiPassword: { type: string, nullable: true, description: Plaintext only when generated in this request }
     ProfileModificationRequest:
       type: object
       required: [currentPassword]
@@ -152,7 +156,7 @@ components:
         newPassword: { type: string, nullable: true }
         email: { type: string, nullable: true }
         newApiKey: { type: boolean }
-        readerApiPassword: { type: string, nullable: true }
+        generateReaderApiPassword: { type: boolean }
         clearReaderApiPassword: { type: boolean }
     AdminSaveUserRequest:
       type: object
@@ -425,7 +429,11 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/ProfileModificationRequest' }
       responses:
-        '200': { description: OK }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProfileSaveResponse' }
         '400': { description: Invalid password or email taken }
         '403': { description: Demo account locked }
   /rest/user/profile/deleteAccount:

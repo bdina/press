@@ -46,8 +46,7 @@ object SettingsPage:
       .useState(true)
       .useState(false)
       .useState("")
-      .useState("")
-      .useState("")
+      .useState(Option.empty[String])
       .useState(Option.empty[String])
       .useEffectOnMountBy { ctx =>
         Callback {
@@ -91,9 +90,8 @@ object SettingsPage:
         val previewIncludeImages = ctx.hook7.value
         val readerConfigured = ctx.hook8.value
         val readerCur = ctx.hook9.value
-        val readerNew1 = ctx.hook10.value
-        val readerNew2 = ctx.hook11.value
-        val readerMsg = ctx.hook12.value
+        val readerShownSecret = ctx.hook10.value
+        val readerMsg = ctx.hook11.value
         val greaderBase =
           s"${dom.window.location.origin.replaceAll("/$$", "")}/api/greader.php"
         def setMode(m: String): Callback = ctx.hook2.setState.value(m)
@@ -133,39 +131,48 @@ object SettingsPage:
                           else ctx.hook3.setState.value(Some(msg)).runNow()
                         case Failure(_) => ()
           }
-        def saveReaderApi: Callback =
-          ctx.hook12.setState(None) >> Callback {
+        def generateReaderApi: Callback =
+          ctx.hook11.setState(None) >> Callback {
             creds match
               case None => ()
               case Some(c) =>
-                if readerCur.trim.isEmpty then ctx.hook12.setState.value(Some("Enter your login password.")).runNow()
-                else if readerNew1 != readerNew2 then
-                  ctx.hook12.setState.value(Some("Reader API password fields do not match.")).runNow()
-                else if readerNew1.trim.isEmpty then
-                  ctx.hook12.setState.value(Some("Enter a Reader API password.")).runNow()
+                if readerCur.trim.isEmpty then ctx.hook11.setState.value(Some("Enter your login password.")).runNow()
                 else
                   val body = Obj(
                     "currentPassword" -> Str(readerCur),
-                    "readerApiPassword" -> Str(readerNew1.trim)
+                    "generateReaderApiPassword" -> Bool(true)
                   )
-                  ApiClient.postJson("/rest/user/profile", body, Some(c)).onComplete:
-                    case Success(Right(_)) =>
+                  ApiClient.postJsonParsed("/rest/user/profile", body, Some(c)).onComplete:
+                    case Success(Right(resp)) =>
                       ctx.hook8.setState.value(true).runNow()
                       ctx.hook9.setState.value("").runNow()
-                      ctx.hook10.setState.value("").runNow()
-                      ctx.hook11.setState.value("").runNow()
-                      ctx.hook12.setState.value(Some("Reader API password saved.")).runNow()
+                      resp.obj
+                        .get("readerApiPassword")
+                        .collect { case Str(s) if s.nonEmpty => s } match
+                        case Some(secret) =>
+                          ctx.hook10.setState.value(Some(secret)).runNow()
+                          ctx.hook11
+                            .setState
+                            .value(
+                              Some(
+                                "Reader API password generated. Copy it now — it is shown only once."
+                              )
+                            )
+                            .runNow()
+                        case None =>
+                          ctx.hook10.setState.value(None).runNow()
+                          ctx.hook11.setState.value(Some("Reader API password was updated.")).runNow()
                     case Success(Left(msg)) =>
                       if ApiClient.isHttpUnauthorized(msg) then props.onUnauthorized.runNow()
-                      else ctx.hook12.setState.value(Some(msg)).runNow()
-                    case Failure(ex) => ctx.hook12.setState.value(Some(ex.getMessage)).runNow()
+                      else ctx.hook11.setState.value(Some(msg)).runNow()
+                    case Failure(ex) => ctx.hook11.setState.value(Some(ex.getMessage)).runNow()
           }
         def clearReaderApi: Callback =
-          ctx.hook12.setState(None) >> Callback {
+          ctx.hook11.setState(None) >> Callback {
             creds match
               case None => ()
               case Some(c) =>
-                if readerCur.trim.isEmpty then ctx.hook12.setState.value(Some("Enter your login password to clear.")).runNow()
+                if readerCur.trim.isEmpty then ctx.hook11.setState.value(Some("Enter your login password to clear.")).runNow()
                 else if !dom.window.confirm("Remove Reader API password? NetNewsWire will stop working until you set a new one.")
                 then ()
                 else
@@ -173,18 +180,19 @@ object SettingsPage:
                     "currentPassword" -> Str(readerCur),
                     "clearReaderApiPassword" -> Bool(true)
                   )
-                  ApiClient.postJson("/rest/user/profile", body, Some(c)).onComplete:
+                  ApiClient.postJsonParsed("/rest/user/profile", body, Some(c)).onComplete:
                     case Success(Right(_)) =>
                       ctx.hook8.setState.value(false).runNow()
                       ctx.hook9.setState.value("").runNow()
-                      ctx.hook10.setState.value("").runNow()
-                      ctx.hook11.setState.value("").runNow()
-                      ctx.hook12.setState.value(Some("Reader API password removed.")).runNow()
+                      ctx.hook10.setState.value(None).runNow()
+                      ctx.hook11.setState.value(Some("Reader API password removed.")).runNow()
                     case Success(Left(msg)) =>
                       if ApiClient.isHttpUnauthorized(msg) then props.onUnauthorized.runNow()
-                      else ctx.hook12.setState.value(Some(msg)).runNow()
-                    case Failure(ex) => ctx.hook12.setState.value(Some(ex.getMessage)).runNow()
+                      else ctx.hook11.setState.value(Some(msg)).runNow()
+                    case Failure(ex) => ctx.hook11.setState.value(Some(ex.getMessage)).runNow()
           }
+        def dismissReaderSecret: Callback =
+          ctx.hook10.setState(None)
         <.div(
           ^.padding := "1rem",
           ^.maxWidth := "32rem",
@@ -240,7 +248,27 @@ object SettingsPage:
               <.hr(^.margin := "1.25rem 0"),
               <.h3(^.fontSize := "1.1rem", "NetNewsWire (FreshRSS-compatible API)"),
               readerMsg.fold[TagMod](EmptyVdom)(m =>
-                <.p(^.color := (if m.contains("saved") || m.contains("removed") then "green" else "crimson"), m)
+                <.p(
+                  ^.color := (
+                    if m.contains("removed") || m.contains("generated") || m.contains("updated") then "green"
+                    else "crimson"
+                  ),
+                  m
+                )
+              ),
+              readerShownSecret.fold[TagMod](EmptyVdom)(secret =>
+                TagMod(
+                  <.p(^.fontSize := "0.9rem", ^.fontWeight := "bold", "Copy now — this is shown only once."),
+                  <.input(
+                    ^.readOnly := true,
+                    ^.`type` := "text",
+                    ^.width := "100%",
+                    ^.value := secret,
+                    ^.onClick ==> ((e: japgolly.scalajs.react.ReactEventFromInput) => Callback(e.target.select())),
+                    ^.marginBottom := "0.35rem"
+                  ),
+                  <.button(^.onClick --> dismissReaderSecret, "Dismiss")
+                )
               ),
               <.p(^.fontSize := "0.9rem", "Status: ", if readerConfigured then "configured" else "not set"),
               <.p(^.fontSize := "0.85rem", ^.wordBreak := "break-all", "In NetNewsWire: Add Account → FreshRSS. API URL: ", greaderBase),
@@ -253,27 +281,13 @@ object SettingsPage:
                   ctx.hook9.setState.value(e.target.value)
                 )
               ),
-              <.label(^.display := "block", ^.margin := "0.5rem 0 0.35rem", "Reader API password"),
-              <.input(
-                ^.`type` := "password",
-                ^.width := "100%",
-                ^.value := readerNew1,
-                ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
-                  ctx.hook10.setState.value(e.target.value)
-                )
-              ),
-              <.label(^.display := "block", ^.margin := "0.35rem 0", "Confirm Reader API password"),
-              <.input(
-                ^.`type` := "password",
-                ^.width := "100%",
-                ^.value := readerNew2,
-                ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
-                  ctx.hook11.setState.value(e.target.value)
-                )
-              ),
               <.div(
                 ^.marginTop := "0.5rem",
-                <.button(^.marginRight := "0.5rem", ^.onClick --> saveReaderApi, "Save Reader API password"),
+                <.button(
+                  ^.marginRight := "0.5rem",
+                  ^.onClick --> generateReaderApi,
+                  if readerConfigured then "Regenerate Reader API password" else "Generate Reader API password"
+                ),
                 <.button(^.onClick --> clearReaderApi, "Clear Reader API password")
               ),
               <.hr(^.margin := "1.25rem 0"),
