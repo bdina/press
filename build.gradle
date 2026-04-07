@@ -1,3 +1,7 @@
+plugins {
+  id 'base'
+}
+
 def pressGitVersion = {
   try {
     def proc = ['git', 'describe', '--tags', '--always', '--dirty=-dirty'].execute(null, rootDir)
@@ -27,4 +31,48 @@ subprojects {
     pekkoHttp = '1.3.0'
     scalaTestVer = '3.2.19'
   }
+}
+
+def subprojectTaskPaths = { List<String> taskNames ->
+  subprojects
+    .collectMany { p ->
+      taskNames
+        .findAll { taskName -> p.tasks.findByName(taskName) != null }
+        .collect { taskName -> "${p.path}:${taskName}" }
+    }
+    .unique()
+}
+
+tasks.named('clean') {
+  description = 'Cleans all subprojects.'
+  dependsOn(subprojectTaskPaths(['clean']))
+}
+
+tasks.named('assemble') {
+  description = 'Assembles all subprojects.'
+  dependsOn(subprojectTaskPaths(['assemble']))
+}
+
+tasks.named('check') {
+  description = 'Runs checks for all subprojects.'
+  dependsOn(subprojectTaskPaths(['check']))
+}
+
+tasks.register('compile') {
+  group = 'build'
+  description = 'Compiles all subprojects (Scala/Java/classes resources).'
+  dependsOn(
+    subprojectTaskPaths([
+      'compileScala',
+      'compileJava',
+      'classes',
+      'processResources'
+    ])
+  )
+}
+
+tasks.register('testAll') {
+  group = 'verification'
+  description = 'Runs tests for all subprojects.'
+  dependsOn(subprojectTaskPaths(['test']))
 }
