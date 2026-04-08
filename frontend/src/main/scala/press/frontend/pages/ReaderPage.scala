@@ -94,10 +94,13 @@ object ReaderPage:
     val includeImages = o.get("previewIncludeImages").collect { case Bool(b) => b }.getOrElse(true)
     ReaderSettings(dwell, maxChars, includeImages)
 
-  private def iconFromFeedUrl(feedUrl: String): Option[String] =
+  private[pages] def subscriptionFaviconUrl(feedUrl: String): Option[String] =
     Try:
       val u = new dom.URL(feedUrl)
-      s"${u.protocol}//${u.host}/favicon.ico"
+      val host = u.hostname
+      if host.isEmpty then throw new IllegalArgumentException("empty host")
+      val enc = URIUtils.encodeURIComponent(host)
+      s"https://www.google.com/s2/favicons?domain=$enc&sz=32"
     .toOption.filter(_.nonEmpty)
 
   private def clearDwellTimer(h: Option[Int]): Unit =
@@ -762,12 +765,13 @@ object ReaderPage:
               ^.overflow := "hidden",
               ^.whiteSpace := "nowrap",
               ^.textOverflow := "ellipsis",
-              iconFromFeedUrl(fr.feedUrl).fold[TagMod](EmptyVdom): icon =>
+              subscriptionFaviconUrl(fr.feedUrl).fold[TagMod](EmptyVdom): icon =>
                 <.img(
                   ^.src := icon,
                   ^.width := "14px",
                   ^.height := "14px",
-                  ^.marginRight := "0.35rem"
+                  ^.marginRight := "0.35rem",
+                  ^.alt := ""
                 ),
               fr.title
             ),

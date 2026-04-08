@@ -22,3 +22,11 @@ final class ReaderPageSpec extends AnyFunSuite, Matchers:
 
   test("stripHtmlToText empty string"):
     ReaderPage.stripHtmlToText("") shouldBe ""
+
+  test("subscription favicon URL uses resolver for feed hostname"):
+    ReaderPage.subscriptionFaviconUrl("https://reason.com/feed/rss") shouldBe Some(
+      "https://www.google.com/s2/favicons?domain=reason.com&sz=32"
+    )
+
+  test("subscription favicon URL absent for invalid feed URL"):
+    ReaderPage.subscriptionFaviconUrl("not-a-url") shouldBe None
