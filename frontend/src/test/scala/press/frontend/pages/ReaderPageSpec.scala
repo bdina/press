@@ -23,6 +23,10 @@ final class ReaderPageSpec extends AnyFunSuite, Matchers:
   test("stripHtmlToText empty string"):
     ReaderPage.stripHtmlToText("") shouldBe ""
 
+  test("full html preview content keeps image markup when not truncated"):
+    val html = """<p>full body</p><img src="https://img.example/1.jpg" /><p>tail</p>"""
+    ReaderPage.truncateText(html, 10_000_000) should include("<img")
+
   test("subscription favicon URL uses resolver for feed hostname"):
     ReaderPage.subscriptionFaviconUrl("https://reason.com/feed/rss") shouldBe Some(
       "https://www.google.com/s2/favicons?domain=reason.com&sz=32"

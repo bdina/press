@@ -68,6 +68,22 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
     try Source.fromInputStream(stream, "UTF-8").mkString
     finally stream.close()
 
+  private val rssWithModuleContent: String =
+    """<?xml version="1.0" encoding="UTF-8"?>
+      |<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+      |  <channel>
+      |    <title>Module Feed</title>
+      |    <link>http://localhost/</link>
+      |    <item>
+      |      <title>Encoded Item</title>
+      |      <link>http://localhost/item1</link>
+      |      <guid isPermaLink="false">encoded-guid-1</guid>
+      |      <description><![CDATA[teaser only]]></description>
+      |      <content:encoded><![CDATA[<p>full body html</p><img src="https://img.example/1.jpg" />]]></content:encoded>
+      |    </item>
+      |  </channel>
+      |</rss>""".stripMargin
+
   test("subscribe fetches RSS, entries list, entry mark read, feed mark"):
     val server = MockWebServer()
     server.enqueue(
@@ -458,6 +474,44 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
         responseAs[Entries].entries shouldBe empty
       Get(s"/rest/feed/entries?id=$subId&readType=READ") ~> addCredentials(creds) ~> route ~> check:
         responseAs[Entries].entries should have length 1
+    finally server.shutdown()
+
+  test("entry detail returns module content while list includeContent=false hides body"):
+    val server = MockWebServer()
+    server.enqueue(
+      MockResponse()
+        .setBody(rssWithModuleContent)
+        .addHeader("Content-Type", "application/rss+xml; charset=utf-8")
+    )
+    server.start()
+    try
+      val feedUrl = server.url("/mod.xml").toString
+      val (route, _, _) = routeWithDs("press_feed_module_content")
+      Post(
+        "/rest/user/initialSetup",
+        HttpEntity(ContentTypes.`application/json`, """{"name":"mc","password":"secret12","email":"a@b.c"}""")
+      ) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      val creds = BasicHttpCredentials("mc", "secret12")
+      var subId = 0L
+      Post(
+        "/rest/feed/subscribe",
+        HttpEntity(ContentTypes.`application/json`, s"""{"title":"M","url":"$feedUrl"}""")
+      ) ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+        subId = responseAs[Long]
+      var eid = ""
+      Get(s"/rest/feed/entries?id=$subId&readType=ALL&includeContent=false") ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+        val list = responseAs[Entries]
+        list.entries should have length 1
+        list.entries.head.content shouldBe empty
+        eid = list.entries.head.id
+      Get(s"/rest/entry/get?id=$eid") ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+        val one = responseAs[Entry]
+        one.content.getOrElse("") should include("<p>full body html</p>")
+        one.content.getOrElse("") should include("""<img src="https://img.example/1.jpg" />""")
     finally server.shutdown()
 
   test("feed refresh route returns unauthorized without credentials"):

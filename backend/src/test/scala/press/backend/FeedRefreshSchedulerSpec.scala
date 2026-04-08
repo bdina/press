@@ -50,6 +50,25 @@ final class FeedRefreshSchedulerSpec
       |<guid isPermaLink="false">item-guid-2</guid><description>Body two</description></item>
       |</channel></rss>""".stripMargin
 
+  private val rssTeaserOnly: String =
+    """<?xml version="1.0" encoding="UTF-8"?>
+      |<rss version="2.0"><channel>
+      |<title>Test Feed</title><link>http://localhost/</link>
+      |<item><title>Hello Item</title><link>http://localhost/item1</link>
+      |<guid isPermaLink="false">item-guid-1</guid>
+      |<description><![CDATA[teaser text]]></description></item>
+      |</channel></rss>""".stripMargin
+
+  private val rssUpgradedModuleContent: String =
+    """<?xml version="1.0" encoding="UTF-8"?>
+      |<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>
+      |<title>Test Feed</title><link>http://localhost/</link>
+      |<item><title>Hello Item</title><link>http://localhost/item1</link>
+      |<guid isPermaLink="false">item-guid-1</guid>
+      |<description><![CDATA[teaser text]]></description>
+      |<content:encoded><![CDATA[<p>full article</p><img src="https://img.example/u.jpg" />]]></content:encoded></item>
+      |</channel></rss>""".stripMargin
+
   test("background tick picks up new RSS items after mock body swap"):
     val server = MockWebServer()
     server.enqueue(
@@ -116,6 +135,88 @@ final class FeedRefreshSchedulerSpec
           Get(s"/rest/feed/entries?id=$subId&readType=ALL") ~> addCredentials(creds) ~> route ~> check:
             status shouldBe StatusCodes.OK
             responseAs[Entries].entries should have length 2
+      finally handle.foreach(_.cancel())
+    finally
+      server.shutdown()
+
+  test("background tick upgrades teaser content to module full content for existing entry"):
+    val server = MockWebServer()
+    server.enqueue(
+      MockResponse()
+        .setBody(rssTeaserOnly)
+        .addHeader("Content-Type", "application/rss+xml; charset=utf-8")
+    )
+    server.start()
+    val mem = "press_refresh_sched_module_upgrade"
+    val cfg = AppConfig(
+      ConfigFactory
+        .parseString(s"""press {
+        http.host = "127.0.0.1"
+        http.port = 0
+        jdbc.url = "jdbc:h2:mem:$mem;DB_CLOSE_DELAY=-1"
+        jdbc.user = sa
+        jdbc.password = ""
+        allow-registrations = true
+        image-proxy-enabled = false
+        demo-account-enabled = false
+        app-version = "test"
+        refresh {
+          enabled = true
+          tick-interval = 200ms
+          min-interval-per-feed = 100ms
+          per-host-min-interval = 50ms
+          parallelism = 2
+          max-backoff-exponent = 4
+        }
+        }""")
+        .resolve()
+    )
+    val ds = DataSourceBuilder.build(cfg)
+    SchemaMigrationRunner.run(ds)
+    given org.apache.pekko.actor.ActorSystem = system
+    given scala.concurrent.ExecutionContext = system.dispatcher
+    val route = PressRoutes.build(ds, cfg)
+    try
+      val feedUrl = server.url("/feed.xml").toString
+      Post(
+        "/rest/user/initialSetup",
+        HttpEntity(ContentTypes.`application/json`, """{"name":"admin2","password":"secret12","email":"a@b.c"}""")
+      ) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      val creds = BasicHttpCredentials("admin2", "secret12")
+      var subId = 0L
+      Post(
+        "/rest/feed/subscribe",
+        HttpEntity(
+          ContentTypes.`application/json`,
+          s"""{"title":"Sched Feed 2","url":"$feedUrl"}"""
+        )
+      ) ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+        subId = responseAs[Long]
+      var eid = ""
+      Get(s"/rest/feed/entries?id=$subId&readType=ALL") ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+        val ent = responseAs[Entries]
+        ent.entries should have length 1
+        eid = ent.entries.head.id
+      Get(s"/rest/entry/get?id=$eid") ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+        responseAs[press.backend.api.dto.Entry].content.getOrElse("") should include("teaser text")
+
+      server.enqueue(
+        MockResponse()
+          .setBody(rssUpgradedModuleContent)
+          .addHeader("Content-Type", "application/rss+xml; charset=utf-8")
+      )
+      val handle = FeedRefreshScheduler.start(ds, cfg)
+      try
+        eventually:
+          Get(s"/rest/entry/get?id=$eid") ~> addCredentials(creds) ~> route ~> check:
+            status shouldBe StatusCodes.OK
+            val one = responseAs[press.backend.api.dto.Entry]
+            one.content.getOrElse("") should include("<p>full article</p>")
+            one.content.getOrElse("") should include("""<img src="https://img.example/u.jpg" />""")
       finally handle.foreach(_.cancel())
     finally
       server.shutdown()

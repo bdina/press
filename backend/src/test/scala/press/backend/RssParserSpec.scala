@@ -64,3 +64,60 @@ final class RssParserSpec extends AnyFunSuite, Matchers:
       case Right((_, _, items)) =>
         items should have size 1
         items.head.published shouldBe Some(expected)
+
+  test("prefers content:encoded over description when both are present"):
+    val xml =
+      """<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"
+        |xmlns:content="http://purl.org/rss/1.0/modules/content/">
+        |<channel><title>T</title><link>https://x/</link>
+        |<item>
+        |<title>A</title>
+        |<link>https://x/a</link>
+        |<description><![CDATA[teaser paragraph]]></description>
+        |<content:encoded><![CDATA[<p>full body</p><img src="https://x/img.jpg" />]]></content:encoded>
+        |</item>
+        |</channel></rss>""".stripMargin
+    RssParser.parse(xml.getBytes(StandardCharsets.UTF_8), sampleFetchedAt) match
+      case Left(msg) => fail(msg)
+      case Right((_, _, items)) =>
+        items should have size 1
+        val one = items.head
+        one.content shouldBe Some("""<p>full body</p><img src="https://x/img.jpg" />""")
+        one.contentMime shouldBe Some("html")
+
+  test("falls back to description when no module content is present"):
+    val xml =
+      """<?xml version="1.0" encoding="UTF-8"?><rss version="2.0">
+        |<channel><title>T</title><link>https://x/</link>
+        |<item>
+        |<title>A</title>
+        |<link>https://x/a</link>
+        |<description><![CDATA[only teaser]]></description>
+        |</item>
+        |</channel></rss>""".stripMargin
+    RssParser.parse(xml.getBytes(StandardCharsets.UTF_8), sampleFetchedAt) match
+      case Left(msg) => fail(msg)
+      case Right((_, _, items)) =>
+        items should have size 1
+        val one = items.head
+        one.content shouldBe Some("only teaser")
+        one.contentMime shouldBe Some("text/html")
+
+  test("keeps module content mime type as parsed by Rome"):
+    val xml =
+      """<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"
+        |xmlns:content="http://purl.org/rss/1.0/modules/content/">
+        |<channel><title>T</title><link>https://x/</link>
+        |<item>
+        |<title>A</title>
+        |<link>https://x/a</link>
+        |<content:encoded type="text/plain"><![CDATA[plain text body]]></content:encoded>
+        |</item>
+        |</channel></rss>""".stripMargin
+    RssParser.parse(xml.getBytes(StandardCharsets.UTF_8), sampleFetchedAt) match
+      case Left(msg) => fail(msg)
+      case Right((_, _, items)) =>
+        items should have size 1
+        val one = items.head
+        one.content shouldBe Some("plain text body")
+        one.contentMime shouldBe Some("html")
