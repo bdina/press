@@ -46,6 +46,42 @@ Default HTTP in the container: `0.0.0.0:8082`. From the laptop browser after
 `PRESS_PUBLISH_HTTP_PORT=1 ./scripts/docker-build ./gradlew :backend:run` (or an interactive shell then `:backend:run`):
 `http://127.0.0.1:8082/` (or `http://localhost:8082/`). H2 data file: `./data/press` (from `press.jdbc.url`).
 
+## Runnable images (Docker Compose)
+
+These build and run **Press** itself (fat JAR on GraalVM JDK 25, or a GraalVM native binary), unlike
+[`scripts/docker-build`](scripts/docker-build), which only provides a **development** container for Gradle.
+
+Use [Docker BuildKit](https://docs.docker.com/build/buildkit/) (default on current Docker Desktop / recent Engine) so
+`docker build --target press-jvm` does not compile the native image.
+
+**JVM (GraalVM JDK, `press.jar`):**
+
+```bash
+docker compose --profile jvm build
+docker compose --profile jvm up
+```
+
+Open `http://127.0.0.1:8082/`. H2 files live in the Compose named volume `press-data` (mounted at `/app/data` in the
+container).
+
+**Native image (longer build, smaller runtime):**
+
+```bash
+docker compose --profile native build
+docker compose --profile native up
+```
+
+The native stage runs `./gradlew :backend:nativeImage` inside `ghcr.io/graalvm/native-image-community:25` and needs
+substantial RAM (for example 8GB+ Docker memory limit). The runtime image is `debian:bookworm-slim` plus the binary and
+any `lib*.so` files from the build.
+
+**Bind-mounting a host directory for data:** the app user in the image is UID `10001`. The host directory must be
+writable by that user (for example `sudo chown -R 10001:10001 ./my-data` before `-v ./my-data:/app/data`), or use the
+named volume above.
+
+**Direct `docker build` targets:** `press-jvm` and `press-native` (see [`Dockerfile`](Dockerfile)). Optional base tag:
+`docker build --build-arg GRAAL_TAG=25 --target press-jvm -t press:jvm .`
+
 ## Implemented (MVP slice)
 
 - Gradle multi-module: `shared`, `backend` (see [settings.gradle](settings.gradle))

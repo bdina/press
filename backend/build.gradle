@@ -1,8 +1,8 @@
 import compiler.NativeImageTask
 
 plugins {
-  id 'compiler.native-image'
   id 'com.gradleup.shadow' version '9.3.1'
+  id 'compiler.native-image'
 }
 
 apply plugin: 'scala'
@@ -101,6 +101,7 @@ processResources.dependsOn mergeReferenceConf
 
 shadowJar {
   archiveClassifier = ''
+  archiveFileName = 'press.jar'
   mergeServiceFiles()
   manifest {
     attributes 'Main-Class': 'press.backend.Main'

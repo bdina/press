@@ -1,0 +1,11 @@
+.git
+**/.gradle
+**/build
+frontend/node_modules
+.gradle-docker
+.gradle-project-docker
+.idea
+.vscode
+*.iml
+.DS_Store
+.cursor
