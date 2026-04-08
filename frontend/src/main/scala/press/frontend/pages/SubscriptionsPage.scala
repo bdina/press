@@ -37,6 +37,12 @@ object SubscriptionsPage:
       .useState(false)
       .useState("")
       .useState(false)
+      .useState(Option.empty[Value])
+      .useState("")
+      .useState("")
+      .useState("")
+      .useState("")
+      .useState("")
       .useEffectOnMountBy { ctx =>
         Callback {
           creds match
@@ -47,6 +53,7 @@ object SubscriptionsPage:
                 case Success(Right(v)) =>
                   ctx.hook1.setState.value(CategoryTreeParse.feedsFromTree(v)).runNow()
                   ctx.hook2.setState.value(CategoryTreeParse.categoryFolderOptions(v)).runNow()
+                  ctx.hook11.setState.value(Some(v)).runNow()
                   ctx.hook8.setState.value(false).runNow()
                 case Success(Left(msg)) =>
                   ctx.hook8.setState.value(false).runNow()
@@ -68,6 +75,12 @@ object SubscriptionsPage:
         val loading = ctx.hook8.value
         val editFilter = ctx.hook9.value
         val refreshAllInProgress = ctx.hook10.value
+        val categoryTree = ctx.hook11.value
+        val newFolderName = ctx.hook12.value
+        val newFolderParent = ctx.hook13.value
+        val folderManageId = ctx.hook14.value
+        val folderEditName = ctx.hook15.value
+        val folderEditParent = ctx.hook16.value
         def setErr(m: Option[String]): Callback = ctx.hook7.setState.value(m)
         def refresh: Callback = Callback {
           creds match
@@ -78,6 +91,7 @@ object SubscriptionsPage:
                 case Success(Right(v)) =>
                   ctx.hook1.setState.value(CategoryTreeParse.feedsFromTree(v)).runNow()
                   ctx.hook2.setState.value(CategoryTreeParse.categoryFolderOptions(v)).runNow()
+                  ctx.hook11.setState.value(Some(v)).runNow()
                   ctx.hook8.setState.value(false).runNow()
                 case Success(Left(msg)) =>
                   ctx.hook8.setState.value(false).runNow()
@@ -86,6 +100,102 @@ object SubscriptionsPage:
                 case Failure(_) =>
                   ctx.hook8.setState.value(false).runNow()
         }
+        val folderOptsOnly = catOpts.filter(_._1.nonEmpty)
+        def editParentOpts: List[(String, String)] =
+          categoryTree match
+            case Some(t) if folderManageId.nonEmpty =>
+              CategoryTreeParse.parentPickerOptions(
+                t,
+                CategoryTreeParse.categorySubtreeIdSet(t, folderManageId)
+              )
+            case Some(t) => CategoryTreeParse.categoryFolderOptions(t)
+            case None => Nil
+        def onFolderManageChange(e: japgolly.scalajs.react.ReactEventFromInput): Callback =
+          Callback {
+            val v = e.target.value
+            ctx.hook14.setState.value(v).runNow()
+            if v.isEmpty then
+              ctx.hook15.setState.value("").runNow()
+              ctx.hook16.setState.value("").runNow()
+            else
+              catOpts.find(_._1 == v).foreach: (_, lbl) =>
+                val shortName = lbl.split(" / ").lastOption.getOrElse(lbl)
+                ctx.hook15.setState.value(shortName).runNow()
+              categoryTree.foreach: tr =>
+                ctx.hook16.setState
+                  .value(CategoryTreeParse.categoryParentIdForFolder(tr, v))
+                  .runNow()
+          }
+        def createFolder: Callback =
+          setErr(None) >> Callback {
+            val n = newFolderName.trim
+            if n.isEmpty then ctx.hook7.setState.value(Some("Folder name is required.")).runNow()
+            else
+              val body =
+                if newFolderParent.trim.isEmpty then Obj("name" -> Str(n))
+                else Obj("name" -> Str(n), "parentId" -> Str(newFolderParent.trim))
+              creds match
+                case None => ()
+                case Some(c) =>
+                  ApiClient.postJson("/rest/category/add", body, Some(c)).onComplete:
+                    case Success(Right(_)) =>
+                      ctx.hook12.setState.value("").runNow()
+                      ctx.hook13.setState.value("").runNow()
+                      refresh.runNow()
+                    case Success(Left(msg)) =>
+                      if ApiClient.isHttpUnauthorized(msg) then props.onUnauthorized.runNow()
+                      else ctx.hook7.setState.value(Some(msg)).runNow()
+                    case Failure(ex) => ctx.hook7.setState.value(Some(ex.getMessage)).runNow()
+          }
+        def saveFolder: Callback =
+          setErr(None) >> Callback {
+            val idOpt = folderManageId.trim.toLongOption
+            val nameTrim = folderEditName.trim
+            if idOpt.isEmpty then
+              ctx.hook7.setState.value(Some("Select a folder to edit.")).runNow()
+            else if nameTrim.isEmpty then
+              ctx.hook7.setState.value(Some("Folder name is required.")).runNow()
+            else
+              val body = Obj(
+                "id" -> Num(idOpt.get.toDouble),
+                "name" -> Str(nameTrim),
+                "parentId" -> Str(folderEditParent.trim)
+              )
+              creds match
+                case None => ()
+                case Some(c) =>
+                  ApiClient.postJson("/rest/category/modify", body, Some(c)).onComplete:
+                    case Success(Right(_)) => refresh.runNow()
+                    case Success(Left(msg)) =>
+                      if ApiClient.isHttpUnauthorized(msg) then props.onUnauthorized.runNow()
+                      else ctx.hook7.setState.value(Some(msg)).runNow()
+                    case Failure(ex) => ctx.hook7.setState.value(Some(ex.getMessage)).runNow()
+          }
+        def deleteFolder: Callback =
+          setErr(None) >> Callback {
+            folderManageId.trim.toLongOption match
+              case None => ctx.hook7.setState.value(Some("Select a folder to delete.")).runNow()
+              case Some(fid) =>
+                val label = folderOptsOnly.find(_._1 == folderManageId).map(_._2).getOrElse("this folder")
+                val msg =
+                  s"""Delete "$label"? Subscriptions in this folder become uncategorized; subfolders move to the top level."""
+                if !dom.window.confirm(msg) then ()
+                else
+                  val body = Obj("id" -> Num(fid.toDouble))
+                  creds match
+                    case None => ()
+                    case Some(c) =>
+                      ApiClient.postJson("/rest/category/delete", body, Some(c)).onComplete:
+                        case Success(Right(_)) =>
+                          ctx.hook14.setState.value("").runNow()
+                          ctx.hook15.setState.value("").runNow()
+                          ctx.hook16.setState.value("").runNow()
+                          refresh.runNow()
+                        case Success(Left(msg)) =>
+                          if ApiClient.isHttpUnauthorized(msg) then props.onUnauthorized.runNow()
+                          else ctx.hook7.setState.value(Some(msg)).runNow()
+                        case Failure(ex) => ctx.hook7.setState.value(Some(ex.getMessage)).runNow()
+          }
         def closeForm: Callback =
           ctx.hook3.setState.value(false) >>
             ctx.hook4.setState.value(None) >>
@@ -212,6 +322,115 @@ object SubscriptionsPage:
           if loading then <.p("Loading…")
           else
             TagMod(
+              <.div(
+                ^.marginBottom := "1rem",
+                ^.padding := "0.75rem",
+                ^.border := "1px solid #ddd",
+                ^.borderRadius := "4px",
+                <.h3(^.marginTop := "0", "Folders"),
+                <.p(
+                  ^.fontSize := "0.85rem",
+                  ^.color := "#555",
+                  ^.marginBottom := "0.5rem",
+                  "Deleting a folder uncategorizes its subscriptions and moves subfolders to the top level."
+                ),
+                <.div(
+                  ^.marginBottom := "0.75rem",
+                  <.strong("Create folder"),
+                  <.label(
+                    ^.htmlFor := "fld-new-name",
+                    ^.display := "block",
+                    ^.marginTop := "0.35rem",
+                    "Name"
+                  ),
+                  <.input(
+                    ^.`type` := "text",
+                    ^.id := "fld-new-name",
+                    ^.width := "100%",
+                    ^.value := newFolderName,
+                    ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                      ctx.hook12.setState.value(e.target.value)
+                    )
+                  ),
+                  <.label(
+                    ^.htmlFor := "fld-new-parent",
+                    ^.display := "block",
+                    ^.marginTop := "0.35rem",
+                    "Parent"
+                  ),
+                  <.select(
+                    ^.id := "fld-new-parent",
+                    ^.width := "100%",
+                    ^.value := newFolderParent,
+                    ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                      ctx.hook13.setState.value(e.target.value)
+                    )
+                  )(
+                    catOpts.map: (cid, lab) =>
+                      <.option(^.key := s"np-$cid", ^.value := cid, lab)
+                    .toIndexedSeq*
+                  ),
+                  <.div(^.marginTop := "0.35rem", <.button(^.onClick --> createFolder, "Create folder"))
+                ),
+                <.div(
+                  <.strong("Edit or delete"),
+                  <.label(
+                    ^.htmlFor := "fld-manage",
+                    ^.display := "block",
+                    ^.marginTop := "0.35rem",
+                    "Folder"
+                  ),
+                  <.select(
+                    ^.id := "fld-manage",
+                    ^.width := "100%",
+                    ^.value := folderManageId,
+                    ^.onChange ==> onFolderManageChange
+                  )(
+                    <.option(^.key := "fld-manage-empty", ^.value := "", "(select)") +:
+                      folderOptsOnly.map: (cid, lab) =>
+                        <.option(^.key := s"m-$cid", ^.value := cid, lab)
+                      .toIndexedSeq*
+                  ),
+                  <.label(
+                    ^.htmlFor := "fld-edit-name",
+                    ^.display := "block",
+                    ^.marginTop := "0.35rem",
+                    "Name"
+                  ),
+                  <.input(
+                    ^.`type` := "text",
+                    ^.id := "fld-edit-name",
+                    ^.width := "100%",
+                    ^.value := folderEditName,
+                    ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                      ctx.hook15.setState.value(e.target.value)
+                    )
+                  ),
+                  <.label(
+                    ^.htmlFor := "fld-edit-parent",
+                    ^.display := "block",
+                    ^.marginTop := "0.35rem",
+                    "Parent"
+                  ),
+                  <.select(
+                    ^.id := "fld-edit-parent",
+                    ^.width := "100%",
+                    ^.value := folderEditParent,
+                    ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                      ctx.hook16.setState.value(e.target.value)
+                    )
+                  )(
+                    editParentOpts.map: (cid, lab) =>
+                      <.option(^.key := s"ep-$cid", ^.value := cid, lab)
+                    .toIndexedSeq*
+                  ),
+                  <.div(
+                    ^.marginTop := "0.35rem",
+                    <.button(^.marginRight := "0.5rem", ^.onClick --> saveFolder, "Save folder"),
+                    <.button(^.onClick --> deleteFolder, "Delete folder")
+                  )
+                )
+              ),
               <.div(
                 ^.marginBottom := "0.75rem",
                 <.button(^.marginRight := "0.5rem", ^.onClick --> selectNew, "New subscription"),

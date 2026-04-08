@@ -28,6 +28,7 @@ final class CategoryTreeParseSpec extends AnyFunSuite, Matchers:
             Obj(
               "id" -> Str("11"),
               "name" -> Str("Nested"),
+              "parentId" -> Str("10"),
               "expanded" -> Bool(true),
               "feeds" -> Arr(sub(2, "Beta news", "https://beta.news/atom", 3)),
               "children" -> Arr()
@@ -96,3 +97,17 @@ final class CategoryTreeParseSpec extends AnyFunSuite, Matchers:
     cats.head.children should have length 1
     cats.head.children.head.displayExpanded shouldBe true
     cats.head.children.head.feeds.map(_.id) shouldBe List(3L)
+
+  test("categorySubtreeIdSet includes folder and descendants"):
+    CategoryTreeParse.categorySubtreeIdSet(sampleTree, "10") shouldBe Set("10", "11")
+    CategoryTreeParse.categorySubtreeIdSet(sampleTree, "11") shouldBe Set("11")
+    CategoryTreeParse.categorySubtreeIdSet(sampleTree, "99") shouldBe Set.empty
+
+  test("parentPickerOptions excludes subtree and keeps root"):
+    val excl = CategoryTreeParse.categorySubtreeIdSet(sampleTree, "10")
+    val opts = CategoryTreeParse.parentPickerOptions(sampleTree, excl)
+    opts.map(_._1) shouldBe List("")
+
+  test("categoryParentIdForFolder reads parentId field"):
+    CategoryTreeParse.categoryParentIdForFolder(sampleTree, "11") shouldBe "10"
+    CategoryTreeParse.categoryParentIdForFolder(sampleTree, "10") shouldBe ""

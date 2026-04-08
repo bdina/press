@@ -13,6 +13,7 @@ import org.scalatest.matchers.should.Matchers
 import org.scalatestplus.junit.JUnitRunner
 import press.backend.api.JsonFormats.given
 import press.backend.api.PressRoutes
+import press.backend.api.dto.ApiError
 import press.backend.api.dto.Category
 import press.backend.api.dto.Entries
 import press.backend.api.dto.UnreadCount
@@ -106,6 +107,30 @@ final class CategoryRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest
         st.setLong(3, entryId)
         st.executeUpdate()
       (c.commit(): Unit)
+
+  private def insertFeedSubscriptionInCategory(ds: javax.sql.DataSource, userId: Long, categoryId: Long): Unit =
+    Using.resource(ds.getConnection): c =>
+      val feedId = Using.resource(
+        c.prepareStatement("INSERT INTO feed (rss_url, title, error_count) VALUES (?, ?, 0)", Statement.RETURN_GENERATED_KEYS)
+      ): st =>
+        st.setString(1, "https://cat.example.com/feed.xml")
+        st.setString(2, "CatFeed")
+        st.executeUpdate()
+        Using.resource(st.getGeneratedKeys): k =>
+          k.next()
+          k.getLong(1)
+      Using.resource(
+        c.prepareStatement(
+          """INSERT INTO feed_subscription (user_id, feed_id, category_id, title, position)
+            |VALUES (?, ?, ?, ?, 0)""".stripMargin
+        )
+      ): st =>
+        st.setLong(1, userId)
+        st.setLong(2, feedId)
+        st.setLong(3, categoryId)
+        st.setString(4, "In folder")
+        st.executeUpdate()
+      c.commit()
 
   test("category tree, add folder, entries, unreadCount, mark"):
     val (route, ds) = routeWithDs("press_cat_routes_a")
@@ -212,7 +237,7 @@ final class CategoryRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest
       folderId = t.children.head.id.toLong
     Post(
       "/rest/category/collapse",
-      HttpEntity(ContentTypes.`application/json`, s"""{"id":$folderId,"collapse":true}""")
+      HttpEntity(ContentTypes.`application/json`, s"""{"id":${folderId},"collapse":true}""")
     ) ~> addCredentials(creds) ~> route ~> check:
       status shouldBe StatusCodes.OK
     Get("/rest/category/get") ~> addCredentials(creds) ~> route ~> check:
@@ -221,9 +246,283 @@ final class CategoryRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest
       t2.children.head.expanded shouldBe false
     Post(
       "/rest/category/collapse",
-      HttpEntity(ContentTypes.`application/json`, s"""{"id":$folderId,"collapse":false}""")
+      HttpEntity(ContentTypes.`application/json`, s"""{"id":${folderId},"collapse":false}""")
     ) ~> addCredentials(creds) ~> route ~> check:
       status shouldBe StatusCodes.OK
     Get("/rest/category/get") ~> addCredentials(creds) ~> route ~> check:
       status shouldBe StatusCodes.OK
       responseAs[Category].children.head.expanded shouldBe true
+
+  test("category add nested under parent"):
+    val (route, _) = routeWithDs("press_cat_nested_add")
+    Post(
+      "/rest/user/initialSetup",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"nuser","password":"secret12","email":"a@b.c"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    val creds = BasicHttpCredentials("nuser", "secret12")
+    var parentFolderId = 0L
+    Post(
+      "/rest/category/add",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"Parent"}""")
+    ) ~> addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      parentFolderId = responseAs[Long]
+      parentFolderId should be > 0L
+    Post(
+      "/rest/category/add",
+      HttpEntity(ContentTypes.`application/json`, s"""{"name":"Child","parentId":"${parentFolderId}"}""")
+    ) ~> addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      responseAs[Long] should be > 0L
+    Get("/rest/category/get") ~> addCredentials(creds) ~> route ~> check:
+      val t = responseAs[Category]
+      t.children should have length 1
+      t.children.head.name shouldBe "Parent"
+      t.children.head.children should have length 1
+      t.children.head.children.head.name shouldBe "Child"
+
+  test("category add rejects empty name"):
+    val (route, _) = routeWithDs("press_cat_add_empty")
+    Post(
+      "/rest/user/initialSetup",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"euser","password":"secret12","email":"a@b.c"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    Post(
+      "/rest/category/add",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"   "}""")
+    ) ~> addCredentials(BasicHttpCredentials("euser", "secret12")) ~> route ~> check:
+      status shouldBe StatusCodes.BadRequest
+      responseAs[ApiError].code shouldBe Some("VALIDATION")
+
+  test("category add rejects invalid parentId string"):
+    val (route, _) = routeWithDs("press_cat_add_bad_parent")
+    Post(
+      "/rest/user/initialSetup",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"puser","password":"secret12","email":"a@b.c"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    Post(
+      "/rest/category/add",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"X","parentId":"not-a-number"}""")
+    ) ~> addCredentials(BasicHttpCredentials("puser", "secret12")) ~> route ~> check:
+      status shouldBe StatusCodes.BadRequest
+      responseAs[ApiError].code shouldBe Some("BAD_REQUEST")
+
+  test("category add rejects missing parent"):
+    val (route, _) = routeWithDs("press_cat_add_missing_parent")
+    Post(
+      "/rest/user/initialSetup",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"muser","password":"secret12","email":"a@b.c"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    Post(
+      "/rest/category/add",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"Orphan","parentId":"99999"}""")
+    ) ~> addCredentials(BasicHttpCredentials("muser", "secret12")) ~> route ~> check:
+      status shouldBe StatusCodes.NotFound
+      responseAs[ApiError].code shouldBe Some("NOT_FOUND")
+
+  test("category modify renames folder"):
+    val (route, _) = routeWithDs("press_cat_modify_rename")
+    Post(
+      "/rest/user/initialSetup",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"ruser","password":"secret12","email":"a@b.c"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    val creds = BasicHttpCredentials("ruser", "secret12")
+    Post(
+      "/rest/category/add",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"OldName"}""")
+    ) ~> addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    var fid = 0L
+    Get("/rest/category/get") ~> addCredentials(creds) ~> route ~> check:
+      fid = responseAs[Category].children.head.id.toLong
+    Post(
+      "/rest/category/modify",
+      HttpEntity(ContentTypes.`application/json`, s"""{"id":${fid},"name":"NewName"}""")
+    ) ~> addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    Get("/rest/category/get") ~> addCredentials(creds) ~> route ~> check:
+      responseAs[Category].children.head.name shouldBe "NewName"
+
+  test("category modify moves folder to root"):
+    val (route, _) = routeWithDs("press_cat_modify_root")
+    Post(
+      "/rest/user/initialSetup",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"rootuser","password":"secret12","email":"a@b.c"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    val creds = BasicHttpCredentials("rootuser", "secret12")
+    var rootCatPid = 0L
+    Post("/rest/category/add", HttpEntity(ContentTypes.`application/json`, """{"name":"R"}""")) ~>
+      addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      rootCatPid = responseAs[Long]
+    Post(
+      "/rest/category/add",
+      HttpEntity(ContentTypes.`application/json`, s"""{"name":"Nested","parentId":"${rootCatPid}"}""")
+    ) ~> addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    var cid = 0L
+    Get("/rest/category/get") ~> addCredentials(creds) ~> route ~> check:
+      cid = responseAs[Category].children.head.children.head.id.toLong
+    Post(
+      "/rest/category/modify",
+      HttpEntity(ContentTypes.`application/json`, s"""{"id":${cid},"parentId":""}""")
+    ) ~> addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    Get("/rest/category/get") ~> addCredentials(creds) ~> route ~> check:
+      val t = responseAs[Category]
+      t.children.map(_.name).toSet shouldBe Set("R", "Nested")
+
+  test("category modify rejects parent equal to self"):
+    val (route, _) = routeWithDs("press_cat_modify_self")
+    Post(
+      "/rest/user/initialSetup",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"suser","password":"secret12","email":"a@b.c"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    val creds = BasicHttpCredentials("suser", "secret12")
+    Post("/rest/category/add", HttpEntity(ContentTypes.`application/json`, """{"name":"Solo"}""")) ~>
+      addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    var id = 0L
+    Get("/rest/category/get") ~> addCredentials(creds) ~> route ~> check:
+      id = responseAs[Category].children.head.id.toLong
+    Post(
+      "/rest/category/modify",
+      HttpEntity(ContentTypes.`application/json`, s"""{"id":${id},"parentId":"${id}"}""")
+    ) ~> addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.BadRequest
+      responseAs[ApiError].code shouldBe Some("BAD_REQUEST")
+
+  test("category modify rejects move under descendant"):
+    val (route, _) = routeWithDs("press_cat_modify_cycle")
+    Post(
+      "/rest/user/initialSetup",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"cuser2","password":"secret12","email":"a@b.c"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    val creds = BasicHttpCredentials("cuser2", "secret12")
+    var catA = 0L
+    var catB = 0L
+    Post("/rest/category/add", HttpEntity(ContentTypes.`application/json`, """{"name":"A"}""")) ~>
+      addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      catA = responseAs[Long]
+    Post(
+      "/rest/category/add",
+      HttpEntity(ContentTypes.`application/json`, s"""{"name":"B","parentId":"${catA}"}""")
+    ) ~> addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      catB = responseAs[Long]
+    Post(
+      "/rest/category/modify",
+      HttpEntity(ContentTypes.`application/json`, s"""{"id":${catA},"parentId":"${catB}"}""")
+    ) ~> addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.BadRequest
+      responseAs[ApiError].code shouldBe Some("BAD_REQUEST")
+
+  test("category modify returns 404 for unknown id"):
+    val (route, _) = routeWithDs("press_cat_modify_404")
+    Post(
+      "/rest/user/initialSetup",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"nfuser","password":"secret12","email":"a@b.c"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    Post(
+      "/rest/category/modify",
+      HttpEntity(ContentTypes.`application/json`, """{"id":99999,"name":"Nope"}""")
+    ) ~> addCredentials(BasicHttpCredentials("nfuser", "secret12")) ~> route ~> check:
+      status shouldBe StatusCodes.NotFound
+
+  test("category delete removes empty folder"):
+    val (route, _) = routeWithDs("press_cat_delete_empty")
+    Post(
+      "/rest/user/initialSetup",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"duser","password":"secret12","email":"a@b.c"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    val creds = BasicHttpCredentials("duser", "secret12")
+    Post("/rest/category/add", HttpEntity(ContentTypes.`application/json`, """{"name":"Gone"}""")) ~>
+      addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    var id = 0L
+    Get("/rest/category/get") ~> addCredentials(creds) ~> route ~> check:
+      id = responseAs[Category].children.head.id.toLong
+    Post(
+      "/rest/category/delete",
+      HttpEntity(ContentTypes.`application/json`, s"""{"id":${id}}""")
+    ) ~> addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    Get("/rest/category/get") ~> addCredentials(creds) ~> route ~> check:
+      responseAs[Category].children shouldBe empty
+
+  test("category delete clears subscription category_id"):
+    val (route, ds) = routeWithDs("press_cat_delete_sub")
+    Post(
+      "/rest/user/initialSetup",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"dsuser","password":"secret12","email":"a@b.c"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    val creds = BasicHttpCredentials("dsuser", "secret12")
+    var withSubCatId = 0L
+    Post("/rest/category/add", HttpEntity(ContentTypes.`application/json`, """{"name":"WithSub"}""")) ~>
+      addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      withSubCatId = responseAs[Long]
+    insertFeedSubscriptionInCategory(ds, 1L, withSubCatId)
+    Post(
+      "/rest/category/delete",
+      HttpEntity(ContentTypes.`application/json`, s"""{"id":${withSubCatId}}""")
+    ) ~> addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    Get("/rest/category/get") ~> addCredentials(creds) ~> route ~> check:
+      val t = responseAs[Category]
+      t.children shouldBe empty
+      t.feeds should have length 1
+      t.feeds.head.categoryId shouldBe None
+
+  test("category delete detaches child folders to root"):
+    val (route, _) = routeWithDs("press_cat_delete_detach")
+    Post(
+      "/rest/user/initialSetup",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"detuser","password":"secret12","email":"a@b.c"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    val creds = BasicHttpCredentials("detuser", "secret12")
+    var detachParentId = 0L
+    Post("/rest/category/add", HttpEntity(ContentTypes.`application/json`, """{"name":"P"}""")) ~>
+      addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      detachParentId = responseAs[Long]
+    Post(
+      "/rest/category/add",
+      HttpEntity(ContentTypes.`application/json`, s"""{"name":"C","parentId":"${detachParentId}"}""")
+    ) ~> addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    Post(
+      "/rest/category/delete",
+      HttpEntity(ContentTypes.`application/json`, s"""{"id":${detachParentId}}""")
+    ) ~> addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    Get("/rest/category/get") ~> addCredentials(creds) ~> route ~> check:
+      val t = responseAs[Category]
+      t.children should have length 1
+      t.children.head.name shouldBe "C"
+
+  test("category delete returns 404 for unknown id"):
+    val (route, _) = routeWithDs("press_cat_delete_404")
+    Post(
+      "/rest/user/initialSetup",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"del404","password":"secret12","email":"a@b.c"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    Post(
+      "/rest/category/delete",
+      HttpEntity(ContentTypes.`application/json`, """{"id":99999}""")
+    ) ~> addCredentials(BasicHttpCredentials("del404", "secret12")) ~> route ~> check:
+      status shouldBe StatusCodes.NotFound

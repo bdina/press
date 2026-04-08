@@ -55,6 +55,54 @@ object CategoryTreeParse:
           case _ => List(("", "Uncategorized"))
       case _ => List(("", "Uncategorized"))
 
+  def categorySubtreeIdSet(v: Value, rootCategoryId: String): Set[String] =
+    if rootCategoryId.isEmpty then Set.empty
+    else
+      findCategoryNodeById(v, rootCategoryId) match
+        case Some(o) => collectCategoryIdsUnder(o)
+        case None => Set.empty
+
+  def parentPickerOptions(v: Value, excludeIds: Set[String]): List[(String, String)] =
+    categoryFolderOptions(v).filter((id, _) => id.isEmpty || !excludeIds.contains(id))
+
+  def categoryParentIdForFolder(v: Value, folderId: String): String =
+    findCategoryNodeById(v, folderId) match
+      case Some(o) =>
+        o.obj.get("parentId") match
+          case Some(Str(s)) if s.nonEmpty => s
+          case _ => ""
+      case None => ""
+
+  private def findCategoryNodeById(v: Value, id: String): Option[Obj] =
+    def walk(o: Obj): Option[Obj] =
+      nodeIdStr(o).filter(_ == id) match
+        case Some(_) => Some(o)
+        case None =>
+          o.obj.get("children") match
+            case Some(a: Arr) =>
+              a.value.toList.view.collect { case c: Obj => c }.flatMap(walk).headOption
+            case _ => None
+    v match
+      case o: Obj =>
+        o.obj.get("children") match
+          case Some(a: Arr) =>
+            a.value.toList.view.collect { case c: Obj => c }.flatMap(walk).headOption
+          case _ => None
+      case _ => None
+
+  private def collectCategoryIdsUnder(o: Obj): Set[String] =
+    val self = nodeIdStr(o).toSet
+    val below = o.obj.get("children") match
+      case Some(a: Arr) =>
+        a.value.toList.collect { case c: Obj => collectCategoryIdsUnder(c) }.foldLeft(Set.empty[String])(_ ++ _)
+      case _ => Set.empty
+    self ++ below
+
+  private def nodeIdStr(o: Obj): Option[String] =
+    o.obj.get("id") match
+      case Some(Str(s)) if s.nonEmpty && s != "all" => Some(s)
+      case _ => None
+
   private def walkCategoryNode(o: Obj, prefix: String): List[(String, String)] =
     val id = o.obj.get("id").collect { case Str(s) => s }.filter(s => s.nonEmpty && s != "all")
     val name = o.obj.get("name").collect { case Str(s) => s }.getOrElse("")
