@@ -3,44 +3,109 @@ package press.backend.greader
 import press.backend.api.dto.ApiError
 
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
+import javax.sql.DataSource
+import scala.util.Using
 
-final class GReaderSessionStore(ttlMs: Long):
-  private final case class Sess(userId: Long, var actionToken: String, createdAt: Long):
-    def expired: Boolean =
-      System.currentTimeMillis - createdAt > ttlMs
-
-  private val byAuthKey = ConcurrentHashMap[String, Sess]()
+final class GReaderSessionStore(ds: DataSource, ttlMs: Long):
 
   def createSession(userId: Long, username: String): String =
     val secret = UUID.randomUUID().toString.replace("-", "")
     val key = s"${username.trim}${GReaderSessionStore.AuthKeyPartSeparator}$secret"
-    byAuthKey.put(key, Sess(userId, "", System.currentTimeMillis))
-    key
+    val now = System.currentTimeMillis
+    Using.resource(ds.getConnection): c =>
+      c.setAutoCommit(false)
+      try
+        Using.resource(
+          c.prepareStatement(
+            "DELETE FROM greader_session WHERE user_id = ? AND ? - created_at > ?"
+          )
+        ): st =>
+          st.setLong(1, userId)
+          st.setLong(2, now)
+          st.setLong(3, ttlMs)
+          (st.executeUpdate(): Unit)
+        Using.resource(
+          c.prepareStatement(
+            "INSERT INTO greader_session (auth_key, user_id, created_at, action_token) VALUES (?,?,?,NULL)"
+          )
+        ): st =>
+          st.setString(1, key)
+          st.setLong(2, userId)
+          st.setLong(3, now)
+          (st.executeUpdate(): Unit)
+        c.commit()
+        key
+      catch
+        case e: Exception =>
+          c.rollback()
+          throw e
 
-  def userIdForAuth(headerValue: String): Option[Long] =
+  def userIdForAuth(headerValue: String): Option[(Long, String)] =
     val v0 = headerValue.trim
     val v =
       val low = v0.toLowerCase
       val p = "googlelogin auth="
       if low.startsWith(p) then v0.substring(p.length).trim
       else v0
-    def lookup(key: String): Option[Long] =
-      Option(byAuthKey.get(key)).filter(!_.expired).map(_.userId)
-    lookup(v).orElse:
-      if v.contains('/') && !v.contains('|') then lookup(v.replace('/', '|'))
+    def lookupKey(lookup: String): Option[(Long, String)] =
+      Using.resource(ds.getConnection): c =>
+        Using.resource(
+          c.prepareStatement("SELECT user_id, created_at, auth_key FROM greader_session WHERE auth_key = ?")
+        ): st =>
+          st.setString(1, lookup)
+          Using.resource(st.executeQuery()): rs =>
+            if !rs.next() then None
+            else
+              val uid = rs.getLong(1)
+              val created = rs.getLong(2)
+              val canonicalKey = rs.getString(3)
+              val now = System.currentTimeMillis
+              if now - created > ttlMs then
+                Using.resource(c.prepareStatement("DELETE FROM greader_session WHERE auth_key = ?")): del =>
+                  del.setString(1, canonicalKey)
+                  (del.executeUpdate(): Unit)
+                None
+              else Some((uid, canonicalKey))
+    lookupKey(v).orElse:
+      if v.contains('/') && !v.contains('|') then lookupKey(v.replace('/', '|'))
       else None
 
   def mintActionToken(authKey: String): Option[String] =
-    Option(byAuthKey.get(authKey)).filter(!_.expired) match
-      case None => None
-      case Some(s) =>
-        val t = UUID.randomUUID().toString.replace("-", "") + "ZZZZZZZZZZZZZZZZZ"
-        s.actionToken = t
-        Some(t)
+    Using.resource(ds.getConnection): c =>
+      Using.resource(
+        c.prepareStatement("SELECT created_at FROM greader_session WHERE auth_key = ?")
+      ): st =>
+        st.setString(1, authKey)
+        Using.resource(st.executeQuery()): rs =>
+          if !rs.next() then None
+          else
+            val created = rs.getLong(1)
+            if System.currentTimeMillis - created > ttlMs then None
+            else
+              val t = UUID.randomUUID().toString.replace("-", "") + "ZZZZZZZZZZZZZZZZZ"
+              Using.resource(
+                c.prepareStatement("UPDATE greader_session SET action_token = ? WHERE auth_key = ?")
+              ): up =>
+                up.setString(1, t)
+                up.setString(2, authKey)
+                (up.executeUpdate(): Unit)
+              Some(t)
 
   def validActionToken(authKey: String, t: String): Boolean =
-    t.nonEmpty && Option(byAuthKey.get(authKey)).filter(!_.expired).exists(_.actionToken == t)
+    if t.isEmpty then false
+    else
+      Using.resource(ds.getConnection): c =>
+        Using.resource(
+          c.prepareStatement("SELECT action_token, created_at FROM greader_session WHERE auth_key = ?")
+        ): st =>
+          st.setString(1, authKey)
+          Using.resource(st.executeQuery()): rs =>
+            if !rs.next() then false
+            else
+              val at = Option(rs.getString(1)).getOrElse("")
+              val created = rs.getLong(2)
+              val expired = System.currentTimeMillis - created > ttlMs
+              !expired && at == t
 
 object GReaderSessionStore:
   val AuthKeyPartSeparator: Char = '|'
@@ -56,4 +121,4 @@ object GReaderSessionStore:
       )
     else Right(())
 
-  def create(): GReaderSessionStore = new GReaderSessionStore(defaultTtlMs)
+  def create(ds: DataSource): GReaderSessionStore = new GReaderSessionStore(ds, defaultTtlMs)

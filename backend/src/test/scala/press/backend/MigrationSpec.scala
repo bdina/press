@@ -173,3 +173,24 @@ final class MigrationSpec extends AnyFunSuite:
         assert(rs2.next())
         assert(rs2.getString(1) == "2")
       finally st2.close()
+
+  test("V007 adds greader_session table"):
+    val cfg = testConfig("jdbc:h2:mem:press_migration_i;DB_CLOSE_DELAY=-1")
+    val ds = DataSourceBuilder.build(cfg)
+    SchemaMigrationRunner.run(ds)
+    Using.resource(ds.getConnection): c =>
+      val st = c.createStatement()
+      try
+        val rs = st.executeQuery("SELECT version FROM press_schema_version WHERE version = 7")
+        assert(rs.next())
+        assert(rs.getInt(1) == 7)
+      finally st.close()
+      val st2 = c.createStatement()
+      try
+        val rs2 = st2.executeQuery(
+          """SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES
+            |WHERE TABLE_SCHEMA = 'PUBLIC' AND UPPER(TABLE_NAME) = 'GREADER_SESSION'""".stripMargin
+        )
+        assert(rs2.next())
+        assert(rs2.getLong(1) == 1L)
+      finally st2.close()

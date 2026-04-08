@@ -53,17 +53,18 @@ object GReaderRoutes:
     pairs.collect { case ("i", v) => v }
 
   private def withGReaderUser(sessions: GReaderSessionStore): Directive1[(Long, String)] =
-    optionalHeaderValueByName("Authorization").flatMap:
-      case None =>
-        log.warn("greaderAuthFailure reason={}", "missing_authorization")
-        reject(AuthenticationFailedRejection(CredentialsMissing, HttpChallenges.basic("greader")))
-      case Some(h) =>
-        val key = googleAuthKey(h)
-        sessions.userIdForAuth(key) match
-          case None =>
-            log.warn("greaderAuthFailure reason={}", "session_not_found")
-            reject(AuthenticationFailedRejection(CredentialsRejected, HttpChallenges.basic("greader")))
-          case Some(uid) => provide((uid, key))
+    (extractRequest & optionalHeaderValueByName("Authorization")).tflatMap: (req, optHeader) =>
+      optHeader match
+        case None =>
+          log.warn("greaderAuthFailure reason={}", "missing_authorization")
+          reject(AuthenticationFailedRejection(CredentialsMissing, HttpChallenges.basic("greader")))
+        case Some(h) =>
+          val key = googleAuthKey(h)
+          sessions.userIdForAuth(key) match
+            case None =>
+              log.info("greaderAuthFailure reason={} path={}", "session_not_found", req.uri.path.toString)
+              reject(AuthenticationFailedRejection(CredentialsRejected, HttpChallenges.basic("greader")))
+            case Some((uid, authKey)) => provide((uid, authKey))
 
   def build(ds: DataSource, sessions: GReaderSessionStore)(using ExecutionContext): Route =
     pathPrefix("api"):

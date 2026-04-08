@@ -59,7 +59,7 @@ object PressRoutes:
 
   def build(ds: DataSource, cfg: AppConfig)(using ExecutionContext, Materializer): Route =
     import JsonFormats.given
-    val greaderSessions = GReaderSessionStore.create()
+    val greaderSessions = GReaderSessionStore.create(ds)
     val authRejectionHandler =
       RejectionHandler
         .newBuilder()
