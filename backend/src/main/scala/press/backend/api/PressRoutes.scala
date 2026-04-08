@@ -67,8 +67,9 @@ object PressRoutes:
             )
         .result()
         .withFallback(RejectionHandler.default)
-    handleRejections(authRejectionHandler):
-      concat(
+    RequestLoggingDirectives.withRequestMdcAndAccessLog(cfg):
+      handleRejections(authRejectionHandler):
+        concat(
       pathPrefix("assets"):
         get:
           getFromResourceDirectory("public/assets"),

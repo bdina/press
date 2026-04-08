@@ -6,6 +6,7 @@ import org.apache.pekko.stream.Materializer
 import org.apache.pekko.stream.ThrottleMode
 import org.apache.pekko.stream.scaladsl.Sink
 import org.apache.pekko.stream.scaladsl.Source
+import org.slf4j.LoggerFactory
 import press.backend.config.AppConfig
 import press.backend.repository.jdbc.JdbcFeedRepository
 import press.backend.repository.jdbc.SubscribedFeedRow
@@ -19,8 +20,11 @@ import scala.concurrent.duration.Duration
 import scala.util.Using
 import java.net.URI
 import java.time.Instant
+import java.util.concurrent.atomic.AtomicInteger
 
 object FeedRefreshScheduler:
+  private val log = LoggerFactory.getLogger(getClass.getName.stripSuffix("$"))
+
   def start(ds: DataSource, cfg: AppConfig)(using system: ActorSystem): Option[Cancellable] =
     if !cfg.refresh.enabled then None
     else
@@ -57,7 +61,13 @@ object FeedRefreshScheduler:
         val dueAt = t.plusMillis(gapMs)
         !dueAt.isAfter(now)
 
+  private def urlForLog(url: String): String =
+    val t = url.trim
+    if t.length <= 96 then t
+    else t.take(93) + "..."
+
   private def runTick(ds: DataSource, cfg: AppConfig)(using ExecutionContext, Materializer): Unit =
+    val tickStartNs = System.nanoTime()
     val now = Instant.now()
     val due =
       Using.resource(ds.getConnection): c =>
@@ -65,15 +75,36 @@ object FeedRefreshScheduler:
           .listSubscribedFeeds(c)
           .filter(row => feedIsDue(row, now, cfg))
           .toList
-    if due.isEmpty then ()
+    if due.isEmpty then log.debug("feedRefreshTick dueCount=0")
     else
       val r = cfg.refresh
+      val okCount = AtomicInteger(0)
+      val failedCount = AtomicInteger(0)
       val done =
         Source(due)
           .groupBy(maxSubstreams = 256, row => hostKey(row.rssUrl))
           .throttle(1, r.perHostMinInterval, 1, ThrottleMode.shaping)
           .mapAsyncUnordered(r.parallelism): row =>
-            Future(blocking(FeedService.refreshSingleFeed(ds, row.id, row.rssUrl)))
+            Future:
+              blocking:
+                val success = FeedService.refreshSingleFeed(ds, row.id, row.rssUrl)
+                if success then okCount.incrementAndGet()
+                else
+                  failedCount.incrementAndGet()
+                  log.warn(
+                    "scheduledFeedRefresh failed feedId={} hostKey={} rssUrl={}",
+                    java.lang.Long.valueOf(row.id),
+                    hostKey(row.rssUrl),
+                    urlForLog(row.rssUrl)
+                  )
           .mergeSubstreams
           .runWith(Sink.ignore)
       (Await.result(done, Duration.Inf): Unit)
+      val durationMs = (System.nanoTime() - tickStartNs) / 1_000_000L
+      log.info(
+        "feedRefreshTick dueCount={} ok={} failed={} durationMs={}",
+        java.lang.Integer.valueOf(due.size),
+        java.lang.Integer.valueOf(okCount.get()),
+        java.lang.Integer.valueOf(failedCount.get()),
+        java.lang.Long.valueOf(durationMs)
+      )

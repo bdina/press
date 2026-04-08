@@ -1,0 +1,26 @@
+<configuration>
+  <property name="PRESS_ROOT_LOG_LEVEL" value="${PRESS_ROOT_LOG_LEVEL:-INFO}"/>
+  <property name="PRESS_LOG_DIR" value="${PRESS_LOG_DIR:-logs}"/>
+  <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder>
+      <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level [%X{requestId:-}] %logger{36} - %msg%n</pattern>
+    </encoder>
+  </appender>
+  <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+    <file>${PRESS_LOG_DIR}/press.log</file>
+    <rollingPolicy class="ch.qos.logback.core.rolling.TimeBasedRollingPolicy">
+      <fileNamePattern>${PRESS_LOG_DIR}/press.%d{yyyy-MM-dd}.log.gz</fileNamePattern>
+      <maxHistory>14</maxHistory>
+    </rollingPolicy>
+    <encoder>
+      <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level [%X{requestId:-}] %logger{36} - %msg%n</pattern>
+    </encoder>
+  </appender>
+  <logger name="press.backend" level="${PRESS_ROOT_LOG_LEVEL}"/>
+  <logger name="org.apache.pekko" level="WARN"/>
+  <logger name="com.zaxxer.hikari" level="WARN"/>
+  <root level="${PRESS_ROOT_LOG_LEVEL}">
+    <appender-ref ref="STDOUT"/>
+    <appender-ref ref="FILE"/>
+  </root>
+</configuration>

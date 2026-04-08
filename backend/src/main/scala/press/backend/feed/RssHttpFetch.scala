@@ -7,10 +7,17 @@ import java.net.http.HttpResponse
 import java.nio.charset.StandardCharsets
 import java.time.Duration
 import java.util.Locale
+import org.slf4j.LoggerFactory
 import scala.jdk.OptionConverters.*
 
 object RssHttpFetch:
+  private val log = LoggerFactory.getLogger(getClass.getName.stripSuffix("$"))
   val MaxRedirects: Int = 5
+
+  private def urlForLog(uri: URI): String =
+    val s = uri.toString
+    if s.length <= 96 then s
+    else s.take(93) + "..."
 
   private val client =
     HttpClient
@@ -54,11 +61,27 @@ object RssHttpFetch:
       if isRedirect(code) then followRedirect(resp, redirectsRemaining)
       else if code >= 200 && code < 300 then
         if responseAppearsHtml(resp) then
+          log.debug("rssFetch notRss status={} url={}", java.lang.Integer.valueOf(code), urlForLog(uri))
           Left("response appears to be HTML, not an RSS or Atom feed")
-        else Right(resp.body())
-      else Left(s"HTTP request failed with status $code")
+        else
+          val body = resp.body()
+          log.debug(
+            "rssFetch ok status={} bytes={} url={}",
+            java.lang.Integer.valueOf(code),
+            java.lang.Integer.valueOf(body.length),
+            urlForLog(uri)
+          )
+          Right(body)
+      else
+        log.debug("rssFetch httpError status={} url={}", java.lang.Integer.valueOf(code), urlForLog(uri))
+        Left(s"HTTP request failed with status $code")
     catch
       case e: Exception =>
+        log.warn(
+          "rssFetch exception url={} message={}",
+          urlForLog(uri),
+          Option(e.getMessage).filter(_.nonEmpty).getOrElse(e.getClass.getSimpleName)
+        )
         Left(Option(e.getMessage).filter(_.nonEmpty).getOrElse("feed fetch failed"))
 
   private def isRedirect(code: Int): Boolean =

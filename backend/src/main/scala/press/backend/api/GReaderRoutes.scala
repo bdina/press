@@ -13,11 +13,14 @@ import org.apache.pekko.http.scaladsl.model.headers.HttpChallenges
 import press.backend.greader.GReaderService
 import press.backend.greader.GReaderSessionStore
 import javax.sql.DataSource
+import org.slf4j.LoggerFactory
 import scala.concurrent.ExecutionContext
 import scala.concurrent.Future
 import scala.concurrent.blocking
 
 object GReaderRoutes:
+  private val log = LoggerFactory.getLogger(getClass.getName.stripSuffix("$"))
+
   private def googleAuthKey(headerValue: String): String =
     val t = headerValue.trim
     val low = t.toLowerCase
@@ -52,11 +55,13 @@ object GReaderRoutes:
   private def withGReaderUser(sessions: GReaderSessionStore): Directive1[(Long, String)] =
     optionalHeaderValueByName("Authorization").flatMap:
       case None =>
+        log.warn("greaderAuthFailure reason={}", "missing_authorization")
         reject(AuthenticationFailedRejection(CredentialsMissing, HttpChallenges.basic("greader")))
       case Some(h) =>
         val key = googleAuthKey(h)
         sessions.userIdForAuth(key) match
           case None =>
+            log.warn("greaderAuthFailure reason={}", "session_not_found")
             reject(AuthenticationFailedRejection(CredentialsRejected, HttpChallenges.basic("greader")))
           case Some(uid) => provide((uid, key))
 

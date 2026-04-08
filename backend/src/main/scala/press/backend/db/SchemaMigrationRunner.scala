@@ -4,9 +4,12 @@ import java.io.InputStreamReader
 import java.nio.charset.StandardCharsets
 import javax.sql.DataSource
 import org.h2.tools.RunScript
+import org.slf4j.LoggerFactory
 import scala.util.Using
 
 object SchemaMigrationRunner:
+  private val log = LoggerFactory.getLogger(getClass.getName.stripSuffix("$"))
+
   def run(ds: DataSource): Unit =
     Using.resource(ds.getConnection): c =>
       c.setAutoCommit(false)
@@ -23,6 +26,7 @@ object SchemaMigrationRunner:
       catch
         case e: Exception =>
           c.rollback()
+          log.error("database migration failed", e)
           throw e
 
   private def applyV002IfNeeded(c: java.sql.Connection): Unit =
@@ -59,6 +63,7 @@ object SchemaMigrationRunner:
     val stream = Option(getClass.getResourceAsStream(classpath))
       .getOrElse(throw new IllegalStateException(s"missing classpath $classpath"))
     Using.resource(stream): s =>
+      log.info("applying database migration script={}", classpath)
       Option(RunScript.execute(c, new InputStreamReader(s, StandardCharsets.UTF_8))) match
         case Some(rs) =>
           try ()

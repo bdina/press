@@ -13,9 +13,11 @@ import press.backend.repository.jdbc.JdbcFeedSubscriptionRepository
 import press.backend.repository.jdbc.JdbcFeedSubscriptionRepository.SubscriptionRow
 import java.time.Instant
 import javax.sql.DataSource
+import org.slf4j.LoggerFactory
 import scala.util.Using
 
 object FeedService:
+  private val log = LoggerFactory.getLogger(getClass.getName.stripSuffix("$"))
   private val MaxLimit = 1000
 
   def fetchInfo(req: FeedInfoRequest): Either[ApiError, FeedInfo] =
@@ -176,17 +178,19 @@ object FeedService:
           )
           Right(RssXmlBuilder.build(sub.title, Some(sub.rssUrl), rows))
 
-  def refreshSingleFeed(ds: DataSource, feedId: Long, rssUrl: String): Unit =
+  def refreshSingleFeed(ds: DataSource, feedId: Long, rssUrl: String): Boolean =
     RssHttpFetch.fetch(rssUrl) match
       case Left(msg) =>
         Using.resource(ds.getConnection): c =>
           JdbcFeedRepository.recordFetchFailure(c, feedId, msg)
+        false
       case Right(bytes) =>
         val fetchedAt = Instant.now()
         RssParser.parse(bytes, fetchedAt) match
           case Left(msg) =>
             Using.resource(ds.getConnection): c =>
               JdbcFeedRepository.recordFetchFailure(c, feedId, msg)
+            false
           case Right((ft, fl, items)) =>
             Using.resource(ds.getConnection): c =>
               c.setAutoCommit(false)
@@ -194,16 +198,18 @@ object FeedService:
                 JdbcFeedRepository.updateAfterSuccessfulFetch(c, feedId, ft, fl, fetchedAt)
                 JdbcFeedEntryRepository.upsertFeedItems(c, feedId, items)
                 c.commit()
+                true
               catch
                 case e: Exception =>
                   c.rollback()
+                  log.error("refreshSingleFeed database error feedId={}", java.lang.Long.valueOf(feedId), e)
                   throw e
 
   def refreshAll(ds: DataSource, auth: AuthUser): Either[ApiError, Unit] =
     val subs =
       Using.resource(ds.getConnection)(c => JdbcFeedSubscriptionRepository.listByUser(c, auth.userId))
     subs.foreach: sub =>
-      refreshSingleFeed(ds, sub.feedId, sub.rssUrl)
+      val _ = refreshSingleFeed(ds, sub.feedId, sub.rssUrl)
     Right(())
 
   def refreshOne(ds: DataSource, auth: AuthUser, subscriptionId: Long): Either[ApiError, Unit] =
@@ -211,7 +217,7 @@ object FeedService:
       JdbcFeedSubscriptionRepository.findByIdForUser(c, auth.userId, subscriptionId) match
         case None => Left(ApiError("subscription not found", Some("NOT_FOUND")))
         case Some(sub) =>
-          refreshSingleFeed(ds, sub.feedId, sub.rssUrl)
+          val _ = refreshSingleFeed(ds, sub.feedId, sub.rssUrl)
           Right(())
 
   def markFeed(ds: DataSource, auth: AuthUser, req: MarkRequest): Either[ApiError, Unit] =

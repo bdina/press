@@ -12,20 +12,26 @@ import org.apache.pekko.http.scaladsl.server.directives.HeaderDirectives.optiona
 import press.backend.repository.jdbc.JdbcUserRepository
 import press.backend.security.Passwords
 import javax.sql.DataSource
+import org.slf4j.LoggerFactory
 import scala.concurrent.Future
 import scala.concurrent.blocking
 import scala.util.Using
 
 object AuthDirectives:
+  private val log = LoggerFactory.getLogger(getClass.getName.stripSuffix("$"))
+
   def authenticatePress(ds: DataSource): Directive1[AuthUser] =
     (extractExecutionContext & optionalHeaderValueByName("X-Press-Api-Key")).tflatMap {
       case (ec, Some(raw)) =>
         val k = raw.trim
-        if k.isEmpty then reject(AuthenticationFailedRejection(CredentialsRejected, HttpChallenges.basic("press")))
+        if k.isEmpty then
+          log.warn("authFailure reason={}", "empty_api_key")
+          reject(AuthenticationFailedRejection(CredentialsRejected, HttpChallenges.basic("press")))
         else
           onSuccess(Future(blocking(apiKeyAuth(ds, k)))(using ec)).flatMap:
             case Some(u) => provide(u)
             case None =>
+              log.warn("authFailure reason={}", "invalid_api_key")
               reject(AuthenticationFailedRejection(CredentialsRejected, HttpChallenges.basic("press")))
       case (ec, None) =>
         extractCredentials.flatMap:
@@ -33,8 +39,10 @@ object AuthDirectives:
             onSuccess(Future(blocking(basicAuth(ds, username, password)))(using ec)).flatMap:
               case Some(u) => provide(u)
               case None =>
+                log.warn("authFailure reason={}", "invalid_basic_credentials")
                 reject(AuthenticationFailedRejection(CredentialsRejected, HttpChallenges.basic("press")))
           case _ =>
+            log.warn("authFailure reason={}", "missing_credentials")
             reject(AuthenticationFailedRejection(CredentialsMissing, HttpChallenges.basic("press")))
     }
 

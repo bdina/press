@@ -12,7 +12,7 @@ dependencies {
   implementation project(':shared')
   implementation "org.scala-lang:scala3-library_${scalaMaj}:${scalaVer}"
   implementation "org.scala-lang:scala3-compiler_${scalaMaj}:${scalaVer}"
-  implementation 'org.slf4j:slf4j-simple:2.0.17'
+  implementation 'ch.qos.logback:logback-classic:1.5.16'
   implementation "org.apache.pekko:pekko-actor_${scalaMaj}:${pekkoCore}"
   implementation "org.apache.pekko:pekko-stream_${scalaMaj}:${pekkoCore}"
   implementation "org.apache.pekko:pekko-http_${scalaMaj}:${pekkoHttp}"

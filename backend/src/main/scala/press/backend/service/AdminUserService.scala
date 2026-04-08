@@ -12,9 +12,11 @@ import press.backend.repository.jdbc.JdbcUserSettingsRepository
 import press.backend.security.Passwords
 import java.util.UUID
 import javax.sql.DataSource
+import org.slf4j.LoggerFactory
 import scala.util.Using
 
 object AdminUserService:
+  private val log = LoggerFactory.getLogger(getClass.getName.stripSuffix("$"))
   def save(
     ds: DataSource,
     cfg: AppConfig,
@@ -119,6 +121,13 @@ object AdminUserService:
                 Left(e)
               case Right(id) =>
                 c.commit()
+                val action = if req.id.isEmpty then "user.create" else "user.update"
+                log.info(
+                  "audit admin action={} actorUserId={} targetUserId={}",
+                  action,
+                  java.lang.Long.valueOf(auth.userId),
+                  java.lang.Long.valueOf(id)
+                )
                 Right(id)
           catch
             case e: Exception =>
@@ -137,7 +146,14 @@ object AdminUserService:
     if auth.userId == userId then Left(ApiError("cannot delete yourself", Some("FORBIDDEN_ROLE")))
     else
       Using.resource(ds.getConnection): c =>
-        if JdbcUserRepository.deletePressUser(c, userId) then Right(())
+        if JdbcUserRepository.deletePressUser(c, userId) then
+          log.info(
+            "audit admin action={} actorUserId={} targetUserId={}",
+            "user.delete",
+            java.lang.Long.valueOf(auth.userId),
+            java.lang.Long.valueOf(userId)
+          )
+          Right(())
         else Left(ApiError("user not found", Some("NOT_FOUND")))
 
   def metrics(ds: DataSource): AdminMetricsSnapshot =

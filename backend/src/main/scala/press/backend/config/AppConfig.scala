@@ -65,3 +65,12 @@ final class AppConfig(val raw: Config):
   val treeReloadIntervalMs: Long =
     if raw.hasPath("press.ui.tree-reload-interval-ms") then raw.getLong("press.ui.tree-reload-interval-ms")
     else 60000L
+
+  val loggingRequestEnabled: Boolean =
+    if raw.hasPath("press.logging.request.enabled") then raw.getBoolean("press.logging.request.enabled")
+    else true
+
+  val loggingRequestLogClientErrors: Boolean =
+    if raw.hasPath("press.logging.request.log-client-errors") then
+      raw.getBoolean("press.logging.request.log-client-errors")
+    else false
