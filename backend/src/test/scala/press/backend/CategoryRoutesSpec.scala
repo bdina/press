@@ -188,3 +188,42 @@ final class CategoryRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest
       addCredentials(BasicHttpCredentials("u3", "secret12")) ~> route ~> check:
       status shouldBe StatusCodes.OK
       responseAs[Entries].entries should not be empty
+
+  test("category collapse round-trip via GET tree"):
+    val (route, _) = routeWithDs("press_cat_routes_collapse")
+    Post(
+      "/rest/user/initialSetup",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"cuser","password":"secret12","email":"a@b.c"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    val creds = BasicHttpCredentials("cuser", "secret12")
+    Post(
+      "/rest/category/add",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"Collapsible"}""")
+    ) ~> addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      responseAs[Long] should be > 0L
+    var folderId = 0L
+    Get("/rest/category/get") ~> addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      val t = responseAs[Category]
+      t.children should have length 1
+      t.children.head.expanded shouldBe true
+      folderId = t.children.head.id.toLong
+    Post(
+      "/rest/category/collapse",
+      HttpEntity(ContentTypes.`application/json`, s"""{"id":$folderId,"collapse":true}""")
+    ) ~> addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    Get("/rest/category/get") ~> addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      val t2 = responseAs[Category]
+      t2.children.head.expanded shouldBe false
+    Post(
+      "/rest/category/collapse",
+      HttpEntity(ContentTypes.`application/json`, s"""{"id":$folderId,"collapse":false}""")
+    ) ~> addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    Get("/rest/category/get") ~> addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      responseAs[Category].children.head.expanded shouldBe true

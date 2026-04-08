@@ -1,6 +1,7 @@
 package press.frontend.pages
 
 import japgolly.scalajs.react.Reusability
+import japgolly.scalajs.react.ReactMouseEventFrom
 import japgolly.scalajs.react.callback.Callback
 import japgolly.scalajs.react.component.ScalaFn
 import japgolly.scalajs.react.vdom.html_<^.*
@@ -37,8 +38,6 @@ object ReaderPage:
       showSiteIframe: Boolean,
       shortcutsHelpOpen: Boolean
   )
-
-  private final case class FeedRow(id: Long, label: String, unread: Int, feedUrl: String)
 
   private object ReaderSearchDebounce:
     var handle: Option[Int] = None
@@ -100,13 +99,6 @@ object ReaderPage:
       val u = new dom.URL(feedUrl)
       s"${u.protocol}//${u.host}/favicon.ico"
     .toOption.filter(_.nonEmpty)
-
-  private def parseFeedRows(v: Value, filter: String): List[FeedRow] =
-    val q = filter.trim.toLowerCase
-    CategoryTreeParse
-      .feedsFromTree(v)
-      .map(fr => FeedRow(fr.id, fr.title, fr.unread, fr.feedUrl))
-      .filter(r => q.isEmpty || r.label.toLowerCase.contains(q))
 
   private def clearDwellTimer(h: Option[Int]): Unit =
     h.foreach(dom.window.clearTimeout)
@@ -715,7 +707,10 @@ object ReaderPage:
             dom.document.addEventListener("mousemove", moveHandler)
             dom.document.addEventListener("mouseup", upHandler)
           }
-        val feedRows = treeJv.map(v => parseFeedRows(v, subscriptionSearch)).getOrElse(Nil)
+        val (rootFeeds, topCategories) =
+          treeJv.fold((Nil: List[CategoryTreeParse.FeedRow], Nil: List[CategoryTreeParse.SubscriptionPaneCategory]))(
+            v => CategoryTreeParse.subscriptionPaneLayout(v, subscriptionSearch)
+          )
         val entryCount =
           entriesJv.flatMap(jv => jv.obj.get("entries").collect { case a: Arr => a.value.length }).getOrElse(0)
         val hasMoreEntries = entryCount >= entriesLimit && entryCount > 0
@@ -725,6 +720,107 @@ object ReaderPage:
             ctx.hook20.setState.value(c.copy(subscriptionCollapsed = false)).runNow()
             persistCollapsed(false).runNow()
           }
+        def postCategoryCollapse(categoryId: Long, serverExpanded: Boolean): Callback =
+          Callback {
+            creds match
+              case None => ()
+              case Some(c) =>
+                val body = Obj("id" -> Num(categoryId.toDouble), "collapse" -> Bool(serverExpanded))
+                ApiClient.postJson("/rest/category/collapse", body, Some(c)).onComplete:
+                  case Success(Right(_)) => refreshTree.runNow()
+                  case Success(Left(msg)) =>
+                    if ApiClient.isHttpUnauthorized(msg) then props.onLogout.runNow()
+                    else ctx.hook5.setState.value(Some(msg)).runNow()
+                  case Failure(_) => ()
+          }
+        def categoryHeaderClick(
+            categoryId: Long,
+            serverExpanded: Boolean
+        ): ReactMouseEventFrom[dom.html.Element] => Callback =
+          (e: ReactMouseEventFrom[dom.html.Element]) =>
+            Callback(e.stopPropagation()) >> postCategoryCollapse(categoryId, serverExpanded)
+        def feedRowVdom(fr: CategoryTreeParse.FeedRow, depthPx: Int) =
+          <.div(
+            ^.key := s"feed-${fr.id}",
+            ^.boxSizing := "border-box",
+            ^.textAlign := "left",
+            ^.margin := "0.1rem 0",
+            ^.padding := "0.25rem 0.35rem",
+            ^.paddingLeft := s"${depthPx}px",
+            ^.borderRadius := "4px",
+            ^.cursor := "pointer",
+            ^.display := "flex",
+            ^.alignItems := "center",
+            ^.justifyContent := "space-between",
+            ^.backgroundColor := (if selFeed.contains(fr.id) then "#f0f7ff" else "transparent"),
+            ^.onClick --> setSel(Some(fr.id)),
+            <.span(
+              ^.display := "flex",
+              ^.alignItems := "center",
+              ^.flex := "1",
+              ^.minWidth := "0",
+              ^.overflow := "hidden",
+              ^.whiteSpace := "nowrap",
+              ^.textOverflow := "ellipsis",
+              iconFromFeedUrl(fr.feedUrl).fold[TagMod](EmptyVdom): icon =>
+                <.img(
+                  ^.src := icon,
+                  ^.width := "14px",
+                  ^.height := "14px",
+                  ^.marginRight := "0.35rem"
+                ),
+              fr.title
+            ),
+            <.span(
+              ^.color := "#555",
+              ^.flexShrink := "0",
+              ^.marginLeft := "0.4rem",
+              fr.unread.toString
+            )
+          )
+        def categoryBlock(cat: CategoryTreeParse.SubscriptionPaneCategory, depth: Int): TagMod =
+          val headerPad = 4 + depth * 12
+          val feedPad = 10 + depth * 12
+          TagMod(
+            <.div(
+              ^.key := s"cat-${cat.id}",
+              ^.boxSizing := "border-box",
+              ^.display := "flex",
+              ^.alignItems := "center",
+              ^.justifyContent := "space-between",
+              ^.padding := "0.2rem 0.35rem",
+              ^.paddingLeft := s"${headerPad}px",
+              ^.cursor := "pointer",
+              ^.fontWeight := "600",
+              ^.fontSize := "0.85rem",
+              ^.onClick ==> categoryHeaderClick(cat.id, cat.serverExpanded),
+              <.span(
+                ^.marginRight := "0.35rem",
+                ^.flexShrink := "0",
+                (if cat.displayExpanded then "▼" else "▶")
+              ),
+              <.span(
+                ^.flex := "1",
+                ^.minWidth := "0",
+                ^.overflow := "hidden",
+                ^.whiteSpace := "nowrap",
+                ^.textOverflow := "ellipsis",
+                cat.name
+              ),
+              <.span(
+                ^.color := "#555",
+                ^.flexShrink := "0",
+                ^.marginLeft := "0.4rem",
+                cat.subtreeUnread.toString
+              )
+            ),
+            if cat.displayExpanded then
+              TagMod(
+                (cat.feeds.map(f => feedRowVdom(f, feedPad)) ++
+                  cat.children.map(c => categoryBlock(c, depth + 1)))*
+              )
+            else EmptyVdom
+          )
         <.div(
           ^.display := "flex",
           ^.height := "100%",
@@ -783,45 +879,7 @@ object ReaderPage:
               ^.overflowY := "auto",
               ^.overflowX := "hidden",
               TagMod(
-                feedRows.map: row =>
-                  <.div(
-                    ^.key := row.id.toString,
-                    ^.boxSizing := "border-box",
-                    ^.textAlign := "left",
-                    ^.margin := "0.1rem 0",
-                    ^.padding := "0.25rem 0.35rem",
-                    ^.borderRadius := "4px",
-                    ^.cursor := "pointer",
-                    ^.display := "flex",
-                    ^.alignItems := "center",
-                    ^.justifyContent := "space-between",
-                    ^.backgroundColor := (if selFeed.contains(row.id) then "#f0f7ff" else "transparent"),
-                    ^.onClick --> setSel(Some(row.id)),
-                    <.span(
-                      ^.display := "flex",
-                      ^.alignItems := "center",
-                    ^.flex := "1",
-                    ^.minWidth := "0",
-                    ^.overflow := "hidden",
-                    ^.whiteSpace := "nowrap",
-                    ^.textOverflow := "ellipsis",
-                      iconFromFeedUrl(row.feedUrl).fold[TagMod](EmptyVdom): icon =>
-                        <.img(
-                          ^.src := icon,
-                          ^.width := "14px",
-                          ^.height := "14px",
-                          ^.marginRight := "0.35rem"
-                        ),
-                      row.label
-                    ),
-                    <.span(
-                      ^.color := "#555",
-                      ^.flexShrink := "0",
-                      ^.marginLeft := "0.4rem",
-                      row.unread.toString
-                    )
-                  )
-                .toIndexedSeq*
+                (rootFeeds.map(f => feedRowVdom(f, 4)) ++ topCategories.map(c => categoryBlock(c, 0)))*
               )
             ),
             <.hr(),

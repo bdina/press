@@ -12,6 +12,31 @@ object CategoryTreeParse:
       filter: Option[String]
   )
 
+  final case class SubscriptionPaneCategory(
+      id: Long,
+      name: String,
+      serverExpanded: Boolean,
+      displayExpanded: Boolean,
+      feeds: List[FeedRow],
+      children: List[SubscriptionPaneCategory]
+  ):
+    def subtreeUnread: Int =
+      feeds.map(_.unread).sum + children.map(_.subtreeUnread).sum
+
+  def subscriptionPaneLayout(v: Value, search: String): (List[FeedRow], List[SubscriptionPaneCategory]) =
+    v match
+      case o: Obj =>
+        val q = search.trim.toLowerCase
+        val forceExpand = q.nonEmpty
+        val rootFeeds = filterFeedsForSearch(parseFeedsArray(o.obj.get("feeds")), q)
+        val top =
+          o.obj.get("children") match
+            case Some(a: Arr) =>
+              a.value.toList.flatMap(n => buildSubscriptionPaneCategory(n.obj, q, forceExpand))
+            case _ => Nil
+        (rootFeeds, top)
+      case _ => (Nil, Nil)
+
   def feedsFromTree(v: Value): List[FeedRow] =
     v match
       case o: Obj => feedsUnderNode(o)
@@ -63,3 +88,35 @@ object CategoryTreeParse:
             val filt = fo.obj.get("filter").collect { case Str(s) if s.nonEmpty => s }
             FeedRow(id, title, url, unread, cat, filt)
       case _ => Nil
+
+  private def categoryIdLong(o: Obj): Option[Long] =
+    o.obj.get("id") match
+      case Some(Str(s)) if s.nonEmpty && s != "all" => s.toLongOption
+      case Some(n: Num) if n.num == n.num.toLong => Some(n.num.toLong)
+      case _ => None
+
+  private def filterFeedsForSearch(rows: List[FeedRow], q: String): List[FeedRow] =
+    if q.isEmpty then rows
+    else
+      rows.filter(r => r.title.toLowerCase.contains(q) || r.feedUrl.toLowerCase.contains(q))
+
+  private def buildSubscriptionPaneCategory(
+      o: Obj,
+      q: String,
+      forceExpand: Boolean
+  ): Option[SubscriptionPaneCategory] =
+    val idOpt = categoryIdLong(o)
+    val name = o.obj.get("name").collect { case Str(s) => s }.getOrElse("")
+    val serverExpanded = o.obj.get("expanded").collect { case Bool(b) => b }.getOrElse(true)
+    val feedsHere = filterFeedsForSearch(parseFeedsArray(o.obj.get("feeds")), q)
+    val childRows =
+      o.obj.get("children") match
+        case Some(a: Arr) => a.value.toList.flatMap(n => buildSubscriptionPaneCategory(n.obj, q, forceExpand))
+        case _ => Nil
+    if feedsHere.isEmpty && childRows.isEmpty then None
+    else
+      val displayExpanded = forceExpand || serverExpanded
+      idOpt match
+        case Some(id) =>
+          Some(SubscriptionPaneCategory(id, name, serverExpanded, displayExpanded, feedsHere, childRows))
+        case None => None
