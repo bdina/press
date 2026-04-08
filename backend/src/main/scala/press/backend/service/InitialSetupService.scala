@@ -9,9 +9,11 @@ import press.backend.repository.jdbc.JdbcUserSettingsRepository
 import press.backend.security.Passwords
 import java.util.UUID
 import javax.sql.DataSource
+import org.slf4j.LoggerFactory
 import scala.util.Using
 
 object InitialSetupService:
+  private val log = LoggerFactory.getLogger(getClass.getName.stripSuffix("$"))
   def run(ds: DataSource, cfg: AppConfig, req: InitialSetupRequest): Either[ApiError, Unit] =
     val n = req.name.trim
     val pw = req.password
@@ -38,6 +40,7 @@ object InitialSetupService:
           JdbcUserSettingsRepository.insertDefaults(c, id)
           JdbcUserRepository.setApiKey(c, id, Some(UUID.randomUUID.toString))
           c.commit()
+          log.info("initialSetupCompleted userId={}", java.lang.Long.valueOf(id))
           Right(())
       catch
         case e: Exception =>

@@ -29,7 +29,9 @@ object AuthDirectives:
           reject(AuthenticationFailedRejection(CredentialsRejected, HttpChallenges.basic("press")))
         else
           onSuccess(Future(blocking(apiKeyAuth(ds, k)))(using ec)).flatMap:
-            case Some(u) => provide(u)
+            case Some(u) =>
+              log.info("authSuccess userId={} method={}", java.lang.Long.valueOf(u.userId), "api_key")
+              provide(u)
             case None =>
               log.warn("authFailure reason={}", "invalid_api_key")
               reject(AuthenticationFailedRejection(CredentialsRejected, HttpChallenges.basic("press")))
@@ -37,7 +39,9 @@ object AuthDirectives:
         extractCredentials.flatMap:
           case Some(BasicHttpCredentials(username, password)) =>
             onSuccess(Future(blocking(basicAuth(ds, username, password)))(using ec)).flatMap:
-              case Some(u) => provide(u)
+              case Some(u) =>
+                log.info("authSuccess userId={} method={}", java.lang.Long.valueOf(u.userId), "basic")
+                provide(u)
               case None =>
                 log.warn("authFailure reason={}", "invalid_basic_credentials")
                 reject(AuthenticationFailedRejection(CredentialsRejected, HttpChallenges.basic("press")))

@@ -50,10 +50,13 @@ import scala.concurrent.ExecutionContext
 import scala.concurrent.Future
 import scala.concurrent.blocking
 import scala.util.Using
+import org.slf4j.LoggerFactory
 import spray.json.JsArray
 import spray.json.JsString
 
 object PressRoutes:
+  private val log = LoggerFactory.getLogger(getClass.getName.stripSuffix("$"))
+
   def build(ds: DataSource, cfg: AppConfig)(using ExecutionContext, Materializer): Route =
     import JsonFormats.given
     val greaderSessions = GReaderSessionStore.create()
@@ -63,7 +66,7 @@ object PressRoutes:
         .handle:
           case _: AuthenticationFailedRejection =>
             complete(
-              (StatusCodes.Unauthorized, ApiError("missing or invalid credentials", Some("UNAUTHORIZED")))
+              (StatusCodes.Unauthorized, ApiError("Authentication failed", Some("UNAUTHORIZED")))
             )
         .result()
         .withFallback(RejectionHandler.default)
@@ -89,7 +92,9 @@ object PressRoutes:
             entity(as[InitialSetupRequest]): req =>
               onSuccess(Future(blocking(InitialSetupService.run(ds, cfg, req)))):
                 case Right(_) => complete(StatusCodes.OK)
-                case Left(err) => complete((StatusCodes.BadRequest, err)),
+                case Left(err) =>
+                  log.warn("initialSetupFailure code={}", err.code.getOrElse("unknown"))
+                  complete((StatusCodes.BadRequest, err)),
         post:
           path("user" / "register"):
             entity(as[RegistrationRequest]): req =>
