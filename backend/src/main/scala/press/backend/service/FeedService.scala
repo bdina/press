@@ -25,7 +25,8 @@ object FeedService:
       RssHttpFetch.fetch(url) match
         case Left(msg) => Left(ApiError(msg, Some("FETCH_FAILED")))
         case Right(bytes) =>
-          RssParser.parse(bytes) match
+          val fetchedAt = Instant.now()
+          RssParser.parse(bytes, fetchedAt) match
             case Left(msg) => Left(ApiError(msg, Some("PARSE_FAILED")))
             case Right((ftitle, flink, _)) =>
               Right(FeedInfo(url, ftitle.orElse(flink)))
@@ -43,12 +44,13 @@ object FeedService:
             RssHttpFetch.fetch(url) match
               case Left(msg) => Left(ApiError(msg, Some("FETCH_FAILED")))
               case Right(bytes) =>
-                RssParser.parse(bytes) match
+                val fetchedAt = Instant.now()
+                RssParser.parse(bytes, fetchedAt) match
                   case Left(msg) => Left(ApiError(msg, Some("PARSE_FAILED")))
-                  case Right(triple) => Right(triple)
+                  case Right(triple) => Right((triple, fetchedAt))
           fetched match
             case Left(e) => Left(e)
-            case Right((ft, fl, items)) =>
+            case Right(((ft, fl, items), fetchedAt)) =>
               Using.resource(ds.getConnection): c =>
                 c.setAutoCommit(false)
                 try
@@ -64,7 +66,7 @@ object FeedService:
                       c.rollback()
                       Left(ApiError("already subscribed", Some("BAD_REQUEST")))
                     else
-                      JdbcFeedRepository.updateAfterSuccessfulFetch(c, feedId, ft, fl, Instant.now())
+                      JdbcFeedRepository.updateAfterSuccessfulFetch(c, feedId, ft, fl, fetchedAt)
                       JdbcFeedEntryRepository.upsertFeedItems(c, feedId, items)
                       val pos = JdbcFeedSubscriptionRepository.nextPosition(c, auth.userId, catOpt)
                       val subId =
@@ -180,7 +182,8 @@ object FeedService:
         Using.resource(ds.getConnection): c =>
           JdbcFeedRepository.recordFetchFailure(c, feedId, msg)
       case Right(bytes) =>
-        RssParser.parse(bytes) match
+        val fetchedAt = Instant.now()
+        RssParser.parse(bytes, fetchedAt) match
           case Left(msg) =>
             Using.resource(ds.getConnection): c =>
               JdbcFeedRepository.recordFetchFailure(c, feedId, msg)
@@ -188,7 +191,7 @@ object FeedService:
             Using.resource(ds.getConnection): c =>
               c.setAutoCommit(false)
               try
-                JdbcFeedRepository.updateAfterSuccessfulFetch(c, feedId, ft, fl, Instant.now())
+                JdbcFeedRepository.updateAfterSuccessfulFetch(c, feedId, ft, fl, fetchedAt)
                 JdbcFeedEntryRepository.upsertFeedItems(c, feedId, items)
                 c.commit()
               catch
