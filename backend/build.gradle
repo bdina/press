@@ -1,5 +1,8 @@
 import compiler.NativeImageTask
 
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
 plugins {
   id 'com.gradleup.shadow' version '9.3.1'
   id 'compiler.native-image'
@@ -42,6 +45,59 @@ tasks.named('run', JavaExec).configure {
 
 def pressAppVersionForResources = version.toString()
 
+tasks.register('generateFavicon') {
+  description = 'Writes a solid-color favicon.ico under build/tmp (not versioned) for packaging into the jar'
+  def out = layout.buildDirectory.file('tmp/press-favicon/public/favicon.ico')
+  outputs.file(out)
+  doLast {
+    out.get().asFile.parentFile.mkdirs()
+    int w = 16
+    int h = 16
+    int xorSize = w * h * 4
+    int andRowBytes = ((w + 31) / 32) * 4
+    int andSize = andRowBytes * h
+    int dibSize = 40 + xorSize + andSize
+    ByteBuffer bb = ByteBuffer.allocate(22 + dibSize).order(ByteOrder.LITTLE_ENDIAN)
+    bb.putShort((short) 0)
+    bb.putShort((short) 1)
+    bb.putShort((short) 1)
+    bb.put((byte) w)
+    bb.put((byte) h)
+    bb.put((byte) 0)
+    bb.put((byte) 0)
+    bb.putShort((short) 1)
+    bb.putShort((short) 32)
+    bb.putInt(dibSize)
+    bb.putInt(22)
+    bb.putInt(40)
+    bb.putInt(w)
+    bb.putInt(h * 2)
+    bb.putShort((short) 1)
+    bb.putShort((short) 32)
+    bb.putInt(0)
+    bb.putInt(xorSize + andSize)
+    bb.putInt(0)
+    bb.putInt(0)
+    bb.putInt(0)
+    bb.putInt(0)
+    int blue = 45
+    int green = 62
+    int red = 80
+    int alpha = 255
+    int n = w * h
+    for (int i = 0; i < n; i++) {
+      bb.put((byte) blue)
+      bb.put((byte) green)
+      bb.put((byte) red)
+      bb.put((byte) alpha)
+    }
+    for (int i = 0; i < andSize; i++) {
+      bb.put((byte) 0)
+    }
+    out.get().asFile.bytes = bb.array()
+  }
+}
+
 processResources {
   duplicatesStrategy = DuplicatesStrategy.INCLUDE
   dependsOn ':frontend:link'
@@ -53,6 +109,9 @@ processResources {
     rename { String n ->
       if (n.endsWith('.js') && !n.endsWith('.map')) 'press-frontend.js' else n
     }
+  }
+  from("${layout.buildDirectory.get()}/tmp/press-favicon") {
+    include 'public/favicon.ico'
   }
 }
 
@@ -97,7 +156,7 @@ tasks.register('mergeReferenceConf') {
 }
 
 sourceSets.main.resources.srcDirs += "${layout.buildDirectory.get()}/generated-resources"
-processResources.dependsOn mergeReferenceConf
+processResources.dependsOn mergeReferenceConf, generateFavicon
 
 shadowJar {
   archiveClassifier = ''

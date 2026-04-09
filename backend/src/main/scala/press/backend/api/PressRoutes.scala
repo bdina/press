@@ -81,6 +81,9 @@ object PressRoutes:
         get:
           getFromResourceDirectory("public/assets"),
       get:
+        path("favicon.ico"):
+          getFromResource("public/favicon.ico"),
+      get:
         pathEndOrSingleSlash:
           getFromResource("public/index.html"),
       pathPrefix("rest"):
