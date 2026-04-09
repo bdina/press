@@ -22,6 +22,8 @@ object GReaderService:
   val ReadingListStream: String = "user/-/state/com.google/reading-list"
   val StarredStream: String = "user/-/state/com.google/starred"
   val ReadStateStream: String = "user/-/state/com.google/read"
+  val UncategorizedFolderStreamName: String = "PressUncategorizedRoot"
+  private val UncategorizedDisplayLabel = "Uncategorized"
 
   private val feedStreamPat: Regex = """^feed/(\d+)$""".r
   private val itemTagPat: Regex = """tag:google\.com,2005:reader/item/([0-9a-fA-F]+)""".r
@@ -60,13 +62,19 @@ object GReaderService:
       JdbcUserRepository.findById(c, userId).map: u =>
         AuthUser(u.id, u.name, JdbcUserRepository.isAdmin(c, u.id), u.passwordChangeRequired)
 
+  private def uncategorizedCategoryEntry: JsObject =
+    JsObject(
+      "id" -> JsString(labelStreamId(UncategorizedFolderStreamName)),
+      "label" -> JsString(UncategorizedDisplayLabel)
+    )
+
   def subscriptionListJson(ds: DataSource, userId: Long): String =
     Using.resource(ds.getConnection): c =>
       val subs = JdbcFeedSubscriptionRepository.listByUser(c, userId)
       val cats = JdbcFeedCategoryRepository.listByUser(c, userId).map(x => x.id -> x).toMap
       val arr = JsArray(subs.map: s =>
         val catJs: Vector[JsValue] = s.categoryId.flatMap(cats.get) match
-          case None => Vector.empty
+          case None => Vector(uncategorizedCategoryEntry)
           case Some(row) =>
             Vector(
               JsObject(
@@ -94,15 +102,80 @@ object GReaderService:
   def tagListJson(ds: DataSource, userId: Long): String =
     Using.resource(ds.getConnection): c =>
       val cats = JdbcFeedCategoryRepository.listByUser(c, userId)
-      val arr = JsArray(
-        cats.map: row =>
-          JsObject(
-            "id" -> JsString(labelStreamId(row.name)),
-            "type" -> JsString("folder")
-          )
-        .toVector
+      val system: Vector[JsObject] = Vector(
+        JsObject("id" -> JsString(StarredStream)),
+        JsObject("id" -> JsString(ReadingListStream)),
+        JsObject(
+          "id" -> JsString(labelStreamId(UncategorizedFolderStreamName)),
+          "type" -> JsString("folder")
+        )
       )
-      JsObject("tags" -> arr).compactPrint
+      val folders = cats.map: row =>
+        JsObject(
+          "id" -> JsString(labelStreamId(row.name)),
+          "type" -> JsString("folder")
+        )
+      JsObject("tags" -> JsArray((system ++ folders).toVector)).compactPrint
+
+  def unreadCountJson(ds: DataSource, userId: Long, allParam: Option[String]): String =
+    val includeZero =
+      allParam.exists: a =>
+        val t = a.trim
+        t == "1" || t.equalsIgnoreCase("true")
+    Using.resource(ds.getConnection): c =>
+      val subs = JdbcFeedSubscriptionRepository.listByUser(c, userId)
+      val stats = JdbcFeedSubscriptionRepository.unreadStatsBySubscription(c, userId)
+      val cats = JdbcFeedCategoryRepository.listByUser(c, userId)
+      def unreadForSub(sid: Long): Int = stats.get(sid).map(_._1).getOrElse(0)
+      def newestMsForSub(sid: Long): Option[Long] = stats.get(sid).flatMap(_._2)
+      val out = List.newBuilder[JsObject]
+      subs.foreach: s =>
+        val cnt = unreadForSub(s.id)
+        if includeZero || cnt > 0 then
+          val usec =
+            newestMsForSub(s.id).map(ms => JsString((ms * 1000L).toString)).getOrElse(JsString("0"))
+          out += JsObject(
+            "id" -> JsString(s"feed/${s.id}"),
+            "count" -> JsNumber(cnt),
+            "newestItemTimestampUsec" -> usec
+          )
+      cats.foreach: cat =>
+        val tree = JdbcFeedCategoryRepository.categorySubtreeIds(c, userId, cat.id).toSet
+        val inCat = subs.filter(s => s.categoryId.exists(tree.contains))
+        val cnt = inCat.map(s => unreadForSub(s.id)).sum
+        if includeZero || cnt > 0 then
+          val newest =
+            inCat.flatMap(s => newestMsForSub(s.id)).reduceOption(_ max _)
+          val usec =
+            newest.map(ms => JsString((ms * 1000L).toString)).getOrElse(JsString("0"))
+          out += JsObject(
+            "id" -> JsString(labelStreamId(cat.name)),
+            "count" -> JsNumber(cnt),
+            "newestItemTimestampUsec" -> usec
+          )
+      val uncatSubs = subs.filter(_.categoryId.isEmpty)
+      if uncatSubs.nonEmpty then
+        val ucnt = uncatSubs.map(s => unreadForSub(s.id)).sum
+        if includeZero || ucnt > 0 then
+          val newest =
+            uncatSubs.flatMap(s => newestMsForSub(s.id)).reduceOption(_ max _)
+          val usec =
+            newest.map(ms => JsString((ms * 1000L).toString)).getOrElse(JsString("0"))
+          out += JsObject(
+            "id" -> JsString(labelStreamId(UncategorizedFolderStreamName)),
+            "count" -> JsNumber(ucnt),
+            "newestItemTimestampUsec" -> usec
+          )
+      val total = subs.map(s => unreadForSub(s.id)).sum
+      val totalNewest = subs.flatMap(s => newestMsForSub(s.id)).reduceOption(_ max _)
+      val totalUsec =
+        totalNewest.map(ms => JsString((ms * 1000L).toString)).getOrElse(JsString("0"))
+      out += JsObject(
+        "id" -> JsString(ReadingListStream),
+        "count" -> JsNumber(total),
+        "newestItemTimestampUsec" -> totalUsec
+      )
+      JsObject("max" -> JsNumber(total), "unreadcounts" -> JsArray(out.result().toVector)).compactPrint
 
   private def restrictSubsForStream(
       c: java.sql.Connection,
@@ -122,7 +195,15 @@ object GReaderService:
           case None => Left("unknown stream")
           case Some(nm) =>
             JdbcFeedCategoryRepository.findByUserAndName(c, userId, nm) match
-              case None => Right(Some(Nil))
+              case None =>
+                if nm == UncategorizedFolderStreamName then
+                  val ids =
+                    JdbcFeedSubscriptionRepository
+                      .listByUser(c, userId)
+                      .filter(_.categoryId.isEmpty)
+                      .map(_.id)
+                  Right(Some(ids))
+                else Right(Some(Nil))
               case Some(cat) =>
                 val tree = JdbcFeedCategoryRepository.categorySubtreeIds(c, userId, cat.id).toSet
                 val ids =
@@ -151,7 +232,7 @@ object GReaderService:
             case Some(Nil) => """{"itemRefs":[]}"""
             case _ =>
               val onlyStarred = stream == StarredStream
-              val excludeRead = xt.contains(ReadStateStream)
+              val excludeRead = xt.map(_.trim).contains(ReadStateStream)
               val newerMs = ot.map(_ * 1000)
               val candidates = JdbcFeedEntryRepository.greaderListItemCandidates(
                 c,
@@ -218,8 +299,10 @@ object GReaderService:
     val pubSec = r.published.map(_.toInstant.getEpochSecond.toDouble).getOrElse(0.0)
     val href = r.url.orElse(r.feedLink).getOrElse(r.rssUrl)
     val summary = r.content.getOrElse("")
-    val catVec: Vector[JsValue] =
-      Vector(JsString(ReadingListStream)) ++ r.categoryLabel.map(n => Vector(JsString(labelStreamId(n)))).getOrElse(Vector.empty)
+    val folderVec: Vector[JsValue] = r.categoryLabel match
+      case Some(n) => Vector(JsString(labelStreamId(n)))
+      case None => Vector(JsString(labelStreamId(UncategorizedFolderStreamName)))
+    val catVec: Vector[JsValue] = Vector(JsString(ReadingListStream)) ++ folderVec
     JsObject(
       "id" -> JsString(tagId),
       "title" -> JsString(r.title.getOrElse("")),
@@ -333,11 +416,13 @@ object GReaderService:
                             .contains(oldNm)
                           then catOpt = None
                         addLab.foreach: nm =>
-                          JdbcFeedCategoryRepository.findByUserAndName(c, userId, nm) match
-                            case Some(cat) => catOpt = Some(cat.id)
-                            case None =>
-                              val nid = JdbcFeedCategoryRepository.insert(c, userId, nm, None)
-                              catOpt = Some(nid)
+                          if nm == UncategorizedFolderStreamName then catOpt = None
+                          else
+                            JdbcFeedCategoryRepository.findByUserAndName(c, userId, nm) match
+                              case Some(cat) => catOpt = Some(cat.id)
+                              case None =>
+                                val nid = JdbcFeedCategoryRepository.insert(c, userId, nm, None)
+                                catOpt = Some(nid)
                         JdbcFeedSubscriptionRepository.updateModify(
                           c,
                           userId,
@@ -354,7 +439,8 @@ object GReaderService:
     val s = postFields.getOrElse("s", "")
     val dest = postFields.getOrElse("dest", "")
     (parseLabelStream(s), parseLabelStream(dest)) match
-      case (Some(oldN), Some(newN)) if oldN != newN =>
+      case (Some(oldN), Some(newN))
+          if oldN != newN && oldN != UncategorizedFolderStreamName && newN != UncategorizedFolderStreamName =>
         Using.resource(ds.getConnection): c =>
           JdbcFeedCategoryRepository.findByUserAndName(c, userId, oldN) match
             case None => false
@@ -372,6 +458,7 @@ object GReaderService:
   def disableTag(ds: DataSource, userId: Long, folderStream: String): Boolean =
     parseLabelStream(folderStream) match
       case None => false
+      case Some(nm) if nm == UncategorizedFolderStreamName => false
       case Some(nm) =>
         Using.resource(ds.getConnection): c =>
           JdbcFeedCategoryRepository.findByUserAndName(c, userId, nm) match

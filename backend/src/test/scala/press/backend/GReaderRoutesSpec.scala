@@ -21,9 +21,14 @@ import press.backend.api.dto.ProfileSaveResponse
 import press.backend.config.AppConfig
 import press.backend.db.DataSourceBuilder
 import press.backend.db.SchemaMigrationRunner
+import press.backend.greader.GReaderService
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import spray.json.*
 
+import java.sql.Statement
 import scala.concurrent.duration.*
+import scala.util.Using
 
 @RunWith(classOf[JUnitRunner])
 final class GReaderRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
@@ -31,6 +36,9 @@ final class GReaderRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
   implicit val routeTestTimeout: RouteTestTimeout = RouteTestTimeout(15.seconds)
 
   private def routeWithDs(memName: String): Route =
+    routeWithDataSource(memName)._1
+
+  private def routeWithDataSource(memName: String): (Route, javax.sql.DataSource) =
     val cfg = AppConfig(
       ConfigFactory
         .parseString(s"""press {
@@ -50,7 +58,66 @@ final class GReaderRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
     SchemaMigrationRunner.run(ds)
     given org.apache.pekko.actor.ActorSystem = system
     given scala.concurrent.ExecutionContext = system.dispatcher
-    PressRoutes.build(ds, cfg)
+    (PressRoutes.build(ds, cfg), ds)
+
+  private def insertFeedWithUnreadEntry(ds: javax.sql.DataSource, userId: Long): Unit =
+    Using.resource(ds.getConnection): c =>
+      val feedId = Using.resource(
+        c.prepareStatement("INSERT INTO feed (rss_url, title, error_count) VALUES (?, ?, 0)", Statement.RETURN_GENERATED_KEYS)
+      ): st =>
+        st.setString(1, "https://example.com/feed.xml")
+        st.setString(2, "Example")
+        st.executeUpdate()
+        Using.resource(st.getGeneratedKeys): k =>
+          k.next()
+          k.getLong(1)
+      val subId = Using.resource(
+        c.prepareStatement(
+          """INSERT INTO feed_subscription (user_id, feed_id, category_id, title, position)
+            |VALUES (?, ?, NULL, ?, 0)""".stripMargin,
+          Statement.RETURN_GENERATED_KEYS
+        )
+      ): st =>
+        st.setLong(1, userId)
+        st.setLong(2, feedId)
+        st.setString(3, "My sub")
+        st.executeUpdate()
+        Using.resource(st.getGeneratedKeys): k =>
+          k.next()
+          k.getLong(1)
+      val entryId = Using.resource(
+        c.prepareStatement(
+          "INSERT INTO feed_entry (feed_id, guid, url) VALUES (?, ?, ?)",
+          Statement.RETURN_GENERATED_KEYS
+        )
+      ): st =>
+        st.setLong(1, feedId)
+        st.setString(2, "guid-1")
+        st.setString(3, "https://example.com/p/1")
+        st.executeUpdate()
+        Using.resource(st.getGeneratedKeys): k =>
+          k.next()
+          k.getLong(1)
+      Using.resource(
+        c.prepareStatement(
+          "INSERT INTO feed_entry_content (entry_id, title, content) VALUES (?, ?, ?)"
+        )
+      ): st =>
+        st.setLong(1, entryId)
+        st.setString(2, "Post title")
+        st.setString(3, "Hello")
+        st.executeUpdate()
+      Using.resource(
+        c.prepareStatement(
+          """INSERT INTO feed_entry_status (user_id, subscription_id, entry_id, is_read, starred)
+            |VALUES (?, ?, ?, FALSE, FALSE)""".stripMargin
+        )
+      ): st =>
+        st.setLong(1, userId)
+        st.setLong(2, subId)
+        st.setLong(3, entryId)
+        st.executeUpdate()
+      c.commit()
 
   test("ClientLogin fails without reader API password"):
     val route = routeWithDs("greader_a")
@@ -107,6 +174,146 @@ final class GReaderRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
           status shouldBe StatusCodes.OK
           val body = responseAs[String].parseJson.asJsObject
           body.fields should contain key "itemRefs"
+
+  test("tag list, unread-count, uncategorized subscription shape for NetNewsWire parity"):
+    val route = routeWithDs("greader_c")
+    Post("/rest/user/initialSetup", HttpEntity(ContentTypes.`application/json`, """{"name":"u1","password":"webpass123","email":"a@b.c"}""")) ~>
+      route ~> check:
+      status shouldBe StatusCodes.OK
+    val web = BasicHttpCredentials("u1", "webpass123")
+    var apiPass = ""
+    Post(
+      "/rest/user/profile",
+      HttpEntity(
+        ContentTypes.`application/json`,
+        """{"currentPassword":"webpass123","generateReaderApiPassword":true}"""
+      )
+    ) ~> addCredentials(web) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      apiPass = responseAs[String].parseJson.convertTo[ProfileSaveResponse].readerApiPassword.getOrElse(
+        fail("expected generated reader API password")
+      )
+    Get(s"/api/greader.php/accounts/ClientLogin?Email=u1&Passwd=$apiPass") ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      val txt = responseAs[String]
+      val authVal = txt.linesIterator.find(_.startsWith("Auth=")).getOrElse(fail("no Auth")).stripPrefix("Auth=").trim
+      Get("/api/greader.php/reader/api/0/tag/list?output=json") ~>
+        addHeader(RawHeader("Authorization", s"GoogleLogin auth=$authVal")) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+        val tagObj = responseAs[String].parseJson.asJsObject
+        val tagIds =
+          tagObj.fields("tags").asInstanceOf[JsArray].elements.map(_.asJsObject.fields("id").asInstanceOf[JsString].value).toSet
+        tagIds should contain(GReaderService.StarredStream)
+        tagIds should contain(GReaderService.ReadingListStream)
+        tagIds should contain(GReaderService.labelStreamId(GReaderService.UncategorizedFolderStreamName))
+      Get("/api/greader.php/reader/api/0/unread-count?output=json") ~>
+        addHeader(RawHeader("Authorization", s"GoogleLogin auth=$authVal")) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+        val uc = responseAs[String].parseJson.asJsObject
+        uc.fields should contain key "max"
+        uc.fields should contain key "unreadcounts"
+      val server = MockWebServer()
+      val rssXml =
+        """<?xml version="1.0"?><rss version="2.0"><channel><title>T</title>
+          |<item><title>I</title><link>http://x</link><guid>g1</guid></item></channel></rss>""".stripMargin
+      server.enqueue(MockResponse().setBody(rssXml).addHeader("Content-Type", "application/rss+xml"))
+      server.start()
+      try
+        val feedUrl = server.url("/f.xml").toString
+        Post(
+          "/rest/feed/subscribe",
+          HttpEntity(ContentTypes.`application/json`, s"""{"title":"Sub1","url":"$feedUrl"}""")
+        ) ~> addCredentials(web) ~> route ~> check:
+          status shouldBe StatusCodes.OK
+        Get("/api/greader.php/reader/api/0/subscription/list?output=json") ~>
+          addHeader(RawHeader("Authorization", s"GoogleLogin auth=$authVal")) ~> route ~> check:
+          status shouldBe StatusCodes.OK
+          val subObj = responseAs[String].parseJson.asJsObject
+          val subs = subObj.fields("subscriptions").asInstanceOf[JsArray].elements
+          subs should have length 1
+          val cats = subs.head.asJsObject.fields("categories").asInstanceOf[JsArray].elements
+          cats should have length 1
+          cats.head.asJsObject.fields("label").asInstanceOf[JsString].value shouldBe "Uncategorized"
+        val uncategorizedStream = GReaderService.labelStreamId(GReaderService.UncategorizedFolderStreamName)
+        Get(
+          s"/api/greader.php/reader/api/0/stream/items/ids?output=json&n=10&s=$uncategorizedStream"
+        ) ~> addHeader(RawHeader("Authorization", s"GoogleLogin auth=$authVal")) ~> route ~> check:
+          status shouldBe StatusCodes.OK
+          val body = responseAs[String].parseJson.asJsObject
+          body.fields should contain key "itemRefs"
+          body.fields("itemRefs").asInstanceOf[JsArray].elements should not be empty
+      finally server.shutdown()
+
+  test("unread stream with xt matches unread max; contents roundtrip; xt hides read"):
+    val (route, ds) = routeWithDataSource("greader_unread_xt")
+    Post("/rest/user/initialSetup", HttpEntity(ContentTypes.`application/json`, """{"name":"u2","password":"webpass123","email":"a@b.c"}""")) ~>
+      route ~> check:
+      status shouldBe StatusCodes.OK
+    insertFeedWithUnreadEntry(ds, 1L)
+    val web = BasicHttpCredentials("u2", "webpass123")
+    var apiPass = ""
+    Post(
+      "/rest/user/profile",
+      HttpEntity(
+        ContentTypes.`application/json`,
+        """{"currentPassword":"webpass123","generateReaderApiPassword":true}"""
+      )
+    ) ~> addCredentials(web) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      apiPass = responseAs[String].parseJson.convertTo[ProfileSaveResponse].readerApiPassword.getOrElse(
+        fail("expected generated reader API password")
+      )
+    var authVal = ""
+    Get(s"/api/greader.php/accounts/ClientLogin?Email=u2&Passwd=$apiPass") ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      authVal =
+        responseAs[String].linesIterator.find(_.startsWith("Auth=")).getOrElse(fail("no Auth")).stripPrefix("Auth=").trim
+    val authH = RawHeader("Authorization", s"GoogleLogin auth=$authVal")
+    Get("/api/greader.php/reader/api/0/unread-count?output=json") ~> addHeader(authH) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      val uc = responseAs[String].parseJson.asJsObject
+      uc.fields("max").asInstanceOf[JsNumber].value.toInt shouldBe 1
+    val rl = GReaderService.ReadingListStream
+    val xr = GReaderService.ReadStateStream
+    var unreadStatusId = 0L
+    Get(
+      s"/api/greader.php/reader/api/0/stream/items/ids?output=json&n=1000&s=$rl&xt=$xr"
+    ) ~> addHeader(authH) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      val body = responseAs[String].parseJson.asJsObject
+      val refs = body.fields("itemRefs").asInstanceOf[JsArray].elements
+      refs should have length 1
+      val statusIdStr = refs.head.asJsObject.fields("id").asInstanceOf[JsString].value
+      unreadStatusId = statusIdStr.toLong
+    Get("/api/greader.php/reader/api/0/token") ~> addHeader(authH) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      val tok = responseAs[String].trim
+      val hex = java.lang.Long.toHexString(unreadStatusId)
+      val form = s"T=${java.net.URLEncoder.encode(tok, "UTF-8")}&output=json&i=tag%3Agoogle.com%2C2005%3Areader%2Fitem%2F$hex"
+      Post(
+        "/api/greader.php/reader/api/0/stream/items/contents",
+        HttpEntity(ContentTypes.`application/x-www-form-urlencoded`, form)
+      ) ~> addHeader(authH) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+        val cj = responseAs[String].parseJson.asJsObject
+        cj.fields("items").asInstanceOf[JsArray].elements should have length 1
+    Using.resource(ds.getConnection): c =>
+      Using.resource(
+        c.prepareStatement("UPDATE feed_entry_status SET is_read = TRUE WHERE user_id = ? AND id = ?")
+      ): st =>
+        st.setLong(1, 1L)
+        st.setLong(2, unreadStatusId)
+        st.executeUpdate()
+      c.commit()
+    Get("/api/greader.php/reader/api/0/unread-count?output=json") ~> addHeader(authH) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      responseAs[String].parseJson.asJsObject.fields("max").asInstanceOf[JsNumber].value.toInt shouldBe 0
+    Get(
+      s"/api/greader.php/reader/api/0/stream/items/ids?output=json&n=1000&s=$rl&xt=$xr"
+    ) ~> addHeader(authH) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      val after = responseAs[String].parseJson.asJsObject
+      after.fields("itemRefs").asInstanceOf[JsArray].elements should have length 0
 
   test("GoogleLogin auth value with slash is rejected by strict HTTP Authorization parse"):
     HttpHeader.parse("authorization", "GoogleLogin auth=testuser/notokenchars") match

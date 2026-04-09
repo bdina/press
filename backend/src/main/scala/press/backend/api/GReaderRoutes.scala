@@ -120,6 +120,11 @@ object GReaderRoutes:
                   parameters("output".?): _ =>
                     val json = blocking(GReaderService.subscriptionListJson(ds, userId))
                     complete(HttpEntity(ContentTypes.`application/json`, json)),
+              path("reader" / "api" / "0" / "unread-count"):
+                get:
+                  parameters("output".?, "all".?): (_, allP) =>
+                    val json = blocking(GReaderService.unreadCountJson(ds, userId, allP))
+                    complete(HttpEntity(ContentTypes.`application/json`, json)),
               path("reader" / "api" / "0" / "stream" / "items" / "ids"):
                 get:
                   parameters(

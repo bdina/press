@@ -6,6 +6,12 @@ import java.time.ZoneOffset
 import scala.util.Using
 
 object JdbcFeedSubscriptionRepository:
+  private val subscriptionTextFilterPredicate =
+    """( TRIM(COALESCE(fs.filter, '')) = ''
+      | OR COALESCE(fec.title, '') LIKE ('%' || fs.filter || '%')
+      | OR COALESCE(fec.content, '') LIKE ('%' || fs.filter || '%')
+      |) """.stripMargin.replace('\n', ' ')
+
   final case class SubscriptionRow(
     id: Long,
     userId: Long,
@@ -196,25 +202,34 @@ object JdbcFeedSubscriptionRepository:
           )
         b.result()
 
-  def unreadCountBySubscription(c: Connection, userId: Long): Map[Long, Int] =
-    Using.resource(
-      c.prepareStatement(
-        """SELECT fs.id,
-          |CAST(COUNT(fe.id) AS INT) AS unread
-          |FROM feed_subscription fs
-          |JOIN feed_entry fe ON fe.feed_id = fs.feed_id
-          |LEFT JOIN feed_entry_status fes
-          |  ON fes.entry_id = fe.id AND fes.user_id = fs.user_id AND fes.subscription_id = fs.id
-          |WHERE fs.user_id = ?
-          |AND (fes.id IS NULL OR fes.is_read = FALSE)
-          |GROUP BY fs.id""".stripMargin
-      )
-    ): st =>
+  def unreadStatsBySubscription(c: Connection, userId: Long): Map[Long, (Int, Option[Long])] =
+    val sql =
+      s"""SELECT fs.id,
+        |CAST(SUM(CASE WHEN (fes.id IS NULL OR fes.is_read = FALSE) AND $subscriptionTextFilterPredicate
+        |THEN 1 ELSE 0 END) AS INT) AS unread,
+        |MAX(CASE WHEN (fes.id IS NULL OR fes.is_read = FALSE) AND $subscriptionTextFilterPredicate
+        |THEN COALESCE(fe.published, fe.inserted_at) END) AS newest
+        |FROM feed_subscription fs
+        |JOIN feed_entry fe ON fe.feed_id = fs.feed_id
+        |LEFT JOIN feed_entry_content fec ON fec.entry_id = fe.id
+        |LEFT JOIN feed_entry_status fes
+        |  ON fes.entry_id = fe.id AND fes.user_id = fs.user_id AND fes.subscription_id = fs.id
+        |WHERE fs.user_id = ?
+        |GROUP BY fs.id""".stripMargin
+    Using.resource(c.prepareStatement(sql)): st =>
       st.setLong(1, userId)
       Using.resource(st.executeQuery()): rs =>
-        val b = Map.newBuilder[Long, Int]
-        while rs.next() do b += rs.getLong(1) -> rs.getInt(2)
+        val b = Map.newBuilder[Long, (Int, Option[Long])]
+        while rs.next() do
+          val newestTs = rs.getTimestamp(3)
+          val newestMs =
+            if rs.wasNull() then None
+            else Some(newestTs.toInstant.toEpochMilli)
+          b += rs.getLong(1) -> (rs.getInt(2), newestMs)
         b.result()
+
+  def unreadCountBySubscription(c: Connection, userId: Long): Map[Long, Int] =
+    unreadStatsBySubscription(c, userId).map { case (k, v) => k -> v._1 }
 
   def tsIso(ts: Timestamp): String =
     ts.toInstant.atOffset(ZoneOffset.UTC).toString

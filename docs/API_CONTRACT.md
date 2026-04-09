@@ -21,6 +21,8 @@ response—copy it into NetNewsWire. You can **Clear** the password there as wel
 - **Account type in NetNewsWire:** **FreshRSS** (self-hosted).
 - **API URL:** `https://<host>/api/greader.php` (no path suffix in the app; NNW appends `/accounts/ClientLogin`, `/reader/api/0/…` itself). Use **HTTPS** when syncing from phones or over the internet; reverse proxies must forward `/api/greader.php` to the Press server.
 - **Login in the app:** Use your Press **username** and the generated **Reader API password** you copied from Settings.
+- **Folders:** Subscriptions without a web UI folder are exposed under the synthetic label **Uncategorized** (`user/-/label/PressUncategorizedRoot`), matching how the web UI lists them under **All**.
+- **Reader routes** (after `ClientLogin`, with `Authorization: GoogleLogin auth=…`): include `tag/list` (starred, reading-list, Uncategorized, then user folders), `subscription/list`, `unread-count` (optional query `all=true` to include zero-count rows), `stream/items/ids`, `stream/items/contents`, `edit-tag`, subscription `quickadd` / `edit` / `import`, `rename-tag`, `disable-tag`, and `token` for mutating requests.
 
 ## Error representation
 
