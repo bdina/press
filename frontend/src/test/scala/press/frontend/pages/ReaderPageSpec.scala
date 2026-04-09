@@ -41,3 +41,18 @@ final class ReaderPageSpec extends AnyFunSuite, Matchers:
 
   test("parse ui update signal ignores heartbeat events"):
     ReaderPage.parseUiUpdateSignal("""{"heartbeat":true,"treeChanged":true,"entriesChanged":true}""") shouldBe None
+
+  test("layout mode resolves by viewport width breakpoints"):
+    ReaderPage.layoutModeNameForWidth(1500) shouldBe "Wide"
+    ReaderPage.layoutModeNameForWidth(1100) shouldBe "Medium"
+    ReaderPage.layoutModeNameForWidth(800) shouldBe "Compact"
+
+  test("compact layout collapses side panes into stacked flow"):
+    val (subscriptionPx, listingPx) = ReaderPage.effectivePaneWidthsFor(860, 260, 520, subscriptionCollapsed = false)
+    subscriptionPx shouldBe 0
+    listingPx shouldBe 0
+
+  test("wide layout preserves pane minimums within viewport constraints"):
+    val (subscriptionPx, listingPx) = ReaderPage.effectivePaneWidthsFor(1600, 120, 150, subscriptionCollapsed = false)
+    subscriptionPx should be >= 180
+    listingPx should be >= 280

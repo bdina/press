@@ -36,7 +36,8 @@ object ReaderPage:
       subscriptionCollapsed: Boolean,
       fullArticle: Boolean,
       showSiteIframe: Boolean,
-      shortcutsHelpOpen: Boolean
+      shortcutsHelpOpen: Boolean,
+      viewportWidth: Int
   )
 
   private object ReaderSearchDebounce:
@@ -115,9 +116,73 @@ object ReaderPage:
   private val minListingPanePx = 280
   private val maxListingPanePx = 1600
   private val minPreviewPanePx = 320
+  private val compactBreakpointPx = 980
+  private val wideBreakpointPx = 1350
+
+  private enum LayoutMode:
+    case Compact
+    case Medium
+    case Wide
+
+  private final case class PaneWidths(subscriptionPx: Int, listingPx: Int)
 
   private def clamp(value: Int, min: Int, max: Int): Int =
     math.max(min, math.min(max, value))
+
+  private def layoutModeForWidth(viewportWidth: Int): LayoutMode =
+    if viewportWidth >= wideBreakpointPx then LayoutMode.Wide
+    else if viewportWidth >= compactBreakpointPx then LayoutMode.Medium
+    else LayoutMode.Compact
+
+  private[pages] def layoutModeNameForWidth(viewportWidth: Int): String =
+    layoutModeForWidth(viewportWidth).toString
+
+  private def minPreviewPanePxFor(layoutMode: LayoutMode): Int =
+    layoutMode match
+      case LayoutMode.Wide => minPreviewPanePx
+      case LayoutMode.Medium => 280
+      case LayoutMode.Compact => 0
+
+  private def computePaneWidths(
+      viewportWidth: Int,
+      subscriptionPanePx: Int,
+      listingPanePx: Int,
+      subscriptionCollapsed: Boolean,
+      layoutMode: LayoutMode
+  ): PaneWidths =
+    val compactMode = layoutMode == LayoutMode.Compact
+    val effectiveSubscriptionCollapsed = subscriptionCollapsed || compactMode
+    val subPx =
+      if effectiveSubscriptionCollapsed then 0
+      else
+        val maxSubscriptionFromViewport =
+          math.max(minSubscriptionPanePx, viewportWidth - listingPanePx - minPreviewPanePxFor(layoutMode) - 48)
+        clamp(subscriptionPanePx, minSubscriptionPanePx, maxSubscriptionFromViewport)
+    val listingPx =
+      layoutMode match
+        case LayoutMode.Compact => 0
+        case LayoutMode.Medium =>
+          val available = viewportWidth - subPx - 48
+          val preferredFromViewport = (available * 0.45).toInt
+          val preferred = math.min(listingPanePx, preferredFromViewport)
+          val maxListingFromViewport =
+            math.max(minListingPanePx, viewportWidth - subPx - minPreviewPanePxFor(layoutMode) - 48)
+          clamp(preferred, minListingPanePx, maxListingFromViewport)
+        case LayoutMode.Wide =>
+          val maxListingFromViewport =
+            math.max(minListingPanePx, viewportWidth - subPx - minPreviewPanePxFor(layoutMode) - 48)
+          clamp(listingPanePx, minListingPanePx, maxListingFromViewport)
+    PaneWidths(subPx, listingPx)
+
+  private[pages] def effectivePaneWidthsFor(
+      viewportWidth: Int,
+      subscriptionPanePx: Int,
+      listingPanePx: Int,
+      subscriptionCollapsed: Boolean
+  ): (Int, Int) =
+    val mode = layoutModeForWidth(viewportWidth)
+    val widths = computePaneWidths(viewportWidth, subscriptionPanePx, listingPanePx, subscriptionCollapsed, mode)
+    (widths.subscriptionPx, widths.listingPx)
 
   private def readStoredInt(key: String): Option[Int] =
     Option(dom.window.localStorage)
@@ -202,7 +267,7 @@ object ReaderPage:
       .useState(Option.empty[Value])
       .useState(entriesPageSize)
       .useState("")
-      .useState(ReaderChrome(false, false, false, false))
+      .useState(ReaderChrome(false, false, false, false, dom.window.innerWidth.toInt))
       .useEffectOnMountBy { ctx =>
         Callback {
           creds match
@@ -245,7 +310,7 @@ object ReaderPage:
               Option(ls.getItem(fullArticleStorageKey)).exists(r => r == "1" || r.equalsIgnoreCase("true"))
             ctx.hook20
               .setState
-              .value(ReaderChrome(collapsed, full, false, false))
+              .value(ReaderChrome(collapsed, full, false, false, dom.window.innerWidth.toInt))
               .runNow()
         }
       }
@@ -258,6 +323,16 @@ object ReaderPage:
                 e.preventDefault()
                 ReaderPageKeyDispatch.applyShortcut(action)
           dom.document.addEventListener("keydown", fn)
+        }
+      }
+      .useEffectOnMountBy { ctx =>
+        Callback {
+          val onResize: js.Function1[dom.Event, Unit] =
+            (_: dom.Event) =>
+              val c = ctx.hook20.value
+              ctx.hook20.setState.value(c.copy(viewportWidth = dom.window.innerWidth.toInt)).runNow()
+          dom.window.addEventListener("resize", onResize)
+          dom.window.addEventListener("orientationchange", onResize)
         }
       }
       .useEffectWithDepsBy(ctx => ctx.hook11.value) { ctx => rawSearch =>
@@ -488,16 +563,19 @@ object ReaderPage:
         val listingPanePx = ctx.hook14.value
         val feedRefreshInProgress = ctx.hook15.value
         val refreshAllInProgress = ctx.hook16.value
-        val viewportWidth = dom.window.innerWidth.toInt
-        val maxSubscriptionFromViewport =
-          if subscriptionCollapsed then 0
-          else math.max(minSubscriptionPanePx, viewportWidth - listingPanePx - minPreviewPanePx - 48)
-        val effectiveSubscriptionPanePx =
-          if subscriptionCollapsed then 0
-          else clamp(subscriptionPanePx, minSubscriptionPanePx, maxSubscriptionFromViewport)
-        val maxListingFromViewport =
-          math.max(minListingPanePx, viewportWidth - effectiveSubscriptionPanePx - minPreviewPanePx - 48)
-        val effectiveListingPanePx = clamp(listingPanePx, minListingPanePx, maxListingFromViewport)
+        val viewportWidth = chrome.viewportWidth
+        val layoutMode = layoutModeForWidth(viewportWidth)
+        val effectiveCollapsed = subscriptionCollapsed || layoutMode == LayoutMode.Compact
+        val paneWidths = computePaneWidths(
+          viewportWidth,
+          subscriptionPanePx,
+          listingPanePx,
+          subscriptionCollapsed,
+          layoutMode
+        )
+        val effectiveSubscriptionPanePx = paneWidths.subscriptionPx
+        val effectiveListingPanePx = paneWidths.listingPx
+        val showListingResizer = layoutMode == LayoutMode.Wide
         def setSel(f: Option[Long]): Callback = ctx.hook2.setState.value(f)
         def setRead(t: String): Callback =
           ctx.hook3.setState.value(t) >> Callback {
@@ -764,7 +842,12 @@ object ReaderPage:
         def startSubscriptionResizeFrom(startX: Double): Callback =
           Callback {
             val startWidth = effectiveSubscriptionPanePx
-            val maxWidth = clamp(maxSubscriptionFromViewport, minSubscriptionPanePx, maxSubscriptionPanePx)
+            val maxWidth =
+              clamp(
+                viewportWidth - effectiveListingPanePx - minPreviewPanePxFor(layoutMode) - 48,
+                minSubscriptionPanePx,
+                maxSubscriptionPanePx
+              )
             val moveHandler: js.Function1[dom.MouseEvent, Unit] =
               (me: dom.MouseEvent) =>
                 val next = startWidth + (me.clientX - startX).toInt
@@ -781,7 +864,8 @@ object ReaderPage:
         def startListingResizeFrom(startX: Double): Callback =
           Callback {
             val startWidth = effectiveListingPanePx
-            val rightLimitFromViewport = viewportWidth - effectiveSubscriptionPanePx - minPreviewPanePx - 48
+            val rightLimitFromViewport =
+              viewportWidth - effectiveSubscriptionPanePx - minPreviewPanePxFor(layoutMode) - 48
             val maxListingWidth = clamp(rightLimitFromViewport, minListingPanePx, maxListingPanePx)
             val moveHandler: js.Function1[dom.MouseEvent, Unit] =
               (me: dom.MouseEvent) =>
@@ -917,7 +1001,7 @@ object ReaderPage:
           ^.minHeight := "0",
           ^.overflow := "hidden",
           ^.fontFamily := "system-ui, sans-serif",
-          if subscriptionCollapsed then EmptyVdom
+          if effectiveCollapsed then EmptyVdom
           else
             <.aside(
               ^.width := s"${effectiveSubscriptionPanePx}px",
@@ -933,11 +1017,19 @@ object ReaderPage:
                 ^.display := "flex",
                 ^.alignItems := "center",
                 ^.justifyContent := "space-between",
+                ^.columnGap := "0.35rem",
+                ^.minWidth := "0",
                 ^.marginBottom := "0.35rem",
-                <.strong("Subscriptions"),
+                <.strong(
+                  ^.overflow := "hidden",
+                  ^.whiteSpace := "nowrap",
+                  ^.textOverflow := "ellipsis",
+                  "Subscriptions"
+                ),
                 <.button(
                   ^.fontSize := "0.75rem",
                   ^.padding := "0.15rem 0.35rem",
+                  ^.flexShrink := "0",
                   ^.onClick --> toggleSubscriptionCollapsed,
                   "Hide"
                 )
@@ -1011,7 +1103,7 @@ object ReaderPage:
             ),
             <.p(^.marginTop := "0.5rem", ^.fontSize := "0.9rem", <.a(^.href := "#/subscriptions", "Manage subscriptions…"))
           ),
-          if subscriptionCollapsed then EmptyVdom
+          if effectiveCollapsed then EmptyVdom
           else
             <.div(
               ^.width := "6px",
@@ -1025,12 +1117,12 @@ object ReaderPage:
           <.main(
             ^.flexGrow := "1",
             ^.display := "flex",
-            ^.flexDirection := "row",
+            ^.flexDirection := (if layoutMode == LayoutMode.Compact then "column" else "row"),
             ^.minWidth := "0",
             ^.minHeight := "0",
             ^.overflow := "hidden",
             ^.padding := "0.75rem",
-            if subscriptionCollapsed then
+            if effectiveCollapsed then
               <.div(
                 ^.flexShrink := "0",
                 ^.marginRight := "0.5rem",
@@ -1039,47 +1131,64 @@ object ReaderPage:
               )
             else EmptyVdom,
             <.div(
-              ^.width := s"${effectiveListingPanePx}px",
-              ^.flexShrink := "0",
+              ^.width := (if layoutMode == LayoutMode.Compact then "100%" else s"${effectiveListingPanePx}px"),
+              ^.flexShrink := (if layoutMode == LayoutMode.Compact then "1" else "0"),
               ^.display := "flex",
               ^.flexDirection := "column",
               ^.minWidth := "0",
               ^.minHeight := "0",
+              ^.height := (if layoutMode == LayoutMode.Compact then "45%" else "auto"),
               ^.borderRight := "1px solid #e0e0e0",
+              ^.borderBottom := (if layoutMode == LayoutMode.Compact then "1px solid #e0e0e0" else "none"),
               ^.paddingRight := "0.75rem",
               err.fold[TagMod](EmptyVdom)(m => <.p(^.color := "crimson", m)),
               <.div(
                 ^.flexShrink := "0",
                 ^.marginBottom := "0.5rem",
-                <.span("Show: "),
+                ^.display := "flex",
+                ^.alignItems := "center",
+                ^.columnGap := "0.35rem",
+                ^.minWidth := "0",
+                ^.flexWrap := (if layoutMode == LayoutMode.Wide then "nowrap" else "wrap"),
+                <.span(^.flexShrink := "0", "Show: "),
                 <.button(
-                  ^.marginRight := "0.25rem",
+                  ^.flexShrink := "0",
                   ^.onClick --> setRead("ALL"),
                   if readType == "ALL" then <.strong("All") else "All"
                 ),
                 <.button(
-                  ^.marginRight := "0.25rem",
+                  ^.flexShrink := "0",
                   ^.onClick --> setRead("UNREAD"),
                   if readType == "UNREAD" then <.strong("Unread") else "Unread"
                 ),
                 <.button(
+                  ^.flexShrink := "0",
                   ^.onClick --> setRead("READ"),
                   if readType == "READ" then <.strong("Read") else "Read"
                 ),
-                <.span(^.marginLeft := "0.75rem", "Order: "),
-                <.button(^.marginRight := "0.25rem", ^.onClick --> setOrder("DESC"), if order == "DESC" then <.strong("Newest") else "Newest"),
-                <.button(^.onClick --> setOrder("ASC"), if order == "ASC" then <.strong("Oldest") else "Oldest"),
+                <.span(^.marginLeft := "0.3rem", ^.flexShrink := "0", "Order: "),
+                <.button(
+                  ^.flexShrink := "0",
+                  ^.onClick --> setOrder("DESC"),
+                  if order == "DESC" then <.strong("Newest") else "Newest"
+                ),
+                <.button(
+                  ^.flexShrink := "0",
+                  ^.onClick --> setOrder("ASC"),
+                  if order == "ASC" then <.strong("Oldest") else "Oldest"
+                ),
                 <.input(
                   ^.`type` := "text",
                   ^.placeholder := "Search posts (server)",
-                  ^.marginLeft := "0.5rem",
+                  ^.flex := "1 1 12rem",
+                  ^.minWidth := (if layoutMode == LayoutMode.Wide then "12rem" else "9rem"),
                   ^.value := ctx.hook11.value,
                   ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
                     ctx.hook11.setState.value(e.target.value)
                   )
                 ),
                 <.button(
-                  ^.marginLeft := "0.5rem",
+                  ^.flexShrink := "0",
                   ^.fontSize := "0.8rem",
                   ^.onClick --> toggleShortcutsHelp,
                   "Shortcuts (?)"
@@ -1132,10 +1241,43 @@ object ReaderPage:
                                 ^.backgroundColor := (if rowSelected then "#f0f7ff" else "transparent"),
                                 ^.onClick --> setSelEntry(Some(id)),
                                 <.div(
-                                  if starred then <.span(^.marginRight := "0.25rem", "★") else EmptyVdom,
-                                  if read then <.span(^.color := "#888", title) else <.strong(title)
+                                  ^.display := "flex",
+                                  ^.alignItems := "center",
+                                  ^.minWidth := "0",
+                                  if starred then
+                                    <.span(^.marginRight := "0.25rem", ^.flexShrink := "0", "★")
+                                  else EmptyVdom,
+                                  if read then
+                                    <.span(
+                                      ^.color := "#888",
+                                      ^.overflow := "hidden",
+                                      ^.whiteSpace := "nowrap",
+                                      ^.textOverflow := "ellipsis",
+                                      title
+                                    )
+                                  else
+                                    <.strong(
+                                      ^.overflow := "hidden",
+                                      ^.whiteSpace := "nowrap",
+                                      ^.textOverflow := "ellipsis",
+                                      title
+                                    )
                                 ),
-                                <.div(^.fontSize := "0.8rem", ^.color := "#666", feedName.getOrElse(""), " ", published)
+                                <.div(
+                                  ^.fontSize := "0.8rem",
+                                  ^.color := "#666",
+                                  ^.display := "flex",
+                                  ^.alignItems := "center",
+                                  ^.columnGap := "0.35rem",
+                                  ^.minWidth := "0",
+                                  <.span(
+                                    ^.overflow := "hidden",
+                                    ^.whiteSpace := "nowrap",
+                                    ^.textOverflow := "ellipsis",
+                                    feedName.getOrElse("")
+                                  ),
+                                  <.span(^.flexShrink := "0", published)
+                                ),
                               )
                           .toIndexedSeq*
                       ),
@@ -1145,19 +1287,22 @@ object ReaderPage:
                     )
               )
             ),
-            <.div(
-              ^.width := "6px",
-              ^.cursor := "col-resize",
-              ^.backgroundColor := "#efefef",
-              ^.flexShrink := "0",
-              ^.onMouseDown ==> ((e: japgolly.scalajs.react.ReactMouseEventFrom[dom.html.Element]) =>
-                Callback(e.preventDefault()) >> startListingResizeFrom(e.clientX)
+            if showListingResizer then
+              <.div(
+                ^.width := "6px",
+                ^.cursor := "col-resize",
+                ^.backgroundColor := "#efefef",
+                ^.flexShrink := "0",
+                ^.onMouseDown ==> ((e: japgolly.scalajs.react.ReactMouseEventFrom[dom.html.Element]) =>
+                  Callback(e.preventDefault()) >> startListingResizeFrom(e.clientX)
+                )
               )
-            ),
+            else EmptyVdom,
             <.div(
               ^.flex := "1",
               ^.minWidth := "0",
               ^.minHeight := "0",
+              ^.height := (if layoutMode == LayoutMode.Compact then "55%" else "auto"),
               ^.paddingLeft := "0.75rem",
               ^.overflowY := "auto",
               entryJv.fold[TagMod](
@@ -1175,10 +1320,18 @@ object ReaderPage:
                 val eid = entryIdString(dj)
                 <.div(
                   <.h2(^.fontSize := "1.15rem", ^.marginTop := "0", title),
-                  <.p(
+                  <.div(
+                    ^.display := "flex",
+                    ^.alignItems := "center",
+                    ^.columnGap := "0.35rem",
+                    ^.flexWrap := (if layoutMode == LayoutMode.Wide then "nowrap" else "wrap"),
                     <.button(^.marginRight := "0.35rem", ^.onClick --> markSelected(true), "Mark read"),
                     <.button(^.marginRight := "0.35rem", ^.onClick --> markSelected(false), "Mark unread"),
-                    <.button(^.marginRight := "0.35rem", ^.onClick --> toggleStar, if starred then "Unstar" else "Star"),
+                    <.button(
+                      ^.marginRight := "0.35rem",
+                      ^.onClick --> toggleStar,
+                      if starred then "Unstar" else "Star"
+                    ),
                     " ",
                     if selectedRead then <.span(^.color := "#666", "read") else <.span(^.color := "#1a6f2b", "unread")
                   ),

@@ -26,3 +26,11 @@
 - Existing auth flow still works for `/rest/user/settings`.
 - Category and feed entries endpoints still return data with existing params.
 - Migration from existing DB applies new settings columns and app starts cleanly.
+
+## Responsive layout checks
+- Resize browser from wide desktop to narrow/mobile width and verify panes reflow without horizontal clipping.
+- Switch between landscape and portrait widths and confirm pane placement updates immediately.
+- On wide screens, verify pane headers/actions stay on a single horizontal line.
+- On narrow screens, verify controls wrap without overlap and remain clickable.
+- Drag subscription and listing pane resizers, then resize browser; verify pane widths remain constrained and usable.
+- Verify long feed names, entry titles, and meta text truncate with ellipsis instead of overflowing.

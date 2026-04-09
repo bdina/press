@@ -27,7 +27,7 @@ object LoggedInNav:
       val p = ctx.props
       def btn(label: String, isActive: Boolean, cb: Callback) =
         <.button(
-          ^.marginRight := "0.45rem",
+          ^.flexShrink := "0",
           ^.onClick --> cb,
           if isActive then <.strong(label) else label
         )
@@ -35,13 +35,20 @@ object LoggedInNav:
         ^.display := "flex",
         ^.justifyContent := "space-between",
         ^.alignItems := "center",
+        ^.columnGap := "0.5rem",
+        ^.flexWrap := "wrap",
         ^.padding := "0.35rem 0.5rem",
         ^.borderBottom := "1px solid #ddd",
         <.div(
+          ^.display := "flex",
+          ^.alignItems := "center",
+          ^.columnGap := "0.45rem",
+          ^.flexWrap := "wrap",
+          ^.minWidth := "0",
           btn("Reader", p.active == View.Reader, p.goReader),
           btn("Subscriptions", p.active == View.Subscriptions, p.goSubscriptions),
           btn("Settings", p.active == View.Settings, p.goSettings),
           if p.showAdminLink then btn("Users", p.active == View.AdminUsers, p.goAdminUsers) else EmptyVdom
         ),
-        <.button(^.onClick --> p.onLogout, "Logout")
+        <.button(^.flexShrink := "0", ^.onClick --> p.onLogout, "Logout")
       )
