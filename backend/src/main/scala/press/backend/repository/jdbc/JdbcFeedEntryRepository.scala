@@ -279,7 +279,7 @@ object JdbcFeedEntryRepository:
           val entryId = rs.getLong(1)
           val statusId = rs.getLong(2)
           val hasStatus = !rs.wasNull()
-          val published = Option(rs.getTimestamp(9)).map(_.toInstant.toEpochMilli)
+          val published = Option(rs.getTimestamp(9)).orElse(Option(rs.getTimestamp(10))).map(_.toInstant.toEpochMilli)
           val rssUrl = rs.getString(13)
           val subId = rs.getLong(14)
           val idStr =
@@ -314,7 +314,7 @@ object JdbcFeedEntryRepository:
       val entryId = rs.getLong(1)
       val statusId = rs.getLong(2)
       val hasStatus = !rs.wasNull()
-      val published = Option(rs.getTimestamp(9)).map(_.toInstant.toEpochMilli)
+      val published = Option(rs.getTimestamp(9)).orElse(Option(rs.getTimestamp(10))).map(_.toInstant.toEpochMilli)
       val rssUrl = rs.getString(13)
       val subId = rs.getLong(14)
       val idStr =
@@ -736,6 +736,7 @@ object JdbcFeedEntryRepository:
       url: Option[String],
       author: Option[String],
       published: Option[java.sql.Timestamp],
+      insertedAt: java.sql.Timestamp,
       feedTitle: String,
       feedLink: Option[String],
       rssUrl: String,
@@ -749,7 +750,7 @@ object JdbcFeedEntryRepository:
       val in = statusIds.distinct.mkString(",")
       Using.resource(
         c.prepareStatement(
-          s"""SELECT fes.id, fe.id, fs.id, fec.title, fe.url, fe.author, fe.published, fs.title, f.link, f.rss_url,
+          s"""SELECT fes.id, fe.id, fs.id, fec.title, fe.url, fe.author, fe.published, fe.inserted_at, fs.title, f.link, f.rss_url,
             |fec.content, fc.name
             |FROM feed_entry_status fes
             |JOIN feed_entry fe ON fe.id = fes.entry_id
@@ -772,10 +773,11 @@ object JdbcFeedEntryRepository:
               url = Option(rs.getString(5)).filter(_.nonEmpty),
               author = Option(rs.getString(6)).filter(_.nonEmpty),
               published = Option(rs.getTimestamp(7)),
-              feedTitle = rs.getString(8),
-              feedLink = Option(rs.getString(9)).filter(_.nonEmpty),
-              rssUrl = rs.getString(10),
-              content = Option(rs.getString(11)).filter(_.nonEmpty),
-              categoryLabel = Option(rs.getString(12)).filter(_.nonEmpty)
+              insertedAt = rs.getTimestamp(8),
+              feedTitle = rs.getString(9),
+              feedLink = Option(rs.getString(10)).filter(_.nonEmpty),
+              rssUrl = rs.getString(11),
+              content = Option(rs.getString(12)).filter(_.nonEmpty),
+              categoryLabel = Option(rs.getString(13)).filter(_.nonEmpty)
             )
           b.result()

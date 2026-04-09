@@ -11,8 +11,6 @@ import press.backend.feed.RssParser
 @RunWith(classOf[JUnitRunner])
 final class RssParserSpec extends AnyFunSuite, Matchers:
 
-  private val sampleFetchedAt = Instant.parse("2024-06-01T15:30:00Z")
-
   test("parse RSS with media: elements but no xmlns:media (Reason.com-style)"):
     val xml =
       """<?xml version="1.0" encoding="UTF-8"?><rss version="0.92">
@@ -26,26 +24,25 @@ final class RssParserSpec extends AnyFunSuite, Matchers:
         |</item>
         |</channel>
         |</rss>""".stripMargin
-    val r = RssParser.parse(xml.getBytes(StandardCharsets.UTF_8), sampleFetchedAt)
+    val r = RssParser.parse(xml.getBytes(StandardCharsets.UTF_8))
     r match
       case Left(msg) => fail(s"parse failed: $msg")
       case Right((title, link, items)) =>
         (title, link, items.size, items.headOption.exists(_.guid.nonEmpty)) shouldBe
           (Some("Reason.com"), Some("https://reason.com/"), 1, true)
-        items.head.published shouldBe Some(sampleFetchedAt)
+        items.head.published shouldBe None
 
-  test("uses fetchedAt when item has no pubDate"):
+  test("keeps published empty when item has no publish or update date"):
     val xml =
       """<?xml version="1.0" encoding="UTF-8"?><rss version="2.0">
         |<channel><title>T</title><link>https://x/</link>
         |<item><title>A</title><link>https://x/a</link></item>
         |</channel></rss>""".stripMargin
-    val fetchedAt = Instant.parse("2025-03-10T08:00:00Z")
-    RssParser.parse(xml.getBytes(StandardCharsets.UTF_8), fetchedAt) match
+    RssParser.parse(xml.getBytes(StandardCharsets.UTF_8)) match
       case Left(msg) => fail(msg)
       case Right((_, _, items)) =>
         items should have size 1
-        items.head.published shouldBe Some(fetchedAt)
+        items.head.published shouldBe None
 
   test("uses feed pubDate when present"):
     val xml =
@@ -57,9 +54,26 @@ final class RssParserSpec extends AnyFunSuite, Matchers:
         |<pubDate>Wed, 01 Jan 2024 12:00:00 GMT</pubDate>
         |</item>
         |</channel></rss>""".stripMargin
-    val ignored = Instant.parse("2099-01-01T00:00:00Z")
     val expected = Instant.parse("2024-01-01T12:00:00Z")
-    RssParser.parse(xml.getBytes(StandardCharsets.UTF_8), ignored) match
+    RssParser.parse(xml.getBytes(StandardCharsets.UTF_8)) match
+      case Left(msg) => fail(msg)
+      case Right((_, _, items)) =>
+        items should have size 1
+        items.head.published shouldBe Some(expected)
+
+  test("uses updated date when published date is absent"):
+    val xml =
+      """<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom">
+        |<title>T</title>
+        |<entry>
+        |<title>A</title>
+        |<id>tag:x,2024:a</id>
+        |<updated>2024-01-02T03:04:05Z</updated>
+        |<link href="https://x/a"/>
+        |</entry>
+        |</feed>""".stripMargin
+    val expected = Instant.parse("2024-01-02T03:04:05Z")
+    RssParser.parse(xml.getBytes(StandardCharsets.UTF_8)) match
       case Left(msg) => fail(msg)
       case Right((_, _, items)) =>
         items should have size 1
@@ -77,7 +91,7 @@ final class RssParserSpec extends AnyFunSuite, Matchers:
         |<content:encoded><![CDATA[<p>full body</p><img src="https://x/img.jpg" />]]></content:encoded>
         |</item>
         |</channel></rss>""".stripMargin
-    RssParser.parse(xml.getBytes(StandardCharsets.UTF_8), sampleFetchedAt) match
+    RssParser.parse(xml.getBytes(StandardCharsets.UTF_8)) match
       case Left(msg) => fail(msg)
       case Right((_, _, items)) =>
         items should have size 1
@@ -95,7 +109,7 @@ final class RssParserSpec extends AnyFunSuite, Matchers:
         |<description><![CDATA[only teaser]]></description>
         |</item>
         |</channel></rss>""".stripMargin
-    RssParser.parse(xml.getBytes(StandardCharsets.UTF_8), sampleFetchedAt) match
+    RssParser.parse(xml.getBytes(StandardCharsets.UTF_8)) match
       case Left(msg) => fail(msg)
       case Right((_, _, items)) =>
         items should have size 1
@@ -114,7 +128,7 @@ final class RssParserSpec extends AnyFunSuite, Matchers:
         |<content:encoded type="text/plain"><![CDATA[plain text body]]></content:encoded>
         |</item>
         |</channel></rss>""".stripMargin
-    RssParser.parse(xml.getBytes(StandardCharsets.UTF_8), sampleFetchedAt) match
+    RssParser.parse(xml.getBytes(StandardCharsets.UTF_8)) match
       case Left(msg) => fail(msg)
       case Right((_, _, items)) =>
         items should have size 1

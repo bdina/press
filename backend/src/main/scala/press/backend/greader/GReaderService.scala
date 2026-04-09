@@ -297,7 +297,7 @@ object GReaderService:
   private def entryToJson(r: JdbcFeedEntryRepository.GreaderEntryRow): JsObject =
     val hex = java.lang.Long.toHexString(r.statusId)
     val tagId = s"tag:google.com,2005:reader/item/$hex"
-    val pubSec = r.published.map(_.toInstant.getEpochSecond.toDouble).getOrElse(0.0)
+    val pubSec = r.published.getOrElse(r.insertedAt).toInstant.getEpochSecond.toDouble
     val href = r.url.orElse(r.feedLink).getOrElse(r.rssUrl)
     val summary = r.content.getOrElse("")
     val folderVec: Vector[JsValue] = r.categoryLabel match

@@ -28,8 +28,7 @@ object FeedService:
       RssHttpFetch.fetch(url) match
         case Left(msg) => Left(ApiError(msg, Some("FETCH_FAILED")))
         case Right(bytes) =>
-          val fetchedAt = Instant.now()
-          RssParser.parse(bytes, fetchedAt) match
+          RssParser.parse(bytes) match
             case Left(msg) => Left(ApiError(msg, Some("PARSE_FAILED")))
             case Right((ftitle, flink, _)) =>
               Right(FeedInfo(url, ftitle.orElse(flink)))
@@ -48,7 +47,7 @@ object FeedService:
               case Left(msg) => Left(ApiError(msg, Some("FETCH_FAILED")))
               case Right(bytes) =>
                 val fetchedAt = Instant.now()
-                RssParser.parse(bytes, fetchedAt) match
+                RssParser.parse(bytes) match
                   case Left(msg) => Left(ApiError(msg, Some("PARSE_FAILED")))
                   case Right(triple) => Right((triple, fetchedAt))
           fetched match
@@ -190,7 +189,7 @@ object FeedService:
         false
       case Right(bytes) =>
         val fetchedAt = Instant.now()
-        RssParser.parse(bytes, fetchedAt) match
+        RssParser.parse(bytes) match
           case Left(msg) =>
             Using.resource(ds.getConnection): c =>
               JdbcFeedRepository.recordFetchFailure(c, feedId, msg)

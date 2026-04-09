@@ -60,7 +60,7 @@ final class GReaderRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
     given scala.concurrent.ExecutionContext = system.dispatcher
     (PressRoutes.build(ds, cfg), ds)
 
-  private def insertFeedWithUnreadEntry(ds: javax.sql.DataSource, userId: Long): Unit =
+  private def insertFeedWithUnreadEntry(ds: javax.sql.DataSource, userId: Long): Long =
     Using.resource(ds.getConnection): c =>
       val feedId = Using.resource(
         c.prepareStatement("INSERT INTO feed (rss_url, title, error_count) VALUES (?, ?, 0)", Statement.RETURN_GENERATED_KEYS)
@@ -118,6 +118,7 @@ final class GReaderRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
         st.setLong(3, entryId)
         st.executeUpdate()
       c.commit()
+      subId
 
   test("ClientLogin fails without reader API password"):
     val route = routeWithDs("greader_a")
@@ -249,7 +250,7 @@ final class GReaderRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
     Post("/rest/user/initialSetup", HttpEntity(ContentTypes.`application/json`, """{"name":"u2","password":"webpass123","email":"a@b.c"}""")) ~>
       route ~> check:
       status shouldBe StatusCodes.OK
-    insertFeedWithUnreadEntry(ds, 1L)
+    val subId = insertFeedWithUnreadEntry(ds, 1L)
     val web = BasicHttpCredentials("u2", "webpass123")
     var apiPass = ""
     Post(
@@ -269,6 +270,12 @@ final class GReaderRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
       authVal =
         responseAs[String].linesIterator.find(_.startsWith("Auth=")).getOrElse(fail("no Auth")).stripPrefix("Auth=").trim
     val authH = RawHeader("Authorization", s"GoogleLogin auth=$authVal")
+    Get(s"/rest/feed/entries?id=$subId&readType=ALL&offset=0&limit=10&order=DESC") ~>
+      addCredentials(web) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      val webEntries = responseAs[String].parseJson.asJsObject.fields("entries").asInstanceOf[JsArray].elements
+      webEntries should have length 1
+      webEntries.head.asJsObject.fields("published").asInstanceOf[JsNumber].value.toLong should be > 0L
     Get("/api/greader.php/reader/api/0/unread-count?output=json") ~> addHeader(authH) ~> route ~> check:
       status shouldBe StatusCodes.OK
       val uc = responseAs[String].parseJson.asJsObject
@@ -296,7 +303,10 @@ final class GReaderRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
       ) ~> addHeader(authH) ~> route ~> check:
         status shouldBe StatusCodes.OK
         val cj = responseAs[String].parseJson.asJsObject
-        cj.fields("items").asInstanceOf[JsArray].elements should have length 1
+        val items = cj.fields("items").asInstanceOf[JsArray].elements
+        items should have length 1
+        val publishedSec = items.head.asJsObject.fields("published").asInstanceOf[JsNumber].value.toLong
+        publishedSec should be > 0L
     Using.resource(ds.getConnection): c =>
       Using.resource(
         c.prepareStatement("UPDATE feed_entry_status SET is_read = TRUE WHERE user_id = ? AND id = ?")

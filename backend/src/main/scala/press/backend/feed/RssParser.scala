@@ -22,27 +22,26 @@ object RssParser:
       if replaced eq text then bytes
       else replaced.getBytes(StandardCharsets.UTF_8)
 
-  def parse(
-      bytes: Array[Byte],
-      fetchedAt: Instant
-  ): Either[String, (Option[String], Option[String], List[FeedItemUpsert])] =
+  def parse(bytes: Array[Byte]): Either[String, (Option[String], Option[String], List[FeedItemUpsert])] =
     try
       val input = SyndFeedInput()
       val normalized = patchUnboundMediaPrefix(bytes)
       val feed = input.build(XmlReader(ByteArrayInputStream(normalized)))
       val title = Option(feed.getTitle).map(_.trim).filter(_.nonEmpty)
       val link = Option(feed.getLink).map(_.trim).filter(_.nonEmpty)
-      val items = feed.getEntries.asScala.toList.map(entryToUpsert(_, fetchedAt))
+      val items = feed.getEntries.asScala.toList.map(entryToUpsert)
       Right((title, link, items))
     catch
       case e: Exception => Left(Option(e.getMessage).filter(_.nonEmpty).getOrElse("parse failed"))
 
-  private def entryToUpsert(e: SyndEntry, fetchedAt: Instant): FeedItemUpsert =
+  private def entryToUpsert(e: SyndEntry): FeedItemUpsert =
     val guid = stableGuid(e)
     val url = Option(e.getLink).map(_.trim).filter(_.nonEmpty)
     val author = Option(e.getAuthor).map(_.trim).filter(_.nonEmpty)
     val published =
-      Option(e.getPublishedDate).map(d => Instant.ofEpochMilli(d.getTime)).orElse(Some(fetchedAt))
+      Option(e.getPublishedDate)
+        .orElse(Option(e.getUpdatedDate))
+        .map(d => Instant.ofEpochMilli(d.getTime))
     val etitle = Option(e.getTitle).map(_.trim).filter(_.nonEmpty)
     val selected = preferredContentAndMime(e).orElse(descriptionContentAndMime(e))
     FeedItemUpsert(
