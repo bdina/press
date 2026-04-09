@@ -12,7 +12,7 @@
 ```mermaid
 flowchart LR
   ui[ScalaJsReact] --> http[PekkoHttpServer]
-  http --> routes[RouteModules]
+  http --> routes[PressRoutesPlusGReader]
   routes --> auth[AuthDirective]
   routes --> svc[ApplicationServices]
   svc --> repo[JdbcRepositories]
@@ -25,45 +25,41 @@ flowchart LR
 
 ## Package layout (backend)
 
-Convention: root package `press`. Implementers mirror this tree so small models do not invent competing layouts.
+Convention: root package `press`. The MVP keeps **HTTP wiring** in two route objects; services and JDBC types follow the
+tree below.
 
 ```text
 backend/src/main/scala/press/
   backend/
     Main.scala
     config/AppConfig.scala
-    db/DbTx.scala
     db/SchemaMigrationRunner.scala
-    auth/AuthDirectives.scala
-    routes/
-      AdminRoutes.scala
-      CategoryRoutes.scala
-      EntryRoutes.scala
-      FeedRoutes.scala
-      ServerRoutes.scala
-      UserRoutes.scala
+    api/
+      PressRoutes.scala          # /rest/..., static assets, index.html
+      GReaderRoutes.scala        # /api/greader.php/...
+      AuthDirectives.scala
+      JsonFormats.scala
+      dto/Dtos.scala
     service/
       CategoryService.scala
       EntryService.scala
-      FeedFetchService.scala
+      FeedService.scala
       OpmlService.scala
-      ServerInfoService.scala
-      SubscriptionService.scala
-      UserService.scala
-    repository/
-      FeedRepository.scala
-      UserRepository.scala
-      ... (one trait per aggregate)
+      UserProfileService.scala
+      ...
     repository/jdbc/
       JdbcFeedRepository.scala
       JdbcUserRepository.scala
       ...
+    greader/
+    feed/
+    refresh/FeedRefreshScheduler.scala
+    realtime/UiUpdateNotifier.scala
 ```
 
-`shared/` (optional MVP): `press.shared.dto` for enums and case classes shared with Scala.js if cross-compilation is
-enabled later.
+`shared/`: JVM `press` DTOs for JSON and reuse where helpful.
 
-`frontend/`: `press.frontend` with `components/`, `pages/`, `services/ApiClient.scala`, `Router.scala`.
+`frontend/`: `press.frontend` with `components/`, `pages/`, `ApiClient.scala`, `Router.scala`.
 
 ## Configuration (Typesafe Config / HOCON)
 
@@ -85,6 +81,7 @@ press {
   allow-registrations = false
   image-proxy-enabled = false
   demo-account-enabled = false
+  # demo-account-name = "demo"   # optional; blocks self-delete for that user when demo mode is on
 }
 # Override examples:
 # -Dpress.http.port=9090

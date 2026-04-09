@@ -53,6 +53,10 @@ final class AppConfig(val raw: Config):
   val allowRegistrations: Boolean = raw.getBoolean("press.allow-registrations")
   val imageProxyEnabled: Boolean = raw.getBoolean("press.image-proxy-enabled")
   val demoAccountEnabled: Boolean = raw.getBoolean("press.demo-account-enabled")
+  val demoAccountName: Option[String] =
+    if raw.hasPath("press.demo-account-name") then
+      Option(raw.getString("press.demo-account-name")).map(_.trim).filter(_.nonEmpty)
+    else None
   val appVersion: String = raw.getString("press.app-version")
   val minimumPasswordLength: Int =
     if raw.hasPath("press.minimum-password-length") then raw.getInt("press.minimum-password-length") else 8

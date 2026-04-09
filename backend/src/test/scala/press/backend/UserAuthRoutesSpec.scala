@@ -193,3 +193,30 @@ final class UserAuthRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest
         |"disablePullToRefresh":false,"primaryColor":null}""".stripMargin
     Post("/rest/user/settings", HttpEntity(ContentTypes.`application/json`, body)) ~> route ~> check:
       status shouldBe StatusCodes.Unauthorized
+
+  test("delete account forbidden for last admin"):
+    val (route, _) = routeWithDs("press_user_delete_admin")
+    Post(
+      "/rest/user/initialSetup",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"admin","password":"secret12","email":"a@b.c"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    val creds = BasicHttpCredentials("admin", "secret12")
+    Post("/rest/user/profile/deleteAccount") ~> addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.Forbidden
+
+  test("delete account succeeds for non-admin when another admin exists"):
+    val (route, _) = routeWithDs("press_user_delete_ok")
+    Post(
+      "/rest/user/initialSetup",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"admin","password":"secret12","email":"a@b.c"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    Post(
+      "/rest/user/register",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"u2","password":"secret12","email":"u2@b.c"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    val u2 = BasicHttpCredentials("u2", "secret12")
+    Post("/rest/user/profile/deleteAccount") ~> addCredentials(u2) ~> route ~> check:
+      status shouldBe StatusCodes.OK

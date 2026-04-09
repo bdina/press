@@ -542,3 +542,25 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
       status shouldBe StatusCodes.NotFound
       val body = responseAs[ApiError]
       body.code shouldBe Some("NOT_FOUND")
+
+  test("favicon route rejects non-numeric subscription id"):
+    val (route, _, _) = routeWithDs("press_feed_favicon_bad")
+    Post(
+      "/rest/user/initialSetup",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"fv","password":"secret12","email":"a@b.c"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    val creds = BasicHttpCredentials("fv", "secret12")
+    Get("/rest/feed/favicon/abc") ~> addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.BadRequest
+
+  test("favicon route returns not found for unknown subscription"):
+    val (route, _, _) = routeWithDs("press_feed_favicon_nf")
+    Post(
+      "/rest/user/initialSetup",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"fv2","password":"secret12","email":"a@b.c"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    val creds = BasicHttpCredentials("fv2", "secret12")
+    Get("/rest/feed/favicon/99999") ~> addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.NotFound

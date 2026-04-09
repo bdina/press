@@ -17,15 +17,17 @@ target. Design references: [CommaFeed](https://github.com/Athou/commafeed),
 8. [NATIVE_IMAGE.md](NATIVE_IMAGE.md) — GraalVM constraints and CI/build expectations.
 9. [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) — phased work breakdown for small models.
 10. [DECISIONS/](DECISIONS/) — ADRs for locked-in choices.
+11. [ROUTE_INVENTORY.md](ROUTE_INVENTORY.md) — implemented REST + Google Reader paths vs OpenAPI scope.
+12. [DOC_IMPLEMENTATION_GAPS.md](DOC_IMPLEMENTATION_GAPS.md) — reconciled doc/code decisions (see register).
 
-## Repository layout (target, not yet scaffolded)
+## Repository layout
 
 | Path | Role |
 |------|------|
-| `shared/` | Cross-compiled DTOs and validation-friendly types aligned with OpenAPI schemas. |
-| `backend/` | Pekko HTTP routes, services, JDBC repositories, refresh scheduler, OPML/feed adapters. |
-| `frontend/` | Scala.js UI consuming the documented API. |
-| `docs/` | Architecture, OpenAPI, usage, and ADRs. |
+| `shared/` | JVM DTOs and JSON codecs kept in sync with OpenAPI (MVP hand parity). |
+| `backend/` | Pekko HTTP routes (`api/PressRoutes`, `api/GReaderRoutes`), services, JDBC, refresh scheduler, OPML. |
+| `frontend/` | Scala.js + scalajs-react UI. |
+| `docs/` | Architecture, OpenAPI contract, migrations mirror under `docs/db/`, ADRs. |
 
 ## Conventions
 

@@ -3,8 +3,8 @@
 Schema targets **H2** file-backed storage first. Table and column names are **lowercase** for fewer quoting surprises.
 IDs are **BIGINT** identity keys unless noted.
 
-**Canonical DDL**: [db/V001__init.sql](db/V001__init.sql) — copy into `backend/src/main/resources/db/migration/` when the backend
-module exists; keep `docs/` and backend copies in sync until codegen or a single source is automated.
+**Canonical DDL**: the same versioned files live in [docs/db/](db/) (for human review) and
+`backend/src/main/resources/db/migration/` (what the app runs); keep them identical per [MIGRATIONS.md](MIGRATIONS.md).
 
 ## Entity relationship (conceptual)
 

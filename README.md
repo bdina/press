@@ -82,14 +82,14 @@ named volume above.
 **Direct `docker build` targets:** `press-jvm` and `press-native` (see [`Dockerfile`](Dockerfile)). Optional base tag:
 `docker build --build-arg GRAAL_TAG=25 --target press-jvm -t press:jvm .`
 
-## Implemented (MVP slice)
+## Implemented (MVP)
 
-- Gradle multi-module: `shared`, `backend` (see [settings.gradle](settings.gradle))
-- H2 schema migration `V001` and JDBC user + settings repositories
-- `GET /rest/server/get`, `POST /rest/user/initialSetup`, `POST /rest/user/register` (when `press.allow-registrations`)
-- HTTP Basic and `X-Press-Api-Key`: `GET`/`POST /rest/user/settings`, `GET`/`POST /rest/user/profile`
-- Default `user_settings` row created on initial setup and registration
-- Graal `nativeImage` task (requires GraalVM `native-image` on PATH) after `:backend:shadowJar`
+- Gradle multi-module: `shared`, `backend`, `frontend` (see [settings.gradle](settings.gradle))
+- H2 migrations `V001`–`V007`, JDBC repositories, feed refresh scheduler, SSE unread/tree hints (`/rest/ui/events`)
+- CommaFeed-style REST under `/rest/…` (categories, feeds, entries, OPML, admin users, image proxy when enabled); contract in [docs/openapi/press-api.yaml](docs/openapi/press-api.yaml)
+- HTTP Basic and `X-Press-Api-Key` for authenticated routes; optional `POST /rest/user/profile/deleteAccount` (blocks last admin / configured demo user)
+- Google Reader–compatible API at `/api/greader.php` for NetNewsWire (FreshRSS account type); see [docs/API_CONTRACT.md](docs/API_CONTRACT.md)
+- Scala.js UI (`frontend`) bundled into the backend JAR; Graal `nativeImage` after `:backend:shadowJar` ([docs/NATIVE_IMAGE.md](docs/NATIVE_IMAGE.md))
 
 ## Frontend
 

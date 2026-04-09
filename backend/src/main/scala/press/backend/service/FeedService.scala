@@ -2,6 +2,7 @@ package press.backend.service
 
 import press.backend.api.AuthUser
 import press.backend.api.dto.*
+import press.backend.feed.ImageHttpFetch
 import press.backend.feed.RssHttpFetch
 import press.backend.feed.RssParser
 import press.backend.feed.RssXmlBuilder
@@ -222,6 +223,26 @@ object FeedService:
         case Some(sub) =>
           val _ = refreshSingleFeed(ds, sub.feedId, sub.rssUrl)
           Right(())
+
+  def faviconPng(ds: DataSource, auth: AuthUser, subscriptionId: Long): Either[ApiError, Array[Byte]] =
+    Using.resource(ds.getConnection): c =>
+      JdbcFeedSubscriptionRepository.findByIdForUser(c, auth.userId, subscriptionId) match
+        case None => Left(ApiError("subscription not found", Some("NOT_FOUND")))
+        case Some(sub) =>
+          hostFromRssUrl(sub.rssUrl) match
+            case None => Left(ApiError("could not derive host for favicon", Some("NOT_FOUND")))
+            case Some(host) =>
+              val enc = java.net.URLEncoder.encode(host, java.nio.charset.StandardCharsets.UTF_8)
+              val url = s"https://www.google.com/s2/favicons?domain=$enc&sz=32"
+              ImageHttpFetch.fetchImage(url) match
+                case Left(msg) => Left(ApiError(msg, Some("FETCH_FAILED")))
+                case Right((bytes, _)) => Right(bytes)
+
+  private def hostFromRssUrl(rssUrl: String): Option[String] =
+    try
+      val uri = java.net.URI.create(rssUrl.trim)
+      Option(uri.getHost).map(_.trim).filter(_.nonEmpty)
+    catch case _: Exception => None
 
   def markFeed(ds: DataSource, auth: AuthUser, req: MarkRequest): Either[ApiError, Unit] =
     req.id.trim.toLongOption match

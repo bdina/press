@@ -93,3 +93,17 @@ object UserProfileService:
           case e: Exception =>
             c.rollback()
             throw e
+
+  def deleteOwnAccount(ds: DataSource, cfg: AppConfig, auth: AuthUser): Either[ApiError, Unit] =
+    Using.resource(ds.getConnection): c =>
+      JdbcUserRepository.findById(c, auth.userId) match
+        case None => Left(ApiError("user not found", Some("NOT_FOUND")))
+        case Some(u) =>
+          cfg.demoAccountName match
+            case Some(demo) if cfg.demoAccountEnabled && u.name == demo =>
+              Left(ApiError("cannot delete demo account", Some("FORBIDDEN")))
+            case _ =>
+              if JdbcUserRepository.isAdmin(c, auth.userId) && JdbcUserRepository.countAdminUsers(c) <= 1 then
+                Left(ApiError("cannot delete the last admin", Some("FORBIDDEN")))
+              else if JdbcUserRepository.deletePressUser(c, auth.userId) then Right(())
+              else Left(ApiError("user not found", Some("NOT_FOUND")))

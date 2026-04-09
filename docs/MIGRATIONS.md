@@ -7,9 +7,8 @@
 - **Version table** `press_schema_version(version INT PRIMARY KEY)` stores a single row or one row per applied script;
   simplest: single row `current_version`.
 - All DDL lives under `backend/src/main/resources/db/migration/` as `V001__init.sql`, `V002__....sql`, etc.
-  ([V002__subscription_filter.sql](db/V002__subscription_filter.sql) adds `feed_subscription.filter`.)
-- **Canonical first script** is maintained in-repo at [db/V001__init.sql](db/V001__init.sql); copy it into the backend
-  module when created and keep them identical until a single-source automation exists.
+- **`docs/db/` mirror**: the same `V00N__*.sql` filenames are kept under [docs/db/](db/) (V001 through V007 as of this
+  writing) so documentation and code stay aligned; update both places when adding a migration.
 
 ## Startup sequence
 

@@ -1,0 +1,5 @@
+ALTER TABLE press_user
+  ADD COLUMN IF NOT EXISTS full_name VARCHAR(512);
+
+ALTER TABLE press_user
+  ADD COLUMN IF NOT EXISTS password_change_required BOOLEAN NOT NULL DEFAULT FALSE;

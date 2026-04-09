@@ -365,13 +365,17 @@ paths:
           in: query
           required: true
           schema: { type: string }
+          description: Absolute http(s) URL of an image to fetch server-side.
       responses:
         '200':
-          description: Image bytes
+          description: Image bytes (content-type from upstream when parseable)
           content:
             image/png: { schema: { type: string, format: binary } }
+            image/jpeg: { schema: { type: string, format: binary } }
+            image/gif: { schema: { type: string, format: binary } }
+            application/octet-stream: { schema: { type: string, format: binary } }
         '403': { description: Proxy disabled }
-        '503': { description: Upstream failure }
+        '503': { description: Upstream failure or not an image }
   /rest/ui/events:
     get:
       operationId: uiEvents
@@ -791,16 +795,6 @@ paths:
             application/json:
               schema: { type: integer, format: int64, description: Subscription id }
         '503': { description: Subscribe failed }
-    get:
-      operationId: subscribeGetRedirect
-      parameters:
-        - name: url
-          in: query
-          required: true
-          schema: { type: string }
-      responses:
-        '307':
-          description: Temporary redirect after subscribe attempt
   /rest/feed/unsubscribe:
     post:
       operationId: unsubscribe
@@ -829,6 +823,7 @@ paths:
   /rest/feed/favicon/{id}:
     get:
       operationId: getFavicon
+      summary: Subscription favicon (PNG from hosted favicon service)
       parameters:
         - name: id
           in: path
@@ -836,11 +831,24 @@ paths:
           schema: { type: integer, format: int64 }
       responses:
         '200':
-          description: Icon bytes
+          description: PNG icon bytes
           content:
-            '*/*':
+            image/png:
               schema: { type: string, format: binary }
-        '404': { description: Not found }
+        '404': { description: Not found or host could not be resolved }
+  /rest/feed/refresh:
+    get:
+      operationId: refreshOneFeed
+      summary: Refresh a single subscription (fetch feed and merge entries)
+      parameters:
+        - name: id
+          in: query
+          required: true
+          schema: { type: integer, format: int64 }
+          description: Subscription id
+      responses:
+        '200': { description: OK }
+        '404': { description: Subscription not found }
   /rest/feed/modify:
     post:
       operationId: modifyFeed

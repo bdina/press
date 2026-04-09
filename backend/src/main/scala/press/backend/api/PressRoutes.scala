@@ -45,6 +45,7 @@ import press.backend.service.OpmlService
 import press.backend.service.InitialSetupService
 import press.backend.service.RegistrationService
 import press.backend.service.UserProfileService
+import press.backend.service.ImageProxyService
 import press.backend.service.UserSettingsService
 import press.backend.greader.GReaderSessionStore
 import press.backend.realtime.UiUpdateNotifier
@@ -133,12 +134,28 @@ object PressRoutes:
                 )
             }
           concat(
+            get:
+              path("server" / "proxy"):
+                parameters("u"): u =>
+                  ImageProxyService.proxy(cfg, u) match
+                    case Left((code, err)) => complete((code, err))
+                    case Right((bytes, ct)) => complete(HttpEntity(ct, bytes)),
             pathPrefix("user"):
               concat(
                 path("events" / "token"):
                   post:
                     val (token, expiresInSeconds) = UiUpdateNotifier.issueToken(auth.userId)
                     complete(UiEventsTokenResponse(token = token, expiresInSeconds = expiresInSeconds)),
+                path("profile" / "deleteAccount"):
+                  post:
+                    onSuccess(Future(blocking(UserProfileService.deleteOwnAccount(ds, cfg, auth)))):
+                      case Right(_) => complete(StatusCodes.OK)
+                      case Left(err) =>
+                        val sc = err.code match
+                          case Some("FORBIDDEN") => StatusCodes.Forbidden
+                          case Some("NOT_FOUND") => StatusCodes.NotFound
+                          case _ => StatusCodes.BadRequest
+                        complete((sc, err)),
                 path("profile"):
                   (get:
                     onSuccess(Future(blocking(UserProfileService.get(ds, auth)))):
@@ -446,6 +463,20 @@ object PressRoutes:
                                 case Some("NOT_FOUND") => StatusCodes.NotFound
                                 case _ => StatusCodes.BadRequest
                               complete((sc, err)),
+                get:
+                  path("favicon" / Segment): raw =>
+                    raw.toLongOption match
+                      case None =>
+                        complete((StatusCodes.BadRequest, ApiError("invalid id", Some("BAD_REQUEST"))))
+                      case Some(sid) =>
+                        onSuccess(Future(blocking(FeedService.faviconPng(ds, auth, sid)))):
+                          case Right(bytes) =>
+                            complete(HttpEntity(MediaTypes.`image/png`, bytes))
+                          case Left(err) =>
+                            val sc = err.code match
+                              case Some("NOT_FOUND") => StatusCodes.NotFound
+                              case _ => StatusCodes.BadRequest
+                            complete((sc, err)),
                 get:
                   path("export"):
                     val xml = blocking(OpmlService.exportOpml(ds, auth))

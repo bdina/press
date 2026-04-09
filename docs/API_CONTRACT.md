@@ -38,7 +38,7 @@ response—copy it into NetNewsWire. You can **Clear** the password there as wel
 | Method | Path | Auth | Notes |
 |--------|------|------|-------|
 | GET | `/rest/server/get` | none | `ServerInfo`: version, flags, `initialSetupRequired`. |
-| GET | `/rest/server/proxy` | user | `u` query: proxied image bytes if `imageProxyEnabled`. |
+| GET | `/rest/server/proxy` | user | `u` query: absolute image URL; returns bytes when `press.image-proxy-enabled` is true. **403** if disabled; **503** if fetch fails or response is not `image/*`. |
 | GET | `/rest/ui/events` | token query | `text/event-stream` realtime updates. Requires `token` from `/rest/user/events/token`. |
 
 ### User (`/rest/user`)
@@ -52,7 +52,7 @@ response—copy it into NetNewsWire. You can **Clear** the password there as wel
 | POST | `/rest/user/events/token` | user | Mint short-lived token for `/rest/ui/events`. |
 | GET | `/rest/user/profile` | user | Includes `apiKey`, `admin` flag. |
 | POST | `/rest/user/profile` | user | Password change requires `currentPassword`. JSON body includes optional `readerApiPassword` plaintext only when `generateReaderApiPassword` was set in the request. |
-| POST | `/rest/user/profile/deleteAccount` | user | 403 for last admin or demo policy. |
+| POST | `/rest/user/profile/deleteAccount` | user | **403** if user is the last admin, or if `press.demo-account-enabled` and username matches optional `press.demo-account-name`. |
 
 Password reset endpoints are **optional** for MVP; include in OpenAPI only when `smtp` recovery is implemented.
 
@@ -88,12 +88,13 @@ Password reset endpoints are **optional** for MVP; include in OpenAPI only when 
 | GET | `/rest/feed/entries` | user | Subscription id as string query `id`. |
 | GET | `/rest/feed/entriesAsFeed` | user | RSS XML. |
 | POST | `/rest/feed/fetch` | user | `FeedInfoRequest` → `FeedInfo`. |
-| POST | `/rest/feed/subscribe` | user | Body or `GET` with `url` redirect (legacy). |
+| POST | `/rest/feed/subscribe` | user | JSON body only; **initial feed fetch is synchronous** before response. |
 | POST | `/rest/feed/unsubscribe` | user | `IdRequest`. |
 | GET | `/rest/feed/get/{id}` | user | `Subscription`. |
-| GET | `/rest/feed/favicon/{id}` | user | Raw bytes; `Cache-Control` if possible. |
-| POST | `/rest/feed/modify` | user | MVP: name, category, position; **filter** fields deferred unless in scope. |
+| GET | `/rest/feed/favicon/{id}` | user | PNG icon (resolved via public favicon service from feed URL host). |
+| POST | `/rest/feed/modify` | user | Name, category, position, optional **filter** (per `feed_subscription.filter`, V002), etc.; see OpenAPI `FeedModificationRequest`. |
 | POST | `/rest/feed/mark` | user | `MarkRequest` with subscription id string. |
+| GET | `/rest/feed/refresh` | user | Query `id` = subscription id; refresh that feed only. |
 | GET | `/rest/feed/refreshAll` | user | 429 if cooldown (expose `forceRefreshCooldownDuration` in `ServerInfo`). |
 | POST | `/rest/feed/import` | user | `multipart/form-data` field `file`. |
 | GET | `/rest/feed/export` | user | OPML XML. |
@@ -102,6 +103,7 @@ Password reset endpoints are **optional** for MVP; include in OpenAPI only when 
 
 | Method | Path | Auth | Notes |
 |--------|------|------|-------|
+| GET | `/rest/entry/get` | user | Query `id`: entry status id or synthetic id; full `Entry` including content when available. |
 | POST | `/rest/entry/mark` | user | `id` is **entry status id** as string (CommaFeed). |
 | POST | `/rest/entry/markMultiple` | user | List of mark ops. |
 | POST | `/rest/entry/star` | user | `StarRequest` needs `feedId` (subscription id). |
