@@ -42,6 +42,11 @@ final class ReaderPageSpec extends AnyFunSuite, Matchers:
   test("parse ui update signal ignores heartbeat events"):
     ReaderPage.parseUiUpdateSignal("""{"heartbeat":true,"treeChanged":true,"entriesChanged":true}""") shouldBe None
 
+  test("parse ui update signal accepts full server sse json payload"):
+    ReaderPage.parseUiUpdateSignal(
+      """{"treeChanged":false,"entriesChanged":true,"source":"greader.editTag","heartbeat":false}"""
+    ) shouldBe Some((false, true))
+
   test("layout mode resolves by viewport width breakpoints"):
     ReaderPage.layoutModeNameForWidth(1500) shouldBe "Wide"
     ReaderPage.layoutModeNameForWidth(1100) shouldBe "Medium"

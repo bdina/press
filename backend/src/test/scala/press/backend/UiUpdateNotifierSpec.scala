@@ -7,6 +7,7 @@ import org.junit.runner.RunWith
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 import org.scalatestplus.junit.JUnitRunner
+import press.backend.realtime.UiUpdateEvent
 import press.backend.realtime.UiUpdateNotifier
 import scala.concurrent.Await
 import scala.concurrent.ExecutionContext
@@ -18,6 +19,19 @@ final class UiUpdateNotifierSpec extends AnyFunSuite, Matchers:
   test("issued token validates to the same user"):
     val (token, _) = UiUpdateNotifier.issueToken(77L, ttlSeconds = 30)
     UiUpdateNotifier.validateToken(token) shouldBe Some(77L)
+
+  test("sse frames use event ui-update and a single data json line"):
+    val sse =
+      UiUpdateNotifier.toSseData(
+        UiUpdateEvent(
+          treeChanged = true,
+          entriesChanged = true,
+          source = "entry.mark",
+          heartbeat = false
+        )
+      )
+    sse should startWith("event: ui-update\ndata:")
+    sse should include(""""source":"entry.mark"""")
 
   test("events are scoped to the user"):
     given ActorSystem = ActorSystem("ui-update-notifier-spec")

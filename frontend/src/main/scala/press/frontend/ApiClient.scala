@@ -13,6 +13,8 @@ import ujson.*
 object ApiClient:
   final case class EventSourceHandle(close: () => Unit)
 
+  private val uiEventsSseEventName = "ui-update"
+
   private def origin: String =
     val l = dom.window.location
     s"${l.protocol}//${l.host}"
@@ -208,14 +210,19 @@ object ApiClient:
       onError: () => Unit
   ): Either[String, EventSourceHandle] =
     try
-      val ev = js.Dynamic.global.EventSource
-      if js.isUndefined(ev) then Left("EventSource is not available in this browser.")
+      val ctor = js.Dynamic.global.EventSource
+      if js.isUndefined(ctor) then Left("EventSource is not available in this browser.")
       else
-        val es = js.Dynamic.newInstance(ev)(s"$origin/rest/ui/events?token=${URIUtils.encodeURIComponent(token)}")
-        es.onmessage = (e: dom.MessageEvent) => onMessage(Option(e.data).map(_.toString).getOrElse(""))
+        val es =
+          new dom.EventSource(s"$origin/rest/ui/events?token=${URIUtils.encodeURIComponent(token)}")
+        val onUiUpdate: js.Function1[dom.Event, Unit] = (e: dom.Event) =>
+          val me = e.asInstanceOf[dom.MessageEvent]
+          onMessage(Option(me.data).map(_.toString).getOrElse(""))
+        es.addEventListener(uiEventsSseEventName, onUiUpdate)
         es.onerror = (_: dom.Event) => onError()
         Right(
           EventSourceHandle(() =>
+            es.removeEventListener(uiEventsSseEventName, onUiUpdate)
             es.close()
             ()
           )
