@@ -131,14 +131,16 @@ object ReaderPage:
 
   private object ReaderPageSync:
     @volatile var selFeed: Option[Long] = None
+    @volatile var selEntry: Option[String] = None
     @volatile var readType: String = "UNREAD"
     @volatile var order: String = "DESC"
     @volatile var entriesLimit: Int = entriesPageSize
     @volatile var postKeywords: String = ""
     @volatile var subscriptionCollapsed: Boolean = false
     @volatile var pollHandle: Option[Int] = None
-    def updateKeys(sf: Option[Long], rt: String, o: String, lim: Int, kw: String, collapsed: Boolean): Unit =
+    def updateKeys(sf: Option[Long], se: Option[String], rt: String, o: String, lim: Int, kw: String, collapsed: Boolean): Unit =
       selFeed = sf
+      selEntry = se
       readType = rt
       order = o
       entriesLimit = lim
@@ -147,6 +149,33 @@ object ReaderPage:
     def clearPoll(): Unit =
       pollHandle.foreach(dom.window.clearInterval)
       pollHandle = None
+
+  private object ReaderRealtimeSync:
+    @volatile var closeHandle: Option[ApiClient.EventSourceHandle] = None
+    @volatile var reconnectHandle: Option[Int] = None
+    @volatile var eventDebounceHandle: Option[Int] = None
+    def clearReconnect(): Unit =
+      reconnectHandle.foreach(dom.window.clearTimeout)
+      reconnectHandle = None
+    def clearDebounce(): Unit =
+      eventDebounceHandle.foreach(dom.window.clearTimeout)
+      eventDebounceHandle = None
+    def closeEventSource(): Unit =
+      closeHandle.foreach(_.close())
+      closeHandle = None
+    def clearAll(): Unit =
+      closeEventSource()
+      clearReconnect()
+      clearDebounce()
+
+  private[pages] def parseUiUpdateSignal(raw: String): Option[(Boolean, Boolean)] =
+    Try(read(raw)).toOption.flatMap:
+      case o: Obj =>
+        val treeChanged = o.obj.get("treeChanged").exists(_.bool)
+        val entriesChanged = o.obj.get("entriesChanged").exists(_.bool)
+        val heartbeat = o.obj.get("heartbeat").exists(_.bool)
+        if heartbeat then None else Some((treeChanged, entriesChanged))
+      case _ => None
 
   private object ReaderPageKeyDispatch:
     @volatile var applyShortcut: ReaderShortcutAction => Unit = _ => ()
@@ -271,11 +300,60 @@ object ReaderPage:
                   case Success(Right(v)) => ctx.hook4.setState(Some(v)).runNow()
                   case Success(Left(msg)) => onErr(msg)
                   case Failure(_) => ()
+                ReaderPageSync.selEntry.foreach: eid =>
+                  val enc = URIUtils.encodeURIComponent(eid)
+                  ApiClient.getJson(s"/rest/entry/get?id=$enc", Some(c)).onComplete:
+                    case Success(Right(v)) => ctx.hook7.setState(Some(v)).runNow()
+                    case Success(Left(msg)) => onErr(msg)
+                    case Failure(_) => ()
+          def runSyncDebounced(): Unit =
+            ReaderRealtimeSync.clearDebounce()
+            val h =
+              dom.window.setTimeout(
+                () =>
+                  if dom.document.visibilityState == "visible" then runSync()
+                ,
+                220.0
+              )
+            ReaderRealtimeSync.eventDebounceHandle = Some(h)
+          def connectSse(): Unit =
+            Session.load() match
+              case None => ()
+              case Some(c) =>
+                ApiClient.issueUiEventsToken(Some(c)).onComplete:
+                  case Success(Right(token)) =>
+                    ApiClient.openUiEvents(
+                      token,
+                      onMessage = raw =>
+                        parseUiUpdateSignal(raw).foreach: (treeChanged, entriesChanged) =>
+                          if treeChanged || entriesChanged then runSyncDebounced(),
+                      onError = () =>
+                        ReaderRealtimeSync.closeEventSource()
+                        ReaderRealtimeSync.clearReconnect()
+                        val rh = dom.window.setTimeout(() => connectSse(), 1200.0)
+                        ReaderRealtimeSync.reconnectHandle = Some(rh)
+                    ) match
+                      case Left(_) =>
+                        ReaderRealtimeSync.clearReconnect()
+                        val rh = dom.window.setTimeout(() => connectSse(), 1200.0)
+                        ReaderRealtimeSync.reconnectHandle = Some(rh)
+                      case Right(handle) =>
+                        ReaderRealtimeSync.closeHandle = Some(handle)
+                  case Success(Left(_)) =>
+                    ReaderRealtimeSync.clearReconnect()
+                    val rh = dom.window.setTimeout(() => connectSse(), 1500.0)
+                    ReaderRealtimeSync.reconnectHandle = Some(rh)
+                  case Failure(_) =>
+                    ReaderRealtimeSync.clearReconnect()
+                    val rh = dom.window.setTimeout(() => connectSse(), 1500.0)
+                    ReaderRealtimeSync.reconnectHandle = Some(rh)
           val visHandler: js.Function1[dom.Event, Unit] =
             (_: dom.Event) =>
               if dom.document.visibilityState == "visible" then runSync()
           dom.document.addEventListener("visibilitychange", visHandler)
           ReaderPageSync.clearPoll()
+          ReaderRealtimeSync.clearAll()
+          connectSse()
           if intervalMs > 0 then
             val h = dom.window.setInterval(
               () =>
@@ -395,7 +473,15 @@ object ReaderPage:
         val fullArticle = chrome.fullArticle
         val showSiteIframe = chrome.showSiteIframe
         val shortcutsHelpOpen = chrome.shortcutsHelpOpen
-        ReaderPageSync.updateKeys(selFeed, readType, order, entriesLimit, postKeywordsDebounced, subscriptionCollapsed)
+        ReaderPageSync.updateKeys(
+          selFeed,
+          selEntry,
+          readType,
+          order,
+          entriesLimit,
+          postKeywordsDebounced,
+          subscriptionCollapsed
+        )
         val subscriptionSearch = ctx.hook10.value
         val settings = ctx.hook12.value
         val subscriptionPanePx = ctx.hook13.value

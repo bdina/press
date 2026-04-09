@@ -226,6 +226,8 @@ final case class FeedInfoRequest(url: String)
 
 final case class FeedInfo(url: String, title: Option[String])
 
+final case class UiEventsTokenResponse(token: String, expiresInSeconds: Int)
+
 final case class SubscribeRequest(title: String, url: String, categoryId: Option[String])
 
 final case class FeedModificationRequest(

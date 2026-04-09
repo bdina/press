@@ -5,6 +5,7 @@ import org.apache.pekko.http.scaladsl.model.HttpCharsets
 import org.apache.pekko.http.scaladsl.model.HttpEntity
 import org.apache.pekko.http.scaladsl.model.MediaTypes
 import org.apache.pekko.http.scaladsl.model.StatusCodes
+import org.apache.pekko.http.scaladsl.model.ContentType
 import org.apache.pekko.http.scaladsl.server.AuthenticationFailedRejection
 import org.apache.pekko.http.scaladsl.server.Directives.*
 import org.apache.pekko.http.scaladsl.server.RejectionHandler
@@ -33,6 +34,7 @@ import press.backend.api.dto.Settings
 import press.backend.api.dto.StarRequest
 import press.backend.api.dto.SubscribeRequest
 import press.backend.api.dto.TagRequest
+import press.backend.api.dto.UiEventsTokenResponse
 import press.backend.config.AppConfig
 import press.backend.repository.jdbc.JdbcUserRepository
 import press.backend.service.AdminUserService
@@ -45,6 +47,7 @@ import press.backend.service.RegistrationService
 import press.backend.service.UserProfileService
 import press.backend.service.UserSettingsService
 import press.backend.greader.GReaderSessionStore
+import press.backend.realtime.UiUpdateNotifier
 import javax.sql.DataSource
 import scala.concurrent.ExecutionContext
 import scala.concurrent.Future
@@ -82,6 +85,22 @@ object PressRoutes:
       pathPrefix("rest"):
         concat(
         get:
+          path("ui" / "events"):
+            parameter("token".?): tokenOpt =>
+              tokenOpt.flatMap(t => UiUpdateNotifier.validateToken(t.trim)) match
+                case None =>
+                  complete((StatusCodes.Unauthorized, ApiError("Authentication failed", Some("UNAUTHORIZED"))))
+                case Some(userId) =>
+                  val sseContentType =
+                    ContentType.parse("text/event-stream") match
+                      case Right(ct) => ct
+                      case Left(_) => ContentTypes.`text/plain(UTF-8)`
+                  val stream =
+                    UiUpdateNotifier
+                      .subscribe(userId)
+                      .map(ev => ByteString(UiUpdateNotifier.toSseData(ev)))
+                  complete(HttpEntity.Chunked.fromData(sseContentType, stream)),
+        get:
           path("server" / "get"):
             val info = blocking:
               Using.resource(ds.getConnection): c =>
@@ -116,6 +135,10 @@ object PressRoutes:
           concat(
             pathPrefix("user"):
               concat(
+                path("events" / "token"):
+                  post:
+                    val (token, expiresInSeconds) = UiUpdateNotifier.issueToken(auth.userId)
+                    complete(UiEventsTokenResponse(token = token, expiresInSeconds = expiresInSeconds)),
                 path("profile"):
                   (get:
                     onSuccess(Future(blocking(UserProfileService.get(ds, auth)))):

@@ -290,6 +290,12 @@ components:
       properties:
         url: { type: string }
         title: { type: string, nullable: true }
+    UiEventsTokenResponse:
+      type: object
+      required: [token, expiresInSeconds]
+      properties:
+        token: { type: string }
+        expiresInSeconds: { type: integer }
     SubscribeRequest:
       type: object
       required: [title, url]
@@ -366,6 +372,23 @@ paths:
             image/png: { schema: { type: string, format: binary } }
         '403': { description: Proxy disabled }
         '503': { description: Upstream failure }
+  /rest/ui/events:
+    get:
+      operationId: uiEvents
+      summary: Stream realtime unread/tree updates
+      security: []
+      parameters:
+        - name: token
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Event stream
+          content:
+            text/event-stream:
+              schema: { type: string }
+        '401': { description: Invalid or expired token }
   /rest/user/initialSetup:
     post:
       operationId: initialSetup
@@ -411,6 +434,21 @@ paths:
             schema: { $ref: '#/components/schemas/Settings' }
       responses:
         '200': { description: OK }
+  /rest/user/events/token:
+    post:
+      operationId: issueUiEventsToken
+      summary: Mint short-lived token for /rest/ui/events
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200':
+          description: Token minted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UiEventsTokenResponse' }
   /rest/user/profile:
     get:
       operationId: getUserProfile

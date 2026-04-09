@@ -9,6 +9,7 @@ import press.backend.api.dto.MultipleMarkRequest
 import press.backend.api.dto.StarRequest
 import press.backend.api.dto.TagRequest
 import press.backend.repository.jdbc.JdbcFeedEntryRepository
+import press.backend.realtime.UiUpdateNotifier
 
 import javax.sql.DataSource
 import scala.util.Using
@@ -30,7 +31,11 @@ object EntryService:
           mark(ds, auth, MarkRequest(h.id, Some(h.read), None, None, None, None)) match
             case Left(e) => Left(e)
             case Right(_) => loop(t)
-    loop(req.requests)
+    loop(req.requests) match
+      case Right(()) =>
+        UiUpdateNotifier.publishTreeAndEntries(auth.userId, "entry.markMultiple")
+        Right(())
+      case Left(err) => Left(err)
 
   def star(ds: DataSource, auth: AuthUser, req: StarRequest): Either[ApiError, Unit] =
     if req.feedId <= 0 then Left(ApiError("invalid feedId", Some("BAD_REQUEST")))
@@ -49,7 +54,9 @@ object EntryService:
                     entryId,
                     req.starred
                   )
-                then Right(())
+                then
+                  UiUpdateNotifier.publishEntries(auth.userId, "entry.star")
+                  Right(())
                 else Left(ApiError("entry not found", Some("NOT_FOUND")))
               case _ => Left(ApiError("invalid entry id", Some("BAD_REQUEST")))
           case digits if digits.nonEmpty && digits.forall(_.isDigit) =>
@@ -63,7 +70,9 @@ object EntryService:
                     statusId,
                     req.starred
                   )
-                then Right(())
+                then
+                  UiUpdateNotifier.publishEntries(auth.userId, "entry.star")
+                  Right(())
                 else Left(ApiError("entry not found", Some("NOT_FOUND")))
           case _ => Left(ApiError("invalid entry id", Some("BAD_REQUEST")))
 
@@ -83,6 +92,7 @@ object EntryService:
               .foldLeft(List.empty[String]): (acc, t) =>
                 if acc.contains(t) then acc else acc :+ t
           JdbcFeedEntryRepository.replaceTagsForUserEntry(c, auth.userId, entryId, unique)
+          UiUpdateNotifier.publishEntries(auth.userId, "entry.tag")
           Right(())
 
   private def resolveEntryIdForTag(
@@ -118,6 +128,7 @@ object EntryService:
           (entStr.toLongOption, subStr.toLongOption) match
             case (Some(entryId), Some(subId)) =>
               if JdbcFeedEntryRepository.markEntryByEntryAndSubscription(c, auth.userId, subId, entryId, read) then
+                UiUpdateNotifier.publishTreeAndEntries(auth.userId, "entry.mark")
                 Right(())
               else Left(ApiError("entry not found", Some("NOT_FOUND")))
             case _ => Left(ApiError("invalid entry id", Some("BAD_REQUEST")))
@@ -125,6 +136,8 @@ object EntryService:
           digits.toLongOption match
             case None => Left(ApiError("invalid entry id", Some("BAD_REQUEST")))
             case Some(statusId) =>
-              if JdbcFeedEntryRepository.markEntryByStatusId(c, auth.userId, statusId, read) then Right(())
+              if JdbcFeedEntryRepository.markEntryByStatusId(c, auth.userId, statusId, read) then
+                UiUpdateNotifier.publishTreeAndEntries(auth.userId, "entry.mark")
+                Right(())
               else Left(ApiError("entry not found", Some("NOT_FOUND")))
         case _ => Left(ApiError("invalid entry id", Some("BAD_REQUEST")))

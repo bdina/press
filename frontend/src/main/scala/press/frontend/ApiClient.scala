@@ -6,10 +6,13 @@ import scala.collection.mutable
 import scala.concurrent.ExecutionContext
 import scala.concurrent.Future
 import scala.scalajs.js
+import scala.scalajs.js.URIUtils
 import scala.util.Try
 import ujson.*
 
 object ApiClient:
+  final case class EventSourceHandle(close: () => Unit)
+
   private def origin: String =
     val l = dom.window.location
     s"${l.protocol}//${l.host}"
@@ -190,3 +193,32 @@ object ApiClient:
   def postInitialSetup(name: String, password: String, email: String)(using ExecutionContext): Future[Either[String, Unit]] =
     val body = ujson.Obj("name" -> name, "password" -> password, "email" -> email)
     postJson("/rest/user/initialSetup", body, None)
+
+  def issueUiEventsToken(creds: Option[(String, String)])(using ExecutionContext): Future[Either[String, String]] =
+    postJsonParsed("/rest/user/events/token", ujson.Obj(), creds).map:
+      case Left(err) => Left(err)
+      case Right(body) =>
+        body.obj.get("token") match
+          case Some(Str(token)) if token.trim.nonEmpty => Right(token.trim)
+          case _ => Left("Could not obtain realtime token.")
+
+  def openUiEvents(
+      token: String,
+      onMessage: String => Unit,
+      onError: () => Unit
+  ): Either[String, EventSourceHandle] =
+    try
+      val ev = js.Dynamic.global.EventSource
+      if js.isUndefined(ev) then Left("EventSource is not available in this browser.")
+      else
+        val es = js.Dynamic.newInstance(ev)(s"$origin/rest/ui/events?token=${URIUtils.encodeURIComponent(token)}")
+        es.onmessage = (e: dom.MessageEvent) => onMessage(Option(e.data).map(_.toString).getOrElse(""))
+        es.onerror = (_: dom.Event) => onError()
+        Right(
+          EventSourceHandle(() =>
+            es.close()
+            ()
+          )
+        )
+    catch
+      case ex: Throwable => Left(ex.getMessage)

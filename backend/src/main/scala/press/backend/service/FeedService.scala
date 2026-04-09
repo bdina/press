@@ -11,6 +11,7 @@ import press.backend.repository.jdbc.JdbcFeedEntryRepository.EntryScope
 import press.backend.repository.jdbc.JdbcFeedRepository
 import press.backend.repository.jdbc.JdbcFeedSubscriptionRepository
 import press.backend.repository.jdbc.JdbcFeedSubscriptionRepository.SubscriptionRow
+import press.backend.realtime.UiUpdateNotifier
 import java.time.Instant
 import javax.sql.DataSource
 import org.slf4j.LoggerFactory
@@ -74,6 +75,7 @@ object FeedService:
                       val subId =
                         JdbcFeedSubscriptionRepository.insert(c, auth.userId, feedId, catOpt, title, pos)
                       c.commit()
+                      UiUpdateNotifier.publishTreeAndEntries(auth.userId, "feed.subscribe")
                       Right(subId)
                 catch
                   case e: Exception =>
@@ -82,7 +84,9 @@ object FeedService:
 
   def unsubscribe(ds: DataSource, auth: AuthUser, subscriptionId: Long): Either[ApiError, Unit] =
     Using.resource(ds.getConnection): c =>
-      if JdbcFeedSubscriptionRepository.delete(c, auth.userId, subscriptionId) then Right(())
+      if JdbcFeedSubscriptionRepository.delete(c, auth.userId, subscriptionId) then
+        UiUpdateNotifier.publishTreeAndEntries(auth.userId, "feed.unsubscribe")
+        Right(())
       else Left(ApiError("subscription not found", Some("NOT_FOUND")))
 
   def getSubscription(ds: DataSource, auth: AuthUser, subscriptionId: Long): Either[ApiError, Subscription] =
@@ -238,6 +242,7 @@ object FeedService:
               req.keywords,
               req.excludedSubscriptions.filter(_.nonEmpty)
             )
+            UiUpdateNotifier.publishTreeAndEntries(auth.userId, "feed.mark")
             Right(())
 
   def modify(ds: DataSource, auth: AuthUser, body: FeedModificationRequest): Either[ApiError, Unit] =
@@ -275,7 +280,9 @@ object FeedService:
         filterField
       )
     then Left(ApiError("subscription not found", Some("NOT_FOUND")))
-    else Right(())
+    else
+      UiUpdateNotifier.publishTree(userId, "feed.modify")
+      Right(())
 
   private def subscriptionFilterUpdate(body: FeedModificationRequest): Option[Option[String]] =
     body.filter match

@@ -8,6 +8,7 @@ import press.backend.repository.jdbc.JdbcFeedEntryRepository
 import press.backend.repository.jdbc.JdbcFeedEntryRepository.EntryScope
 import press.backend.feed.RssXmlBuilder
 import press.backend.repository.jdbc.JdbcFeedSubscriptionRepository
+import press.backend.realtime.UiUpdateNotifier
 import javax.sql.DataSource
 import scala.util.Using
 
@@ -206,6 +207,7 @@ object CategoryService:
             req.keywords,
             excl
           )
+          UiUpdateNotifier.publishTreeAndEntries(auth.userId, "category.mark")
           Right(())
 
   def addCategory(ds: DataSource, auth: AuthUser, body: AddCategoryRequest): Either[ApiError, Long] =
@@ -220,11 +222,14 @@ object CategoryService:
             if !parentOk then Left(ApiError("parent category not found", Some("NOT_FOUND")))
             else
               val id = JdbcFeedCategoryRepository.insert(c, auth.userId, body.name.trim, pOpt)
+              UiUpdateNotifier.publishTree(auth.userId, "category.add")
               Right(id)
 
   def deleteCategory(ds: DataSource, auth: AuthUser, id: Long): Either[ApiError, Unit] =
     Using.resource(ds.getConnection): c =>
-      if JdbcFeedCategoryRepository.delete(c, auth.userId, id) then Right(())
+      if JdbcFeedCategoryRepository.delete(c, auth.userId, id) then
+        UiUpdateNotifier.publishTreeAndEntries(auth.userId, "category.delete")
+        Right(())
       else Left(ApiError("category not found", Some("NOT_FOUND")))
 
   def modifyCategory(ds: DataSource, auth: AuthUser, body: CategoryModificationRequest): Either[ApiError, Unit] =
@@ -259,11 +264,15 @@ object CategoryService:
                 body.position
               )
             then Left(ApiError("category not found", Some("NOT_FOUND")))
-            else Right(())
+            else
+              UiUpdateNotifier.publishTreeAndEntries(auth.userId, "category.modify")
+              Right(())
 
   def collapseCategory(ds: DataSource, auth: AuthUser, body: CollapseRequest): Either[ApiError, Unit] =
     Using.resource(ds.getConnection): c =>
-      if JdbcFeedCategoryRepository.setCollapsed(c, auth.userId, body.id, body.collapse) then Right(())
+      if JdbcFeedCategoryRepository.setCollapsed(c, auth.userId, body.id, body.collapse) then
+        UiUpdateNotifier.publishTree(auth.userId, "category.collapse")
+        Right(())
       else Left(ApiError("category not found", Some("NOT_FOUND")))
 
   private def parseParentRef(raw: Option[String]): Either[ApiError, Option[Long]] =

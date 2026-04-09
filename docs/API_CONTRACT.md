@@ -39,6 +39,7 @@ response—copy it into NetNewsWire. You can **Clear** the password there as wel
 |--------|------|------|-------|
 | GET | `/rest/server/get` | none | `ServerInfo`: version, flags, `initialSetupRequired`. |
 | GET | `/rest/server/proxy` | user | `u` query: proxied image bytes if `imageProxyEnabled`. |
+| GET | `/rest/ui/events` | token query | `text/event-stream` realtime updates. Requires `token` from `/rest/user/events/token`. |
 
 ### User (`/rest/user`)
 
@@ -48,6 +49,7 @@ response—copy it into NetNewsWire. You can **Clear** the password there as wel
 | POST | `/rest/user/register` | none | 400 if registrations disabled. |
 | GET | `/rest/user/settings` | user | |
 | POST | `/rest/user/settings` | user | Full replace or merge per OpenAPI. |
+| POST | `/rest/user/events/token` | user | Mint short-lived token for `/rest/ui/events`. |
 | GET | `/rest/user/profile` | user | Includes `apiKey`, `admin` flag. |
 | POST | `/rest/user/profile` | user | Password change requires `currentPassword`. JSON body includes optional `readerApiPassword` plaintext only when `generateReaderApiPassword` was set in the request. |
 | POST | `/rest/user/profile/deleteAccount` | user | 403 for last admin or demo policy. |

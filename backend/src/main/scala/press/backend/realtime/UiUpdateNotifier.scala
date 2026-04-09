@@ -1,0 +1,131 @@
+package press.backend.realtime
+
+import org.apache.pekko.NotUsed
+import org.apache.pekko.stream.OverflowStrategy
+import org.apache.pekko.stream.scaladsl.Source
+import org.apache.pekko.stream.scaladsl.SourceQueueWithComplete
+
+import java.security.SecureRandom
+import java.time.Instant
+import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
+import scala.concurrent.ExecutionContext
+import scala.concurrent.duration.DurationInt
+import scala.jdk.CollectionConverters.*
+
+final case class UiUpdateEvent(
+    treeChanged: Boolean,
+    entriesChanged: Boolean,
+    source: String,
+    heartbeat: Boolean
+)
+
+object UiUpdateNotifier:
+  private final case class TokenState(userId: Long, expiresAtMs: Long)
+
+  private val random = SecureRandom()
+  private val tokenStore = ConcurrentHashMap[String, TokenState]()
+  private val subscribers = ConcurrentHashMap[Long, ConcurrentHashMap[Long, SourceQueueWithComplete[UiUpdateEvent]]]()
+  private val subscriberIds = AtomicLong(0L)
+
+  private val eventName = "ui-update"
+  private val connectedEvent = UiUpdateEvent(treeChanged = false, entriesChanged = false, source = "connected", heartbeat = false)
+  private val heartbeatEvent = UiUpdateEvent(treeChanged = false, entriesChanged = false, source = "heartbeat", heartbeat = true)
+
+  def publishTreeAndEntries(userId: Long, source: String): Unit =
+    publish(
+      userId,
+      UiUpdateEvent(
+        treeChanged = true,
+        entriesChanged = true,
+        source = source,
+        heartbeat = false
+      )
+    )
+
+  def publishTree(userId: Long, source: String): Unit =
+    publish(
+      userId,
+      UiUpdateEvent(
+        treeChanged = true,
+        entriesChanged = false,
+        source = source,
+        heartbeat = false
+      )
+    )
+
+  def publishEntries(userId: Long, source: String): Unit =
+    publish(
+      userId,
+      UiUpdateEvent(
+        treeChanged = false,
+        entriesChanged = true,
+        source = source,
+        heartbeat = false
+      )
+    )
+
+  def issueToken(userId: Long, ttlSeconds: Int = 300): (String, Int) =
+    cleanupExpiredTokens()
+    val b = new Array[Byte](24)
+    random.nextBytes(b)
+    val token = Base64.getUrlEncoder.withoutPadding().encodeToString(b)
+    val expiresAtMs = Instant.now().toEpochMilli + ttlSeconds.toLong * 1000L
+    tokenStore.put(token, TokenState(userId = userId, expiresAtMs = expiresAtMs))
+    (token, ttlSeconds)
+
+  def validateToken(token: String): Option[Long] =
+    val now = Instant.now().toEpochMilli
+    Option(tokenStore.get(token)).flatMap: st =>
+      if st.expiresAtMs < now then
+        tokenStore.remove(token)
+        None
+      else Some(st.userId)
+
+  def subscribe(userId: Long)(using ExecutionContext): Source[UiUpdateEvent, NotUsed] =
+    val sid = subscriberIds.incrementAndGet()
+    val queueSource =
+      Source
+        .queue[UiUpdateEvent](64, OverflowStrategy.dropHead)
+        .mapMaterializedValue: q =>
+          val byUser = subscribers.computeIfAbsent(userId, _ => ConcurrentHashMap[Long, SourceQueueWithComplete[UiUpdateEvent]]())
+          byUser.put(sid, q)
+          val _ = q.offer(connectedEvent)
+          NotUsed
+    queueSource
+      .keepAlive(20.seconds, () => heartbeatEvent)
+      .watchTermination() { (_, done) =>
+        done.onComplete: _ =>
+          Option(subscribers.get(userId)).foreach: byUser =>
+            byUser.remove(sid)
+            if byUser.isEmpty then
+              val _ = subscribers.remove(userId)
+              ()
+        NotUsed
+      }
+
+  def toSseData(event: UiUpdateEvent): String =
+    val json =
+      s"""{"treeChanged":${event.treeChanged},"entriesChanged":${event.entriesChanged},"source":"${sanitize(event.source)}","heartbeat":${event.heartbeat}}"""
+    s"event: $eventName\ndata: $json\n\n"
+
+  private def sanitize(s: String): String =
+    s.flatMap:
+      case '"' => "\\\""
+      case '\\' => "\\\\"
+      case '\n' => " "
+      case '\r' => " "
+      case c => c.toString
+
+  private def publish(userId: Long, event: UiUpdateEvent): Unit =
+    Option(subscribers.get(userId)).foreach: byUser =>
+      byUser.values().asScala.foreach: q =>
+        val _ = q.offer(event)
+
+  private def cleanupExpiredTokens(): Unit =
+    val now = Instant.now().toEpochMilli
+    tokenStore.entrySet().asScala.foreach: e =>
+      if e.getValue.expiresAtMs < now then
+        tokenStore.remove(e.getKey)
+        ()

@@ -9,6 +9,7 @@ import press.backend.repository.jdbc.JdbcUserRepository
 import press.backend.security.Passwords
 import press.backend.service.FeedService
 import press.backend.service.OpmlService
+import press.backend.realtime.UiUpdateNotifier
 import spray.json.*
 
 import java.net.URLDecoder
@@ -337,6 +338,7 @@ object GReaderService:
           if remStar then
             markStarForStatus(c, userId, sid, starred = false)
             ok = true
+        if ok then UiUpdateNotifier.publishTreeAndEntries(userId, "greader.editTag")
         ok
 
   private def markStarForStatus(c: java.sql.Connection, userId: Long, statusId: Long, starred: Boolean): Unit =
@@ -364,6 +366,7 @@ object GReaderService:
             case Left(e) =>
               JsObject("numResults" -> JsNumber(0), "error" -> JsString(e.error)).compactPrint
             case Right(subId) =>
+              UiUpdateNotifier.publishTreeAndEntries(userId, "greader.quickAdd")
               JsObject("numResults" -> JsNumber(1), "streamId" -> JsString(s"feed/$subId")).compactPrint
 
   def subscriptionEdit(
@@ -381,7 +384,9 @@ object GReaderService:
         case "unsubscribe" =>
           s match
             case feedStreamPat(sid) =>
-              FeedService.unsubscribe(ds, auth, sid.toLong).isRight
+              val ok = FeedService.unsubscribe(ds, auth, sid.toLong).isRight
+              if ok then UiUpdateNotifier.publishTreeAndEntries(userId, "greader.subscriptionEdit")
+              ok
             case _ => false
         case "edit" =>
           s match
@@ -403,7 +408,9 @@ object GReaderService:
               val addLab = postFields.get("a").flatMap(parseLabelStream)
               val remLab = postFields.get("r").flatMap(parseLabelStream)
               (addLab, remLab) match
-                case (None, None) => true
+                case (None, None) =>
+                  UiUpdateNotifier.publishTree(userId, "greader.subscriptionEdit")
+                  true
                 case _ =>
                   Using.resource(ds.getConnection): c =>
                     JdbcFeedSubscriptionRepository.findByIdForUser(c, userId, subId) match
@@ -423,7 +430,7 @@ object GReaderService:
                               case None =>
                                 val nid = JdbcFeedCategoryRepository.insert(c, userId, nm, None)
                                 catOpt = Some(nid)
-                        JdbcFeedSubscriptionRepository.updateModify(
+                        val ok = JdbcFeedSubscriptionRepository.updateModify(
                           c,
                           userId,
                           subId,
@@ -432,6 +439,8 @@ object GReaderService:
                           position = None,
                           filter = None
                         )
+                        if ok then UiUpdateNotifier.publishTreeAndEntries(userId, "greader.subscriptionEdit")
+                        ok
             case _ => false
         case _ => false
 
@@ -445,7 +454,7 @@ object GReaderService:
           JdbcFeedCategoryRepository.findByUserAndName(c, userId, oldN) match
             case None => false
             case Some(row) =>
-              JdbcFeedCategoryRepository.update(
+              val ok = JdbcFeedCategoryRepository.update(
                 c,
                 userId,
                 row.id,
@@ -453,6 +462,8 @@ object GReaderService:
                 parentId = None,
                 position = None
               )
+              if ok then UiUpdateNotifier.publishTree(userId, "greader.renameTag")
+              ok
       case _ => false
 
   def disableTag(ds: DataSource, userId: Long, folderStream: String): Boolean =
@@ -463,10 +474,16 @@ object GReaderService:
         Using.resource(ds.getConnection): c =>
           JdbcFeedCategoryRepository.findByUserAndName(c, userId, nm) match
             case None => false
-            case Some(row) => JdbcFeedCategoryRepository.delete(c, userId, row.id)
+            case Some(row) =>
+              val ok = JdbcFeedCategoryRepository.delete(c, userId, row.id)
+              if ok then UiUpdateNotifier.publishTreeAndEntries(userId, "greader.disableTag")
+              ok
 
 
   def importOpml(ds: DataSource, userId: Long, bytes: Array[Byte]): Boolean =
     authUser(ds, userId) match
       case None => false
-      case Some(auth) => OpmlService.importOpml(ds, auth, bytes).isRight
+      case Some(auth) =>
+        val ok = OpmlService.importOpml(ds, auth, bytes).isRight
+        if ok then UiUpdateNotifier.publishTreeAndEntries(userId, "greader.importOpml")
+        ok

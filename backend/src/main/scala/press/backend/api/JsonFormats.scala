@@ -461,6 +461,7 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
   given RootJsonFormat[FeedInfoRequest] = jsonFormat1(FeedInfoRequest.apply)
 
   given RootJsonFormat[FeedInfo] = jsonFormat2(FeedInfo.apply)
+  given RootJsonFormat[UiEventsTokenResponse] = jsonFormat2(UiEventsTokenResponse.apply)
 
   given RootJsonFormat[SubscribeRequest] = jsonFormat3(SubscribeRequest.apply)
 

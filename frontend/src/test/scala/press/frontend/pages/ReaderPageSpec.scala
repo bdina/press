@@ -34,3 +34,10 @@ final class ReaderPageSpec extends AnyFunSuite, Matchers:
 
   test("subscription favicon URL absent for invalid feed URL"):
     ReaderPage.subscriptionFaviconUrl("not-a-url") shouldBe None
+
+  test("parse ui update signal extracts tree and entries changes"):
+    ReaderPage.parseUiUpdateSignal("""{"treeChanged":true,"entriesChanged":false}""") shouldBe
+      Some((true, false))
+
+  test("parse ui update signal ignores heartbeat events"):
+    ReaderPage.parseUiUpdateSignal("""{"heartbeat":true,"treeChanged":true,"entriesChanged":true}""") shouldBe None
