@@ -7,6 +7,14 @@ import press.backend.api.dto.Entry
 import scala.util.Using
 
 object JdbcFeedEntryRepository:
+  def deleteStatusesForSubscription(c: Connection, subscriptionId: Long): Unit =
+    Using.resource(
+      c.prepareStatement("DELETE FROM feed_entry_status WHERE subscription_id = ?")
+    ): st =>
+      st.setLong(1, subscriptionId)
+      st.executeUpdate()
+      ()
+
   final case class FeedItemUpsert(
       guid: String,
       url: Option[String],

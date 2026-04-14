@@ -73,7 +73,8 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
         unreadCountTitle = bool("unreadCountTitle", d.unreadCountTitle),
         unreadCountFavicon = bool("unreadCountFavicon", d.unreadCountFavicon),
         disablePullToRefresh = bool("disablePullToRefresh", d.disablePullToRefresh),
-        primaryColor = strOpt("primaryColor", d.primaryColor)
+        primaryColor = strOpt("primaryColor", d.primaryColor),
+        treeRootLabel = strOpt("treeRootLabel", d.treeRootLabel)
       )
 
     def write(s: Settings): JsValue =
@@ -104,7 +105,8 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
         "unreadCountTitle" -> JsBoolean(s.unreadCountTitle),
         "unreadCountFavicon" -> JsBoolean(s.unreadCountFavicon),
         "disablePullToRefresh" -> JsBoolean(s.disablePullToRefresh),
-        "primaryColor" -> s.primaryColor.map(JsString(_)).getOrElse(JsNull)
+        "primaryColor" -> s.primaryColor.map(JsString(_)).getOrElse(JsNull),
+        "treeRootLabel" -> s.treeRootLabel.map(JsString(_)).getOrElse(JsNull)
       )
 
   given RootJsonFormat[UserModel] = jsonFormat12(UserModel.apply)
@@ -498,7 +500,8 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
         intOpt("position"),
         filterField,
         boolOpt("pushNotificationsEnabled"),
-        intOpt("autoMarkAsReadAfterDays")
+        intOpt("autoMarkAsReadAfterDays"),
+        strOpt("url")
       )
 
     def write(m: FeedModificationRequest): JsValue =
@@ -515,7 +518,8 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
         "pushNotificationsEnabled" ->
           m.pushNotificationsEnabled.map(JsBoolean(_)).getOrElse(JsNull),
         "autoMarkAsReadAfterDays" ->
-          m.autoMarkAsReadAfterDays.map(JsNumber(_)).getOrElse(JsNull)
+          m.autoMarkAsReadAfterDays.map(JsNumber(_)).getOrElse(JsNull),
+        "url" -> m.url.map(JsString(_)).getOrElse(JsNull)
       )
 
   given unreadCountsListJsonFormat: RootJsonFormat[List[UnreadCount]] with

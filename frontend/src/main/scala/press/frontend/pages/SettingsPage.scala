@@ -34,6 +34,12 @@ object SettingsPage:
     cp.obj.update(key, Bool(value))
     cp
 
+  private def withTreeRootLabel(body: Value, labelTrimmed: String): Value =
+    val cp = read(write(body))
+    if labelTrimmed.isEmpty then cp.obj.update("treeRootLabel", Null)
+    else cp.obj.update("treeRootLabel", Str(labelTrimmed))
+    cp
+
   val component =
     ScalaFn
       .withHooks[SettingsProps]
@@ -48,6 +54,7 @@ object SettingsPage:
       .useState("")
       .useState(Option.empty[String])
       .useState(Option.empty[String])
+      .useState("")
       .useEffectOnMountBy { ctx =>
         Callback {
           creds match
@@ -70,6 +77,8 @@ object SettingsPage:
                     ctx.hook6.setState.value(chars.toString).runNow()
                   v.obj.get("previewIncludeImages").collect { case Bool(b) => b }.foreach: inc =>
                     ctx.hook7.setState.value(inc).runNow()
+                  v.obj.get("treeRootLabel").collect { case Str(s) => s }.foreach: lab =>
+                    ctx.hook12.setState.value(lab).runNow()
                   ctx.hook4.setState.value(false).runNow()
                 case Success(Left(msg)) =>
                   ctx.hook4.setState.value(false).runNow()
@@ -92,6 +101,7 @@ object SettingsPage:
         val readerCur = ctx.hook9.value
         val readerShownSecret = ctx.hook10.value
         val readerMsg = ctx.hook11.value
+        val treeRootLabel = ctx.hook12.value
         val greaderBase =
           s"${dom.window.location.origin.replaceAll("/$$", "")}/api/greader.php"
         def setMode(m: String): Callback = ctx.hook2.setState.value(m)
@@ -111,18 +121,21 @@ object SettingsPage:
                     case None => ctx.hook3.setState.value(Some("Nothing to save.")).runNow()
                     case Some(body) =>
                       val payload =
-                        withBool(
-                          withInt(
+                        withTreeRootLabel(
+                          withBool(
                             withInt(
-                              withReadingMode(body, readingMode),
-                              "previewAutoReadDelaySeconds",
-                              dwellParsed.get
+                              withInt(
+                                withReadingMode(body, readingMode),
+                                "previewAutoReadDelaySeconds",
+                                dwellParsed.get
+                              ),
+                              "previewMaxChars",
+                              previewParsed.get
                             ),
-                            "previewMaxChars",
-                            previewParsed.get
+                            "previewIncludeImages",
+                            previewIncludeImages
                           ),
-                          "previewIncludeImages",
-                          previewIncludeImages
+                          treeRootLabel.trim
                         )
                       ApiClient.postJson("/rest/user/settings", payload, Some(c)).onComplete:
                         case Success(Right(_)) => props.onBack.runNow()
@@ -245,6 +258,17 @@ object SettingsPage:
                 ),
                 " Include images in preview"
               ),
+              <.label(^.display := "block", ^.margin := "0.5rem 0 0.35rem", "Root folder label (reader)"),
+              <.input(
+                ^.`type` := "text",
+                ^.width := "100%",
+                ^.placeholder := "Press",
+                ^.value := treeRootLabel,
+                ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                  ctx.hook12.setState.value(e.target.value)
+                )
+              ),
+              <.p(^.fontSize := "0.85rem", ^.color := "#555", ^.margin := "0.35rem 0 0", "Leave empty for the default name."),
               <.hr(^.margin := "1.25rem 0"),
               <.h3(^.fontSize := "1.1rem", "NetNewsWire (FreshRSS-compatible API)"),
               readerMsg.fold[TagMod](EmptyVdom)(m =>

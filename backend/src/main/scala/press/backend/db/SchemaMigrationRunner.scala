@@ -23,6 +23,7 @@ object SchemaMigrationRunner:
         applyV005IfNeeded(c)
         applyV006IfNeeded(c)
         applyV007IfNeeded(c)
+        applyV008IfNeeded(c)
         c.commit()
       catch
         case e: Exception =>
@@ -65,6 +66,12 @@ object SchemaMigrationRunner:
     if tableExists(c, "PRESS_USER") && !tableExists(c, "GREADER_SESSION") then
       runScript(c, "/db/migration/V007__greader_session.sql")
     if !hasVersionRow(c, 7) then insertVersionRow(c, 7)
+
+  private def applyV008IfNeeded(c: java.sql.Connection): Unit =
+    if hasVersionRow(c, 8) then return ()
+    if tableExists(c, "USER_SETTINGS") && !columnExists(c, "USER_SETTINGS", "TREE_ROOT_LABEL") then
+      runScript(c, "/db/migration/V008__tree_root_label.sql")
+    if !hasVersionRow(c, 8) then insertVersionRow(c, 8)
 
   private def runScript(c: java.sql.Connection, classpath: String): Unit =
     val stream = Option(getClass.getResourceAsStream(classpath))

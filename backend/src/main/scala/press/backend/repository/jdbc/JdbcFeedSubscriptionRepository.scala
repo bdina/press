@@ -112,6 +112,17 @@ object JdbcFeedSubscriptionRepository:
         k.next()
         k.getLong(1)
 
+  def updateFeedId(c: Connection, userId: Long, subscriptionId: Long, newFeedId: Long): Boolean =
+    Using.resource(
+      c.prepareStatement(
+        "UPDATE feed_subscription SET feed_id = ? WHERE user_id = ? AND id = ?"
+      )
+    ): st =>
+      st.setLong(1, newFeedId)
+      st.setLong(2, userId)
+      st.setLong(3, subscriptionId)
+      st.executeUpdate() > 0
+
   def delete(c: Connection, userId: Long, subscriptionId: Long): Boolean =
     Using.resource(
       c.prepareStatement("DELETE FROM feed_subscription WHERE user_id = ? AND id = ?")

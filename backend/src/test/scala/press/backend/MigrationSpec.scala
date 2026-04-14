@@ -194,3 +194,25 @@ final class MigrationSpec extends AnyFunSuite:
         assert(rs2.next())
         assert(rs2.getLong(1) == 1L)
       finally st2.close()
+
+  test("V008 adds user_settings.tree_root_label"):
+    val cfg = testConfig("jdbc:h2:mem:press_migration_v8;DB_CLOSE_DELAY=-1")
+    val ds = DataSourceBuilder.build(cfg)
+    SchemaMigrationRunner.run(ds)
+    Using.resource(ds.getConnection): c =>
+      val st = c.createStatement()
+      try
+        val rs = st.executeQuery("SELECT version FROM press_schema_version WHERE version = 8")
+        assert(rs.next())
+        assert(rs.getInt(1) == 8)
+      finally st.close()
+      val st2 = c.createStatement()
+      try
+        val rs2 = st2.executeQuery(
+          """SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+            |WHERE TABLE_SCHEMA = 'PUBLIC' AND UPPER(TABLE_NAME) = 'USER_SETTINGS'
+            |AND UPPER(COLUMN_NAME) = 'TREE_ROOT_LABEL'""".stripMargin
+        )
+        assert(rs2.next())
+        assert(rs2.getLong(1) == 1L)
+      finally st2.close()

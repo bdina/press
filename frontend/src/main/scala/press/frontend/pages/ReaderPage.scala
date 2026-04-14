@@ -534,6 +534,8 @@ object ReaderPage:
       .render: ctx =>
         val props = ctx.props
         val treeJv = ctx.hook1.value
+        val treeRootDisplayName =
+          treeJv.flatMap(v => v.obj.get("name").collect { case Str(s) if s.nonEmpty => s }).getOrElse("Press")
         val selFeed = ctx.hook2.value
         val readType = ctx.hook3.value
         val entriesJv = ctx.hook4.value
@@ -1053,7 +1055,8 @@ object ReaderPage:
               ^.padding := "0.25rem 0.35rem",
               ^.borderRadius := "4px",
               ^.backgroundColor := (if selFeed.isEmpty then "#f0f7ff" else "transparent"),
-              if selFeed.isEmpty then <.strong("All feeds") else "All feeds"
+              if selFeed.isEmpty then <.strong(s"$treeRootDisplayName feeds")
+              else s"$treeRootDisplayName feeds"
             ),
             <.div(
               ^.flex := "1",

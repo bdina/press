@@ -131,6 +131,10 @@ components:
         unreadCountFavicon: { type: boolean }
         disablePullToRefresh: { type: boolean }
         primaryColor: { type: string, nullable: true }
+        treeRootLabel:
+          type: string
+          nullable: true
+          description: Display name for the synthetic tree root (id=all); null or empty uses default Press
     UserModel:
       type: object
       properties:
@@ -317,6 +321,10 @@ components:
           description: Keyword substring for title/content; null or empty clears. Wildcards % _ \\ stripped on save.
         pushNotificationsEnabled: { type: boolean, nullable: true }
         autoMarkAsReadAfterDays: { type: integer, nullable: true }
+        url:
+          type: string
+          nullable: true
+          description: When set to a new RSS/Atom URL, fetches it and repoints the subscription; clears read/star state for that subscription when the backing feed changes
     MultipleMarkRequest:
       type: object
       required: [requests]

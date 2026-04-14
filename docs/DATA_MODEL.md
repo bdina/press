@@ -79,7 +79,7 @@ erDiagram
 | custom_css | CLOB | |
 | custom_js | CLOB | |
 | primary_color | VARCHAR(32) | |
-| ... | | Add columns as OpenAPI `Settings` requires; nullable with defaults. |
+| tree_root_label | VARCHAR(512) | Nullable; default display for synthetic category root (`id=all`) is **Press** when unset. |
 
 ### `feed_category`
 

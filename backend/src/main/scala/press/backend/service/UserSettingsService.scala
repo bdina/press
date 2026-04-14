@@ -34,6 +34,8 @@ object UserSettingsService:
           Some("VALIDATION")
         )
       )
+    else if body.treeRootLabel.exists(_.length > 512) then
+      Left(ApiError("treeRootLabel must be at most 512 characters", Some("VALIDATION")))
     else
     Using.resource(ds.getConnection): c =>
       if JdbcUserSettingsRepository.load(c, auth.userId).isEmpty then

@@ -8,15 +8,26 @@ import press.backend.repository.jdbc.JdbcFeedEntryRepository
 import press.backend.repository.jdbc.JdbcFeedEntryRepository.EntryScope
 import press.backend.feed.RssXmlBuilder
 import press.backend.repository.jdbc.JdbcFeedSubscriptionRepository
+import press.backend.repository.jdbc.JdbcUserSettingsRepository
 import press.backend.realtime.UiUpdateNotifier
+import java.sql.Connection
 import javax.sql.DataSource
 import scala.util.Using
 
 object CategoryService:
   private val MaxLimit = 1000
 
+  private def resolvedTreeRootLabel(c: Connection, userId: Long): String =
+    JdbcUserSettingsRepository
+      .load(c, userId)
+      .flatMap(_.treeRootLabel)
+      .map(_.trim)
+      .filter(_.nonEmpty)
+      .getOrElse("Press")
+
   def getTree(ds: DataSource, auth: AuthUser): Category =
     Using.resource(ds.getConnection): c =>
+      val rootLabel = resolvedTreeRootLabel(c, auth.userId)
       val cats = JdbcFeedCategoryRepository.listByUser(c, auth.userId)
       val subs = JdbcFeedSubscriptionRepository.listByUser(c, auth.userId)
       val unread = JdbcFeedSubscriptionRepository.unreadCountBySubscription(c, auth.userId)
@@ -59,7 +70,7 @@ object CategoryService:
       val rootFeeds = subs.filter(_.categoryId.isEmpty).sortBy(s => (s.position, s.id)).map(toSubscriptionDto)
       Category(
         id = "all",
-        name = "All",
+        name = rootLabel,
         expanded = true,
         position = None,
         parentId = None,
@@ -177,7 +188,7 @@ object CategoryService:
           )
           val chTitle =
             id match
-              case "all" => "All articles"
+              case "all" => s"${resolvedTreeRootLabel(c, auth.userId)} articles"
               case "starred" => "Starred"
               case s =>
                 s.toLongOption match

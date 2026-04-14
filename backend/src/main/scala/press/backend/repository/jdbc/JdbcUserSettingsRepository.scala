@@ -21,7 +21,7 @@ object JdbcUserSettingsRepository:
       c.prepareStatement(
         """SELECT reading_mode, reading_order, show_read, preview_auto_read_delay_seconds,
           |preview_max_chars, preview_include_images, scroll_marks, scroll_speed, scroll_mode, language,
-          |custom_css, custom_js, primary_color FROM user_settings""".stripMargin + " WHERE user_id = ?"
+          |custom_css, custom_js, primary_color, tree_root_label FROM user_settings""".stripMargin + " WHERE user_id = ?"
       )
     ): st =>
       st.setLong(1, userId)
@@ -55,7 +55,8 @@ object JdbcUserSettingsRepository:
             unreadCountTitle = false,
             unreadCountFavicon = false,
             disablePullToRefresh = false,
-            primaryColor = Option(rs.getString(13)).filter(_.nonEmpty)
+            primaryColor = Option(rs.getString(13)).filter(_.nonEmpty),
+            treeRootLabel = Option(rs.getString(14)).filter(s => s != null && s.nonEmpty)
           )
 
   def save(c: Connection, s: Settings, userId: Long): Unit =
@@ -63,7 +64,8 @@ object JdbcUserSettingsRepository:
       c.prepareStatement(
         """UPDATE user_settings SET reading_mode = ?, reading_order = ?, show_read = ?,
           |preview_auto_read_delay_seconds = ?, preview_max_chars = ?, preview_include_images = ?,
-          |scroll_marks = ?, scroll_speed = ?, scroll_mode = ?, language = ?, custom_css = ?, custom_js = ?, primary_color = ?
+          |scroll_marks = ?, scroll_speed = ?, scroll_mode = ?, language = ?, custom_css = ?, custom_js = ?, primary_color = ?,
+          |tree_root_label = ?
           |WHERE user_id = ?""".stripMargin
       )
     ): st =>
@@ -92,5 +94,8 @@ object JdbcUserSettingsRepository:
       s.primaryColor match
         case Some(v) => st.setString(13, v)
         case None => st.setNull(13, Types.VARCHAR)
-      st.setLong(14, userId)
+      s.treeRootLabel match
+        case Some(v) if v.trim.nonEmpty => st.setString(14, v.trim)
+        case _ => st.setNull(14, Types.VARCHAR)
+      st.setLong(15, userId)
       (st.executeUpdate(): Unit)

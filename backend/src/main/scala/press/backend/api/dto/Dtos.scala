@@ -60,7 +60,8 @@ final case class Settings(
   unreadCountTitle: Boolean,
   unreadCountFavicon: Boolean,
   disablePullToRefresh: Boolean,
-  primaryColor: Option[String]
+  primaryColor: Option[String],
+  treeRootLabel: Option[String]
 )
 
 object Settings:
@@ -89,7 +90,8 @@ object Settings:
       unreadCountTitle = false,
       unreadCountFavicon = false,
       disablePullToRefresh = false,
-      primaryColor = None
+      primaryColor = None,
+      treeRootLabel = None
     )
 
 final case class UserModel(
@@ -237,5 +239,6 @@ final case class FeedModificationRequest(
     position: Option[Int],
     filter: Option[Option[String]],
     pushNotificationsEnabled: Option[Boolean],
-    autoMarkAsReadAfterDays: Option[Int]
+    autoMarkAsReadAfterDays: Option[Int],
+    url: Option[String]
 )

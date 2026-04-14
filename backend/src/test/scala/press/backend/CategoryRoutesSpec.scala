@@ -144,6 +144,7 @@ final class CategoryRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest
       status shouldBe StatusCodes.OK
       val tree = responseAs[Category]
       tree.id shouldBe "all"
+      tree.name shouldBe "Press"
       tree.children shouldBe empty
       tree.feeds shouldBe empty
     Post(
@@ -173,6 +174,24 @@ final class CategoryRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest
       status shouldBe StatusCodes.OK
     Get("/rest/category/entries?id=all&readType=UNREAD") ~> addCredentials(creds) ~> route ~> check:
       responseAs[Entries].entries shouldBe empty
+
+  test("category tree root name follows user settings"):
+    val (route, _) = routeWithDs("press_cat_tree_root_label")
+    Post(
+      "/rest/user/initialSetup",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"trl","password":"secret12","email":"a@b.c"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    val creds = BasicHttpCredentials("trl", "secret12")
+    Get("/rest/category/get") ~> addCredentials(creds) ~> route ~> check:
+      responseAs[Category].name shouldBe "Press"
+    Post(
+      "/rest/user/settings",
+      HttpEntity(ContentTypes.`application/json`, """{"treeRootLabel":"MyFeeds"}""")
+    ) ~> addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    Get("/rest/category/get") ~> addCredentials(creds) ~> route ~> check:
+      responseAs[Category].name shouldBe "MyFeeds"
 
   test("unknown category id returns 404 for entries"):
     val (route, _) = routeWithDs("press_cat_routes_b")

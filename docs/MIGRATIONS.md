@@ -7,7 +7,7 @@
 - **Version table** `press_schema_version(version INT PRIMARY KEY)` stores a single row or one row per applied script;
   simplest: single row `current_version`.
 - All DDL lives under `backend/src/main/resources/db/migration/` as `V001__init.sql`, `V002__....sql`, etc.
-- **`docs/db/` mirror**: the same `V00N__*.sql` filenames are kept under [docs/db/](db/) (V001 through V007 as of this
+- **`docs/db/` mirror**: the same `V00N__*.sql` filenames are kept under [docs/db/](db/) (V001 through V008 as of this
   writing) so documentation and code stay aligned; update both places when adding a migration.
 
 ## Startup sequence

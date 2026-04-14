@@ -42,6 +42,7 @@ object SubscriptionsPage:
       .useState(Option.empty[String])
       .useState("")
       .useState("")
+      .useState("")
       .useEffectOnMountBy { ctx =>
         Callback {
           creds match
@@ -79,6 +80,7 @@ object SubscriptionsPage:
         val folderSelId = ctx.hook13.value
         val folderName = ctx.hook14.value
         val folderParent = ctx.hook15.value
+        val editUrl = ctx.hook16.value
         def setErr(m: Option[String]): Callback = ctx.hook7.setState.value(m)
         def refresh: Callback = Callback {
           creds match
@@ -206,6 +208,7 @@ object SubscriptionsPage:
             ctx.hook5.setState.value("") >>
             ctx.hook6.setState.value("") >>
             ctx.hook9.setState.value("") >>
+            ctx.hook16.setState.value("") >>
             setErr(None)
         def selectNew: Callback =
           ctx.hook3.setState.value(true) >>
@@ -217,6 +220,7 @@ object SubscriptionsPage:
             ctx.hook5.setState.value(row.title) >>
             ctx.hook6.setState.value(row.categoryId.getOrElse("")) >>
             ctx.hook9.setState.value(row.filter.getOrElse("")) >>
+            ctx.hook16.setState.value(row.feedUrl) >>
             setErr(None)
         def saveEdit: Callback =
           setErr(None) >> Callback {
@@ -232,7 +236,8 @@ object SubscriptionsPage:
                     "id" -> Num(fid.toDouble),
                     "name" -> Str(nameTrim),
                     "categoryId" -> Str(editCat.trim),
-                    "filter" -> filtField
+                    "filter" -> filtField,
+                    "url" -> Str(editUrl.trim)
                   )
                   creds match
                     case None => ()
@@ -551,6 +556,17 @@ object SubscriptionsPage:
                         catOpts.map: (cid, label) =>
                           <.option(^.key := s"cat-$cid", ^.value := cid, label)
                         .toIndexedSeq*
+                      ),
+                      <.label(^.htmlFor := "sub-url", "Feed URL"),
+                      <.input(
+                        ^.`type` := "text",
+                        ^.id := "sub-url",
+                        ^.width := "100%",
+                        ^.marginTop := "0.35rem",
+                        ^.value := editUrl,
+                        ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                          ctx.hook16.setState.value(e.target.value)
+                        )
                       ),
                       <.label(^.htmlFor := "sub-filter", "Keyword filter (optional)"),
                       <.input(

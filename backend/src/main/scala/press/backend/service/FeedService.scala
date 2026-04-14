@@ -266,21 +266,99 @@ object FeedService:
             Right(())
 
   def modify(ds: DataSource, auth: AuthUser, body: FeedModificationRequest): Either[ApiError, Unit] =
-    Using.resource(ds.getConnection): c =>
-      if JdbcFeedSubscriptionRepository.findByIdForUser(c, auth.userId, body.id).isEmpty then
-        Left(ApiError("subscription not found", Some("NOT_FOUND")))
-      else
-        parseCategoryUpdate(body.categoryId) match
-          case Left(e) => Left(e)
-          case Right(catField) =>
-            catField match
+    parseCategoryUpdate(body.categoryId) match
+      case Left(e) => Left(e)
+      case Right(catField) =>
+        val subOpt =
+          Using.resource(ds.getConnection)(c =>
+            JdbcFeedSubscriptionRepository.findByIdForUser(c, auth.userId, body.id)
+          )
+        subOpt match
+          case None => Left(ApiError("subscription not found", Some("NOT_FOUND")))
+          case Some(sub) =>
+            val categoryMissing = catField match
               case Some(Some(cid)) =>
-                if JdbcFeedCategoryRepository.findByIdForUser(c, auth.userId, cid).isEmpty then
-                  Left(ApiError("category not found", Some("NOT_FOUND")))
-                else
-                  applyModify(c, auth.userId, body, catField)
-              case _ =>
-                applyModify(c, auth.userId, body, catField)
+                Using.resource(ds.getConnection)(c =>
+                  JdbcFeedCategoryRepository.findByIdForUser(c, auth.userId, cid).isEmpty
+                )
+              case _ => false
+            if categoryMissing then Left(ApiError("category not found", Some("NOT_FOUND")))
+            else
+              val urlFetched
+                  : Either[ApiError, Option[(String, (Option[String], Option[String], List[JdbcFeedEntryRepository.FeedItemUpsert]), Instant)]] =
+                body.url match
+                  case None => Right(None)
+                  case Some(raw) =>
+                    val u = raw.trim
+                    if u.isEmpty || u == sub.rssUrl.trim then Right(None)
+                    else
+                      RssHttpFetch.fetch(u) match
+                        case Left(msg) => Left(ApiError(msg, Some("FETCH_FAILED")))
+                        case Right(bytes) =>
+                          val fetchedAt = Instant.now()
+                          RssParser.parse(bytes) match
+                            case Left(msg) => Left(ApiError(msg, Some("PARSE_FAILED")))
+                            case Right((ft, fl, items)) =>
+                              Right(Some((u, (ft, fl, items), fetchedAt)))
+              urlFetched match
+                case Left(e) => Left(e)
+                case Right(urlOp) =>
+                  Using.resource(ds.getConnection): c =>
+                    c.setAutoCommit(false)
+                    try
+                      val subNow = JdbcFeedSubscriptionRepository.findByIdForUser(c, auth.userId, body.id)
+                      if subNow.isEmpty then
+                        c.rollback()
+                        Left(ApiError("subscription not found", Some("NOT_FOUND")))
+                      else
+                        val sn = subNow.get
+                        val urlStep: Either[ApiError, Unit] = urlOp match
+                          case None => Right(())
+                          case Some((newUrl, (ft, fl, items), fetchedAt)) =>
+                            val feedId =
+                              JdbcFeedRepository.findIdByRssUrl(c, newUrl).getOrElse(
+                                JdbcFeedRepository.insertBare(c, newUrl)
+                              )
+                            if sn.feedId != feedId && JdbcFeedSubscriptionRepository.userHasFeed(
+                                c,
+                                auth.userId,
+                                feedId
+                              )
+                            then Left(ApiError("already subscribed", Some("BAD_REQUEST")))
+                            else
+                              JdbcFeedRepository.updateAfterSuccessfulFetch(c, feedId, ft, fl, fetchedAt)
+                              JdbcFeedEntryRepository.upsertFeedItems(c, feedId, items)
+                              if feedId != sn.feedId then
+                                JdbcFeedEntryRepository.deleteStatusesForSubscription(c, body.id)
+                                if !JdbcFeedSubscriptionRepository.updateFeedId(
+                                    c,
+                                    auth.userId,
+                                    body.id,
+                                    feedId
+                                  )
+                                then Left(ApiError("subscription not found", Some("NOT_FOUND")))
+                                else Right(())
+                              else Right(())
+                        urlStep match
+                          case Left(e) =>
+                            c.rollback()
+                            Left(e)
+                          case Right(()) =>
+                            val rest = applyModify(c, auth.userId, body, catField)
+                            rest match
+                              case Left(e) =>
+                                c.rollback()
+                                Left(e)
+                              case Right(()) =>
+                                c.commit()
+                                if urlOp.isDefined then
+                                  UiUpdateNotifier.publishTreeAndEntries(auth.userId, "feed.modify")
+                                else UiUpdateNotifier.publishTree(auth.userId, "feed.modify")
+                                Right(())
+                    catch
+                      case e: Exception =>
+                        c.rollback()
+                        throw e
 
   private def applyModify(
       c: java.sql.Connection,
@@ -300,9 +378,7 @@ object FeedService:
         filterField
       )
     then Left(ApiError("subscription not found", Some("NOT_FOUND")))
-    else
-      UiUpdateNotifier.publishTree(userId, "feed.modify")
-      Right(())
+    else Right(())
 
   private def subscriptionFilterUpdate(body: FeedModificationRequest): Option[Option[String]] =
     body.filter match

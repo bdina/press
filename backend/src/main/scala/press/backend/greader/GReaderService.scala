@@ -23,7 +23,7 @@ object GReaderService:
   val ReadingListStream: String = "user/-/state/com.google/reading-list"
   val StarredStream: String = "user/-/state/com.google/starred"
   val ReadStateStream: String = "user/-/state/com.google/read"
-  val UncategorizedFolderStreamName: String = "PressUncategorizedRoot"
+  val UncategorizedFolderStreamName: String = "All"
   private val UncategorizedDisplayLabel = "Uncategorized"
 
   private val feedStreamPat: Regex = """^feed/(\d+)$""".r

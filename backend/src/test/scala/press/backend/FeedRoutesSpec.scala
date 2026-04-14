@@ -514,6 +514,85 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
         one.content.getOrElse("") should include("""<img src="https://img.example/1.jpg" />""")
     finally server.shutdown()
 
+  test("feed modify changes subscription URL"):
+    val server = MockWebServer()
+    val rss = rssFixture
+    val ok =
+      MockResponse()
+        .setBody(rss)
+        .addHeader("Content-Type", "application/rss+xml; charset=utf-8")
+    server.enqueue(ok)
+    server.enqueue(ok)
+    server.start()
+    try
+      val urlOne = server.url("/one.xml").toString
+      val urlTwo = server.url("/two.xml").toString
+      val (route, _, _) = routeWithDs("press_feed_modify_url")
+      Post(
+        "/rest/user/initialSetup",
+        HttpEntity(ContentTypes.`application/json`, """{"name":"mfu","password":"secret12","email":"a@b.c"}""")
+      ) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      val creds = BasicHttpCredentials("mfu", "secret12")
+      var subId = 0L
+      Post(
+        "/rest/feed/subscribe",
+        HttpEntity(ContentTypes.`application/json`, s"""{"title":"T","url":"$urlOne"}""")
+      ) ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+        subId = responseAs[Long]
+      Get(s"/rest/feed/get/$subId") ~> addCredentials(creds) ~> route ~> check:
+        responseAs[Subscription].feedUrl shouldBe Some(urlOne)
+      Post(
+        "/rest/feed/modify",
+        HttpEntity(ContentTypes.`application/json`, s"""{"id":$subId,"url":"$urlTwo"}""")
+      ) ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      Get(s"/rest/feed/get/$subId") ~> addCredentials(creds) ~> route ~> check:
+        responseAs[Subscription].feedUrl shouldBe Some(urlTwo)
+    finally server.shutdown()
+
+  test("feed modify URL rejects duplicate of another subscription"):
+    val server = MockWebServer()
+    val rss = rssFixture
+    val ok =
+      MockResponse()
+        .setBody(rss)
+        .addHeader("Content-Type", "application/rss+xml; charset=utf-8")
+    server.enqueue(ok)
+    server.enqueue(ok)
+    server.enqueue(ok)
+    server.start()
+    try
+      val urlA = server.url("/a.xml").toString
+      val urlB = server.url("/b.xml").toString
+      val (route, _, _) = routeWithDs("press_feed_modify_url_dup")
+      Post(
+        "/rest/user/initialSetup",
+        HttpEntity(ContentTypes.`application/json`, """{"name":"mfd","password":"secret12","email":"a@b.c"}""")
+      ) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      val creds = BasicHttpCredentials("mfd", "secret12")
+      Post(
+        "/rest/feed/subscribe",
+        HttpEntity(ContentTypes.`application/json`, s"""{"title":"A","url":"$urlA"}""")
+      ) ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      var subB = 0L
+      Post(
+        "/rest/feed/subscribe",
+        HttpEntity(ContentTypes.`application/json`, s"""{"title":"B","url":"$urlB"}""")
+      ) ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+        subB = responseAs[Long]
+      Post(
+        "/rest/feed/modify",
+        HttpEntity(ContentTypes.`application/json`, s"""{"id":$subB,"url":"$urlA"}""")
+      ) ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.BadRequest
+        responseAs[ApiError].error shouldBe "already subscribed"
+    finally server.shutdown()
+
   test("feed refresh route returns unauthorized without credentials"):
     val (route, _, _) = routeWithDs("press_feed_refresh_auth")
     Get("/rest/feed/refresh?id=1") ~> route ~> check:

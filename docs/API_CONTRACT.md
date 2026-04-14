@@ -21,7 +21,7 @@ response—copy it into NetNewsWire. You can **Clear** the password there as wel
 - **Account type in NetNewsWire:** **FreshRSS** (self-hosted).
 - **API URL:** `https://<host>/api/greader.php` (no path suffix in the app; NNW appends `/accounts/ClientLogin`, `/reader/api/0/…` itself). Use **HTTPS** when syncing from phones or over the internet; reverse proxies must forward `/api/greader.php` to the Press server.
 - **Login in the app:** Use your Press **username** and the generated **Reader API password** you copied from Settings.
-- **Folders:** Subscriptions without a web UI folder are exposed under the synthetic label **Uncategorized** (`user/-/label/PressUncategorizedRoot`), matching how the web UI lists them under **All**.
+- **Folders:** Subscriptions without a web UI folder are exposed under the synthetic label **All** (`user/-/label/All`), matching how the web UI lists them under **All**.
 - **Reader routes** (after `ClientLogin`, with `Authorization: GoogleLogin auth=…`): include `tag/list` (starred, reading-list, Uncategorized, then user folders), `subscription/list`, `unread-count` (optional query `all=true` to include zero-count rows), `stream/items/ids`, `stream/items/contents`, `edit-tag`, subscription `quickadd` / `edit` / `import`, `rename-tag`, `disable-tag`, and `token` for mutating requests.
 
 ## Error representation
@@ -47,7 +47,7 @@ response—copy it into NetNewsWire. You can **Clear** the password there as wel
 |--------|------|------|-------|
 | POST | `/rest/user/initialSetup` | none | 400 if users already exist. |
 | POST | `/rest/user/register` | none | 400 if registrations disabled. |
-| GET | `/rest/user/settings` | user | |
+| GET | `/rest/user/settings` | user | Includes optional `treeRootLabel` for the synthetic root folder display name. |
 | POST | `/rest/user/settings` | user | Full replace or merge per OpenAPI. |
 | POST | `/rest/user/events/token` | user | Mint short-lived token for `/rest/ui/events`. |
 | GET | `/rest/user/profile` | user | Includes `apiKey`, `admin` flag. |
@@ -70,7 +70,7 @@ Password reset endpoints are **optional** for MVP; include in OpenAPI only when 
 
 | Method | Path | Auth | Notes |
 |--------|------|------|-------|
-| GET | `/rest/category/get` | user | Root tree: synthetic `all` node. |
+| GET | `/rest/category/get` | user | Root tree: synthetic `all` node; `name` defaults to **Press** and follows `treeRootLabel` in user settings when set. |
 | GET | `/rest/category/entries` | user | `id`: category id, `all`, or `starred`. Query: `readType`, `newerThan`, `offset`,
   `limit` (cap 1000), `order`, `keywords`, `excludedSubscriptionIds`, `tag`. |
 | GET | `/rest/category/entriesAsFeed` | user | RSS 2.0 XML. |
@@ -92,7 +92,7 @@ Password reset endpoints are **optional** for MVP; include in OpenAPI only when 
 | POST | `/rest/feed/unsubscribe` | user | `IdRequest`. |
 | GET | `/rest/feed/get/{id}` | user | `Subscription`. |
 | GET | `/rest/feed/favicon/{id}` | user | PNG icon (resolved via public favicon service from feed URL host). |
-| POST | `/rest/feed/modify` | user | Name, category, position, optional **filter** (per `feed_subscription.filter`, V002), etc.; see OpenAPI `FeedModificationRequest`. |
+| POST | `/rest/feed/modify` | user | Name, category, position, optional **filter** (per `feed_subscription.filter`, V002), optional **url** (repoint subscription; synchronous fetch like subscribe). `pushNotificationsEnabled` / `autoMarkAsReadAfterDays` in OpenAPI are reserved and not persisted yet. |
 | POST | `/rest/feed/mark` | user | `MarkRequest` with subscription id string. |
 | GET | `/rest/feed/refresh` | user | Query `id` = subscription id; refresh that feed only. |
 | GET | `/rest/feed/refreshAll` | user | 429 if cooldown (expose `forceRefreshCooldownDuration` in `ServerInfo`). |
@@ -115,6 +115,9 @@ Password reset endpoints are **optional** for MVP; include in OpenAPI only when 
 - **`POST /rest/feed/subscribe`**: performs **initial feed fetch synchronously** in the same request before returning (CommaFeed
   behavior) so the client can load entries immediately; on persistent fetch failure return an error and avoid committing an
   orphan subscription (see [ARCHITECTURE.md](ARCHITECTURE.md)).
+- **`POST /rest/feed/modify`** with a new `url`: fetches like subscribe; if the subscription moves to a different `feed` row,
+  **read/star state for that subscription is cleared** (`feed_entry_status` rows for that subscription). Returns **400** with
+  `already subscribed` if the target feed is already subscribed under another subscription.
 - **Paging**: `limit+1` fetch to set `hasMore`; trim before response (CommaFeed pattern).
 - **`ignoredReadStatus`**: true when keywords, `starred` pseudo-category, or tag filter applies.
 - **Timestamps**: use epoch millis for API fields named `newerThan`, `olderThan`, `insertedBefore` where CommaFeed does.
