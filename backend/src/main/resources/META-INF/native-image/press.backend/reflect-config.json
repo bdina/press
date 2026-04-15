@@ -1,15 +1,303 @@
 [
+    {
+        "name": "org.h2.Driver",
+        "methods": [
+            {
+                "name": "<init>",
+                "parameterTypes": [
+                    
+                ]
+            }
+        ]
+    },
+    {
+        "name": "org.h2.engine.Engine",
+        "allDeclaredConstructors": true,
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.h2.util.JdbcUtils",
+        "allDeclaredMethods": true
+    },
+    {
+        "name": "java.sql.Statement[]"
+    },
+    {
+        "name": "com.zaxxer.hikari.util.ConcurrentBag$IConcurrentBagEntry[]"
+    },
+    {
+        "name": "org.apache.pekko.event.DefaultLoggingFilter",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.event.slf4j.Slf4jLogger",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.actor.LightArrayRevolverScheduler",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.event.Logging$DefaultLogger",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.dispatch.SingleConsumerOnlyUnboundedMailbox",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.dispatch.UnboundedMailbox",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.event.LoggerMailboxType",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.serialization.SerializationExtension$",
+    "allPublicConstructors": true,
+    "allDeclaredFields": true
+    },
+    {
+        "name": "org.apache.pekko.actor.DefaultSupervisorStrategy",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.io.InetAddressDnsProvider",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.io.dns.internal.AsyncDnsProvider",
+        "allPublicConstructors": true
+    },
   {
-    "name": "org.h2.Driver",
-    "methods": [{ "name": "<init>", "parameterTypes": [] }]
-  },
-  {
-    "name": "org.h2.engine.Engine",
+    "name": "org.apache.pekko.io.TcpManager",
     "allDeclaredConstructors": true,
     "allPublicConstructors": true
   },
   {
-    "name": "org.h2.util.JdbcUtils",
-    "allDeclaredMethods": true
-  }
+    "name": "org.apache.pekko.io.SelectionHandler",
+    "allDeclaredConstructors": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "org.apache.pekko.io.TcpListener",
+    "allDeclaredConstructors": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "org.apache.pekko.io.TcpIncomingConnection",
+    "allDeclaredConstructors": true,
+    "allPublicConstructors": true
+  },
+    {
+        "name": "org.apache.pekko.actor.LocalActorRefProvider",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.stream.SystemMaterializer$",
+        "allPublicConstructors": true,
+        "allDeclaredFields": true
+    },
+    {
+        "name": "org.apache.pekko.stream.serialization.StreamRefSerializer",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.routing.NoRouter",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.routing.RoundRobinPool",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.routing.RoundRobinGroup",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.routing.RandomPool",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.routing.RandomGroup",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.routing.BalancingPool",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.routing.SmallestMailboxPool",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.routing.BroadcastPool",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.routing.BroadcastGroup",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.routing.ScatterGatherFirstCompletedPool",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.routing.ScatterGatherFirstCompletedGroup",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.routing.TailChoppingPool",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.routing.TailChoppingGroup",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.routing.ConsistentHashingPool",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.routing.ConsistentHashingGroup",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.dispatch.BoundedMailbox",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.dispatch.UnboundedDequeBasedMailbox",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.dispatch.BoundedDequeBasedMailbox",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.dispatch.UnboundedControlAwareMailbox",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.dispatch.BoundedControlAwareMailbox",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.serialization.JavaSerializer",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.serialization.ByteArraySerializer",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.serialization.LongSerializer",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.serialization.IntSerializer",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.serialization.StringSerializer",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.serialization.ByteStringSerializer",
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.serialization.BooleanSerializer",
+        "allPublicConstructors": true
+  },
+  {
+    "name": "org.apache.pekko.util.ByteString$ByteString1",
+    "allPublicConstructors": true
+  },
+  {
+    "name": "org.apache.pekko.util.ByteString$ByteString1C",
+    "allPublicConstructors": true
+  },
+  {
+    "name": "org.apache.pekko.util.ByteString$ByteStrings",
+    "allPublicConstructors": true
+  },
+  {
+    "name": "org.apache.pekko.serialization.DisabledJavaSerializer",
+    "allPublicConstructors": true
+  },
+  {
+    "name": "org.apache.pekko.serialization.Serialization$",
+    "allDeclaredFields": true,
+    "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.actor.Props$EmptyActor",
+        "allDeclaredConstructors": true,
+        "allPublicConstructors": true
+    },
+  {
+    "name": "org.apache.pekko.http.DefaultParsingErrorHandler$",
+    "allDeclaredFields": true,
+    "allDeclaredConstructors": true,
+    "allPublicConstructors": true
+  },
+    {
+        "name": "org.apache.pekko.actor.LocalActorRefProvider$Guardian",
+        "allDeclaredConstructors": true,
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.actor.LocalActorRefProvider$SystemGuardian",
+        "allDeclaredConstructors": true,
+        "allPublicConstructors": true
+    },
+  {
+    "name": "org.apache.pekko.routing.RoutedActorCell$RouterActorCreator",
+    "allDeclaredConstructors": true,
+    "allPublicConstructors": true
+  },
+    {
+        "name": "org.apache.pekko.event.DeadLetterListener",
+        "allDeclaredConstructors": true,
+        "allPublicConstructors": true
+    },
+    {
+        "name": "org.apache.pekko.event.EventStreamUnsubscriber",
+        "allDeclaredConstructors": true,
+        "allPublicConstructors": true
+  },
+  {
+    "name": "org.apache.pekko.http.impl.engine.client.PoolMasterActor",
+    "allDeclaredConstructors": true,
+    "allPublicConstructors": true
+  },
+  {
+    "name": "scala.Int"
+  },
+  {
+    "name": "scala.Long"
+  },
+  {
+    "name": "scala.Boolean"
+  },
+  {
+    "name": "scala.Double"
+  },
+  {
+    "name": "scala.Float"
+  },
+  {
+    "name": "scala.Short"
+  },
+  {
+    "name": "scala.Byte"
+  },
+  {
+    "name": "scala.Char"
+  },
+  {
+    "name": "scala.Unit"
+    }
 ]

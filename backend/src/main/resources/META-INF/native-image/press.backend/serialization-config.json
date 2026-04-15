@@ -1,0 +1,5 @@
+{"types":[],"lambdaCapturingTypes":[{
+  "name":"org.scalatest.exceptions.StackDepthException$"
+},{
+  "name":"org.scalatest.exceptions.TestFailedException"
+}],"proxies":[]}

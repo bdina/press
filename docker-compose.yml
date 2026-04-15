@@ -23,5 +23,19 @@ services:
     volumes:
       - press-data:/app/data
 
+  press-native-static:
+    profiles:
+      - native-static
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: press-native
+      args:
+        PRESS_NATIVE_STATIC_MUSL: "true"
+    ports:
+      - "8082:8082"
+    volumes:
+      - press-data:/app/data
+
 volumes:
   press-data:

@@ -1,0 +1,21 @@
+{
+  "resources": {
+    "includes": [
+      {
+        "pattern": "application\\.conf"
+      },
+      {
+        "pattern": "reference\\.conf"
+      },
+      {
+        "pattern": "version\\.conf"
+      },
+      {
+        "pattern": "logback\\.xml"
+      },
+      {
+        "pattern": "db/migration/.*\\.sql"
+      }
+    ]
+  }
+}

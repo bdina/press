@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1
 
 ARG GRAAL_TAG=25
+ARG PRESS_NATIVE_STATIC_MUSL=false
 
 FROM node:20-bookworm-slim AS nodetools
 
@@ -40,6 +41,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
   CMD curl -fsS http://127.0.0.1:8082/rest/server/get >/dev/null || exit 1
 
 FROM ghcr.io/graalvm/native-image-community:${GRAAL_TAG} AS build-native
+ARG PRESS_NATIVE_STATIC_MUSL
 RUN microdnf install -y libatomic \
   && microdnf clean all
 COPY --from=nodetools /usr/local /usr/local
@@ -54,7 +56,11 @@ COPY shared shared
 COPY frontend frontend
 COPY backend backend
 RUN chmod +x gradlew \
-  && ./gradlew :backend:shadowJar :backend:nativeImage --no-daemon --warning-mode all
+  && if [ "${PRESS_NATIVE_STATIC_MUSL}" = "true" ]; then \
+       ./gradlew :backend:shadowJar :backend:nativeImage -Ppress.native.staticMusl=true --no-daemon --warning-mode all; \
+     else \
+       ./gradlew :backend:shadowJar :backend:nativeImage --no-daemon --warning-mode all; \
+     fi
 RUN mkdir -p /artifacts \
   && cp backend/build/backend /artifacts/press \
   && cd backend/build \
@@ -71,10 +77,12 @@ WORKDIR /app
 VOLUME /app/data
 ENV LD_LIBRARY_PATH=/app
 COPY --from=build-native /artifacts/ /app/
-RUN chown -R press:press /app && chmod +x /app/press
+COPY scripts/native-start /usr/local/bin/native-start
+RUN chown -R press:press /app \
+  && chmod +x /app/press /usr/local/bin/native-start
 USER press
 EXPOSE 8082
 HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
   CMD curl -fsS http://127.0.0.1:8082/rest/server/get >/dev/null || exit 1
-ENTRYPOINT ["/app/press"]
-CMD ["-Dpress.jdbc.url=jdbc:h2:/app/data/press", "-Dpress.http.port=8082"]
+ENTRYPOINT ["/usr/local/bin/native-start"]
+CMD []

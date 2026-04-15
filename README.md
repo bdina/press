@@ -75,6 +75,36 @@ The native stage runs `./gradlew :backend:nativeImage` inside `ghcr.io/graalvm/n
 substantial RAM (for example 8GB+ Docker memory limit). The runtime image is `debian:bookworm-slim` plus the binary and
 any `lib*.so` files from the build.
 
+Refresh tracing metadata and validate native startup inside the docker-build environment:
+
+```bash
+./scripts/docker-build ./gradlew :backend:refreshNativeMetadata
+./scripts/docker-build ./gradlew :backend:nativeImage
+./scripts/docker-build ./gradlew :backend:nativeSmoke
+```
+
+Manual native run helper:
+
+```bash
+./scripts/docker-build
+# inside container:
+./scripts/native-start
+curl -fsS http://127.0.0.1:8082/rest/server/get
+```
+
+In the `press-native` runtime image, `native-start` is the entrypoint and accepts overrides through
+`PRESS_NATIVE_BINARY`, `PRESS_JDBC_URL`, `PRESS_HTTP_HOST`, and `PRESS_HTTP_PORT`.
+
+**Static native image (musl, fully static link when dependencies allow it):**
+
+```bash
+docker compose --profile native-static build
+docker compose --profile native-static up
+```
+
+This uses `-Ppress.native.staticMusl=true` in the native build stage, which enables `--static --libc=musl` for
+`native-image`.
+
 **Bind-mounting a host directory for data:** the app user in the image is UID `10001`. The host directory must be
 writable by that user (for example `sudo chown -R 10001:10001 ./my-data` before `-v ./my-data:/app/data`), or use the
 named volume above.

@@ -15,8 +15,8 @@ then **`nativeImage`** Gradle task from `buildSrc` (`compiler.native-image` plug
    (no `--static` / musl) so H2 and JNI behave reliably. For static musl (tablo2hdhomerun-style), run
    `./gradlew nativeImage -Ppress.native.staticMusl=true` once you have validated it in your environment.
 
-Bundled Graal metadata: `backend/src/main/resources/META-INF/native-image/press.backend/` (`native-image.properties`,
-`reflect-config.json` for H2). Extend if the tracing agent reports missing reflection.
+Bundled Graal metadata is source-controlled in `backend/src/main/resources/META-INF/native-image/press.backend/`.
+Generated tracing output is temporary under `backend/build/native-agent/`.
 
 ## Known risk areas
 
@@ -31,14 +31,56 @@ Bundled Graal metadata: `backend/src/main/resources/META-INF/native-image/press.
 
 ## Agent workflow
 
-If build fails with missing reflection:
+Use GraalVM tracing agent metadata from both tests and a runtime API exerciser:
 
-```text
-./gradlew nativeImage -Pagent
-# exercise critical paths, then rebuild with generated config
+```bash
+./gradlew :backend:refreshNativeMetadata
+./gradlew :backend:nativeImage -Ppress.native.staticMusl=true
 ```
 
-(Exact flag names depend on `buildSrc` plugin — align with tablo2hdhomerun when copying `buildSrc`.)
+What `refreshNativeMetadata` runs:
+
+- `:backend:nativeAgentTest` — backend test suite under `-agentlib:native-image-agent=...`.
+- `:backend:nativeAgentRuntimeExercise` — runs a JVM exerciser entrypoint (`press.backend.NativeAgentExercise`) that
+  starts the backend and calls representative REST + GReader routes (including success and error paths).
+- Merges resulting `reflect-config.json` into source-controlled metadata and copies other generated metadata files
+  (`resource-config.json`, `proxy-config.json`, `jni-config.json`, `serialization-config.json`) when present.
+
+Temporary agent output path:
+
+- `backend/build/native-agent/runtime`
+- `backend/build/native-agent/tests`
+
+Smoke test helper:
+
+```bash
+./gradlew :backend:nativeSmoke -Ppress.native.staticMusl=true
+```
+
+## Docker-build validation flow
+
+Run the full native workflow inside the development container:
+
+```bash
+./scripts/docker-build ./gradlew :backend:refreshNativeMetadata
+./scripts/docker-build ./gradlew :backend:nativeImage
+./scripts/docker-build ./gradlew :backend:nativeSmoke
+```
+
+Manual native startup in the container:
+
+```bash
+./scripts/docker-build
+# then inside the container shell:
+./scripts/native-start
+curl -fsS http://127.0.0.1:8082/rest/server/get
+```
+
+`scripts/native-start` defaults:
+
+- Binary: `/app/press` (override with `PRESS_NATIVE_BINARY`)
+- JDBC: `jdbc:h2:/app/data/press` (override with `PRESS_JDBC_URL`)
+- HTTP host/port: `0.0.0.0:8082` (override with `PRESS_HTTP_HOST` / `PRESS_HTTP_PORT`)
 
 ## CI suggestion
 
