@@ -14,7 +14,22 @@ import spray.json.JsValue
 import spray.json.RootJsonFormat
 
 object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
-  given RootJsonFormat[ApiError] = jsonFormat2(ApiError.apply)
+  given RootJsonFormat[ApiError] with
+    def read(json: JsValue): ApiError =
+      val o = json.asJsObject.fields
+      val error = o.get("error").collect { case JsString(s) => s }.getOrElse(
+        throw DeserializationException("error required")
+      )
+      val code = o.get("code") match
+        case Some(JsString(s)) => Some(s)
+        case _ => None
+      ApiError(error, code)
+
+    def write(a: ApiError): JsValue =
+      JsObject(
+        "error" -> JsString(a.error),
+        "code" -> a.code.map(JsString(_)).getOrElse(JsNull)
+      )
   given RootJsonFormat[InitialSetupRequest] = jsonFormat3(InitialSetupRequest.apply)
   given RootJsonFormat[RegistrationRequest] = jsonFormat3(RegistrationRequest.apply)
 
