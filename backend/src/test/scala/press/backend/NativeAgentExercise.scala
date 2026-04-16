@@ -24,6 +24,9 @@ object NativeAgentExercise:
     serverThread.setDaemon(true)
     serverThread.start()
     waitUntilReady()
+    val _ = get("/")
+    val _ = get("/assets/press-frontend.js")
+    val _ = get("/favicon.ico")
     val (setupStatus, setupBody) =
       postJsonAllowError(
         "/rest/user/initialSetup",
@@ -163,7 +166,7 @@ object NativeAgentExercise:
     val pattern = ("\"" + field + "\"\\s*:\\s*\"([^\"]+)\"").r
     pattern.findFirstMatchIn(json).map(_.group(1)).getOrElse("")
 
-  private def get(path: String, headers: Map[String, String]): String =
+  private def get(path: String, headers: Map[String, String] = Map.empty): String =
     val (status, body) = getAllowError(path, headers)
     if status >= 400 then
       throw RuntimeException(s"GET $path failed status=$status body=$body")

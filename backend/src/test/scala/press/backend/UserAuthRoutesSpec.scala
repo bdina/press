@@ -55,6 +55,11 @@ final class UserAuthRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest
     ) ~> route ~> check:
       status shouldBe StatusCodes.OK
     val creds = BasicHttpCredentials("admin", "secret12")
+    Get("/rest/user/profile") ~> addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      val user = responseAs[UserModel]
+      user.name shouldBe "admin"
+      user.admin shouldBe true
     Get("/rest/user/settings") ~> addCredentials(creds) ~> route ~> check:
       status shouldBe StatusCodes.OK
       val s = responseAs[Settings]

@@ -1,0 +1,56 @@
+package press.backend
+
+import com.typesafe.config.ConfigFactory
+import org.apache.pekko.http.scaladsl.model.StatusCodes
+import org.apache.pekko.http.scaladsl.testkit.ScalatestRouteTest
+import org.junit.runner.RunWith
+import org.scalatest.funsuite.AnyFunSuite
+import org.scalatest.matchers.should.Matchers
+import org.scalatestplus.junit.JUnitRunner
+import press.backend.api.PressRoutes
+import press.backend.config.AppConfig
+import press.backend.db.DataSourceBuilder
+import press.backend.db.SchemaMigrationRunner
+
+import scala.concurrent.Await
+import scala.concurrent.duration.*
+
+@RunWith(classOf[JUnitRunner])
+final class PressUiRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
+
+  private def routeWithDs(memName: String) =
+    val cfg = AppConfig(
+      ConfigFactory
+        .parseString(s"""press {
+        http.host = "127.0.0.1"
+        http.port = 0
+        jdbc.url = "jdbc:h2:mem:${memName};DB_CLOSE_DELAY=-1"
+        jdbc.user = sa
+        jdbc.password = ""
+        allow-registrations = true
+        image-proxy-enabled = false
+        demo-account-enabled = false
+        app-version = "test"
+        }""")
+        .resolve()
+    )
+    val ds = DataSourceBuilder.build(cfg)
+    SchemaMigrationRunner.run(ds)
+    given org.apache.pekko.actor.ActorSystem = system
+    given scala.concurrent.ExecutionContext = system.dispatcher
+    PressRoutes.build(ds, cfg)
+
+  test("ui shell routes serve index asset and favicon"):
+    val route = routeWithDs("press_ui_routes")
+
+    Get("/") ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      responseAs[String] should include("""<script type="module" src="/assets/press-frontend.js"></script>""")
+
+    Get("/assets/press-frontend.js") ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      responseAs[String].trim should not be empty
+
+    Get("/favicon.ico") ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      Await.result(responseEntity.toStrict(3.seconds), 5.seconds).data.size should be > 0
