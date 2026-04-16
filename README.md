@@ -96,7 +96,8 @@ curl -fsS http://127.0.0.1:8082/rest/server/get
 In the `press-native` runtime image, `native-start` is the entrypoint and accepts overrides through
 `PRESS_NATIVE_BINARY`, `PRESS_JDBC_URL`, `PRESS_HTTP_HOST`, and `PRESS_HTTP_PORT`.
 When run from the repository (including in `scripts/docker-build`), `native-start` falls back to
-`./backend/build/backend` and `jdbc:h2:./data/press`, so it reuses the same `./data/press.mv.db` file as `:backend:run`.
+`./backend/build/backend` and `jdbc:h2:./backend/data/press`, so it uses the same database files as `:backend:run`
+(`backend/data/press.mv.db`).
 
 **Static native image (musl, fully static link when dependencies allow it):**
 

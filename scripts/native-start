@@ -14,7 +14,7 @@ if [ -n "${PRESS_JDBC_URL:-}" ]; then
 elif [ "${BINARY_PATH}" = "/app/press" ]; then
   JDBC_URL="jdbc:h2:/app/data/press"
 else
-  JDBC_URL="jdbc:h2:./data/press"
+  JDBC_URL="jdbc:h2:./backend/data/press"
 fi
 
 HTTP_HOST="${PRESS_HTTP_HOST:-0.0.0.0}"

@@ -67,7 +67,7 @@ Run the full native workflow inside the development container:
 ./scripts/docker-build ./gradlew :backend:nativeSmoke
 ```
 
-Manual native startup in the docker-build container (uses repo-local `./data/press.mv.db` by default):
+Manual native startup in the docker-build container (uses repo-local `./backend/data/press.mv.db` by default):
 
 ```bash
 ./scripts/docker-build
@@ -80,7 +80,7 @@ curl -fsS http://127.0.0.1:8082/rest/server/get
 `scripts/native-start` defaults:
 
 - Binary: `/app/press` when present, otherwise `./backend/build/backend` (override with `PRESS_NATIVE_BINARY`)
-- JDBC: `jdbc:h2:/app/data/press` for `/app/press`, otherwise `jdbc:h2:./data/press` (override with `PRESS_JDBC_URL`)
+- JDBC: `jdbc:h2:/app/data/press` for `/app/press`, otherwise `jdbc:h2:./backend/data/press` (override with `PRESS_JDBC_URL`)
 - HTTP host/port: `0.0.0.0:8082` (override with `PRESS_HTTP_HOST` / `PRESS_HTTP_PORT`)
 
 ## CI suggestion
