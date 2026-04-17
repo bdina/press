@@ -10,10 +10,10 @@ then **`nativeImage`** Gradle task from `buildSrc` (`compiler.native-image` plug
 
 ## Build flow
 
-1. `./gradlew shadowJar` — fat jar with service descriptors merged.
-2. `./gradlew nativeImage` — invokes `native-image` with options from `NativeImageTask`. Default is **dynamic glibc**
+1. `gradle :backend:shadowJar` — fat jar with service descriptors merged.
+2. `gradle :backend:nativeImage` — invokes `native-image` with options from `NativeImageTask`. Default is **dynamic glibc**
    (no `--static` / musl) so H2 and JNI behave reliably. For static musl (tablo2hdhomerun-style), run
-   `./gradlew nativeImage -Ppress.native.staticMusl=true` once you have validated it in your environment.
+   `gradle :backend:nativeImage -Ppress.native.staticMusl=true` once you have validated it in your environment.
 
 Bundled Graal metadata is source-controlled in `backend/src/main/resources/META-INF/native-image/press.backend/`.
 Generated tracing output is temporary under `backend/build/native-agent/`.
@@ -34,8 +34,8 @@ Generated tracing output is temporary under `backend/build/native-agent/`.
 Use GraalVM tracing agent metadata from both tests and a runtime API exerciser:
 
 ```bash
-./gradlew :backend:refreshNativeMetadata
-./gradlew :backend:nativeImage -Ppress.native.staticMusl=true
+./scripts/docker-build gradle :backend:refreshNativeMetadata
+./scripts/docker-build gradle :backend:nativeImage
 ```
 
 What `refreshNativeMetadata` runs:
@@ -43,18 +43,19 @@ What `refreshNativeMetadata` runs:
 - `:backend:nativeAgentTest` — backend test suite under `-agentlib:native-image-agent=...`.
 - `:backend:nativeAgentRuntimeExercise` — runs a JVM exerciser entrypoint (`press.backend.NativeAgentExercise`) that
   starts the backend and calls representative REST + GReader routes (including success and error paths).
-- Merges resulting `reflect-config.json` into source-controlled metadata and copies other generated metadata files
-  (`resource-config.json`, `proxy-config.json`, `jni-config.json`, `serialization-config.json`) when present.
+- Merges output from tests and runtime exerciser via `config-merge-dir` and writes canonicalized metadata files back to
+  source control (`reflect-config.json`, `resource-config.json`, `proxy-config.json`, `jni-config.json`,
+  `serialization-config.json`).
 
 Temporary agent output path:
 
-- `backend/build/native-agent/runtime`
-- `backend/build/native-agent/tests`
+- `backend/build/native-agent/merged`
 
 Smoke test helper:
 
 ```bash
-./gradlew :backend:nativeSmoke -Ppress.native.staticMusl=true
+./scripts/docker-build bash scripts/native-smoke.sh
+./scripts/docker-build bash scripts/cross-runtime-smoke.sh
 ```
 
 ## Docker-build validation flow
@@ -62,9 +63,10 @@ Smoke test helper:
 Run the full native workflow inside the development container:
 
 ```bash
-./scripts/docker-build ./gradlew :backend:refreshNativeMetadata
-./scripts/docker-build ./gradlew :backend:nativeImage
-./scripts/docker-build ./gradlew :backend:nativeSmoke
+./scripts/docker-build gradle :backend:refreshNativeMetadata
+./scripts/docker-build gradle :backend:nativeImage
+./scripts/docker-build bash scripts/native-smoke.sh
+./scripts/docker-build bash scripts/cross-runtime-smoke.sh
 ```
 
 Manual native startup in the docker-build container (uses repo-local `./backend/data/press.mv.db` by default):
@@ -72,12 +74,20 @@ Manual native startup in the docker-build container (uses repo-local `./backend/
 ```bash
 ./scripts/docker-build
 # then inside the container shell:
-./gradlew :backend:nativeImage
-./scripts/native-start
-curl -fsS http://127.0.0.1:8082/rest/server/get
+gradle :backend:shadowJar
+gradle :backend:nativeImage
+./scripts/press-run native
+# stop it, then switch to JVM against the same database:
+./scripts/press-run jvm
 ```
 
-`scripts/native-start` defaults:
+`scripts/press-run` modes:
+
+- `./scripts/press-run native` starts `backend/build/backend`
+- `./scripts/press-run jvm` starts `backend/build/libs/press.jar`
+- both default to `jdbc:h2:./data/press` unless `PRESS_JDBC_URL` is set
+
+`scripts/native-start` defaults (runtime image entrypoint):
 
 - Binary: `/app/press` when present, otherwise `./backend/build/backend` (override with `PRESS_NATIVE_BINARY`)
 - JDBC: `jdbc:h2:/app/data/press` for `/app/press`, otherwise `jdbc:h2:./backend/data/press` (override with `PRESS_JDBC_URL`)

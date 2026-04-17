@@ -1,33 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [ -n "${PRESS_NATIVE_BINARY:-}" ]; then
-  BINARY_PATH="${PRESS_NATIVE_BINARY}"
-elif [ -x "/app/press" ]; then
-  BINARY_PATH="/app/press"
-else
-  BINARY_PATH="./backend/build/backend"
-fi
+export PRESS_DATA_DIR="${PRESS_DATA_DIR:-/app/data}"
+BINARY_PATH="${PRESS_NATIVE_BINARY:-/app/press}"
+[ -x "$BINARY_PATH" ] || { echo "native-start: missing $BINARY_PATH" >&2; exit 1; }
 
-if [ -n "${PRESS_JDBC_URL:-}" ]; then
-  JDBC_URL="${PRESS_JDBC_URL}"
-elif [ "${BINARY_PATH}" = "/app/press" ]; then
-  JDBC_URL="jdbc:h2:/app/data/press"
-else
-  JDBC_URL="jdbc:h2:./backend/data/press"
-fi
-
-HTTP_HOST="${PRESS_HTTP_HOST:-0.0.0.0}"
-HTTP_PORT="${PRESS_HTTP_PORT:-8082}"
-
-if [ ! -x "${BINARY_PATH}" ]; then
-  echo "native-start: missing executable binary at ${BINARY_PATH}" >&2
-  echo "build it first with ./gradlew :backend:nativeImage or set PRESS_NATIVE_BINARY" >&2
-  exit 1
-fi
-
-exec "${BINARY_PATH}" \
-  "-Dpress.jdbc.url=${JDBC_URL}" \
-  "-Dpress.http.host=${HTTP_HOST}" \
-  "-Dpress.http.port=${HTTP_PORT}" \
+exec "$BINARY_PATH" \
+  "-Dpress.jdbc.url=${PRESS_JDBC_URL:-jdbc:h2:${PRESS_DATA_DIR}/press}" \
+  "-Dpress.http.host=${PRESS_HTTP_HOST:-0.0.0.0}" \
+  "-Dpress.http.port=${PRESS_HTTP_PORT:-8082}" \
   "$@"

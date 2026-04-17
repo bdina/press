@@ -162,14 +162,10 @@ tasks.register('mergeReferenceConf') {
 }
 
 def nativeImageMetadataDir = 'META-INF/native-image/press.backend'
-def sourceReflectConfigFile = file("src/main/resources/${nativeImageMetadataDir}/reflect-config.json")
-def agentReflectConfigFile = file("${layout.buildDirectory.get()}/native-agent/reflect-config.json")
-def mergedReflectConfigFile = file("${layout.buildDirectory.get()}/generated-native-image/reflect-config.json")
 def nativeAgentRootDir = file("${layout.buildDirectory.get()}/native-agent")
-def nativeAgentRuntimeDir = file("${nativeAgentRootDir}/runtime")
-def nativeAgentTestDir = file("${nativeAgentRootDir}/tests")
-def nativeAgentMergedDir = file("${nativeAgentRootDir}/merged")
-def sourceNativeImageDir = file("src/main/resources/${nativeImageMetadataDir}")
+def agentMergedDir = file("${nativeAgentRootDir}/merged")
+def sourceMetadataDir = file("src/main/resources/${nativeImageMetadataDir}")
+def agentFilterFile = file('src/main/native-agent/access-filter.json')
 def nativeAgentMetadataFileNames = [
   'reflect-config.json',
   'resource-config.json',
@@ -178,134 +174,33 @@ def nativeAgentMetadataFileNames = [
   'serialization-config.json'
 ]
 
-def mergeJsonArrayByName = { File baseFile, List<File> overlays ->
-  def parser = new JsonSlurper()
-  def mergedByName = new TreeMap<String, Map>()
-  if (baseFile.exists()) {
-    (parser.parse(baseFile) as List).each { entry ->
-      def key = (entry.name ?: entry.type) as String
-      if (key != null)
-        mergedByName[key] = entry as Map
+def sortDeep
+sortDeep = { Object node ->
+  if (node instanceof List)
+    return node.collect { sortDeep(it) }.sort { a, b ->
+      JsonOutput.toJson(a) <=> JsonOutput.toJson(b)
     }
-  }
-  overlays.findAll { it.exists() }.each { f ->
-    (parser.parse(f) as List).each { entry ->
-      def key = (entry.name ?: entry.type) as String
-      if (key != null)
-        mergedByName[key] = entry as Map
-    }
-  }
-  JsonOutput.prettyPrint(JsonOutput.toJson(mergedByName.values().toList()))
-}
-
-def mergeJsonArrayByContent = { File baseFile, List<File> overlays ->
-  def parser = new JsonSlurper()
-  def mergedByJson = new TreeMap<String, Object>()
-  if (baseFile.exists()) {
-    (parser.parse(baseFile) as List).each { entry ->
-      mergedByJson[JsonOutput.toJson(entry)] = entry
-    }
-  }
-  overlays.findAll { it.exists() }.each { f ->
-    (parser.parse(f) as List).each { entry ->
-      mergedByJson[JsonOutput.toJson(entry)] = entry
-    }
-  }
-  JsonOutput.prettyPrint(JsonOutput.toJson(mergedByJson.values().toList()))
-}
-
-def mergeResourceConfig = { File baseFile, List<File> overlays ->
-  def parser = new JsonSlurper()
-  def includeByPattern = new TreeMap<String, Map>()
-  def excludeByPattern = new TreeMap<String, Map>()
-  def consume = { File input ->
-    if (!input.exists())
-      return
-    def root = parser.parse(input) as Map
-    def resources = (root.resources ?: [:]) as Map
-    ((resources.includes ?: []) as List).each { entry ->
-      def pattern = (entry.pattern ?: JsonOutput.toJson(entry)) as String
-      includeByPattern[pattern] = entry as Map
-    }
-    ((resources.excludes ?: []) as List).each { entry ->
-      def pattern = (entry.pattern ?: JsonOutput.toJson(entry)) as String
-      excludeByPattern[pattern] = entry as Map
-    }
-  }
-  consume(baseFile)
-  overlays.each { consume(it) }
-  def merged = [resources: [:]]
-  if (!includeByPattern.isEmpty())
-    merged.resources.includes = includeByPattern.values().toList()
-  if (!excludeByPattern.isEmpty())
-    merged.resources.excludes = excludeByPattern.values().toList()
-  JsonOutput.prettyPrint(JsonOutput.toJson(merged))
-}
-
-def mergeSerializationConfig = { File baseFile, List<File> overlays ->
-  def parser = new JsonSlurper()
-  def mergedBySection = [
-    types: new TreeMap<String, Object>(),
-    lambdaCapturingTypes: new TreeMap<String, Object>(),
-    proxies: new TreeMap<String, Object>()
-  ]
-  def consume = { File input ->
-    if (!input.exists())
-      return
-    def root = parser.parse(input) as Map
-    mergedBySection.keySet().each { section ->
-      ((root[section] ?: []) as List).each { entry ->
-        def key = ((entry instanceof Map) ? (entry.name ?: JsonOutput.toJson(entry)) : JsonOutput.toJson(entry)) as String
-        mergedBySection[section][key] = entry
+  if (node instanceof Map) {
+    def sortedMap = new LinkedHashMap()
+    node.keySet()
+      .toList()
+      .sort()
+      .each { key ->
+        sortedMap[key] = sortDeep(node[key])
       }
-    }
+    return sortedMap
   }
-  consume(baseFile)
-  overlays.each { consume(it) }
-  def merged = [:]
-  mergedBySection.each { section, valuesByKey ->
-    merged[section] = valuesByKey.values().toList()
-  }
-  JsonOutput.prettyPrint(JsonOutput.toJson(merged))
+  node
 }
 
-def mergeNativeMetadataFile = { String fileName, File baseFile, List<File> overlays ->
-  if (fileName == 'reflect-config.json')
-    return mergeJsonArrayByName(baseFile, overlays)
-  if (fileName == 'resource-config.json')
-    return mergeResourceConfig(baseFile, overlays)
-  if (fileName == 'serialization-config.json')
-    return mergeSerializationConfig(baseFile, overlays)
-  return mergeJsonArrayByContent(baseFile, overlays)
-}
-
-tasks.register('mergeReflectConfig') {
-  description = 'Merges tracked native-image reflect config with optional agent output'
-  inputs.file(sourceReflectConfigFile)
-  if (agentReflectConfigFile.exists())
-    inputs.file(agentReflectConfigFile)
-  outputs.file(mergedReflectConfigFile)
-  doLast {
-    mergedReflectConfigFile.parentFile.mkdirs()
-    def parser = new JsonSlurper()
-    def sourceEntries = parser.parse(sourceReflectConfigFile) as List
-    def mergedByType = new LinkedHashMap<String, Map>()
-    sourceEntries.each { entry ->
-      mergedByType[entry.name as String] = entry as Map
-    }
-    if (agentReflectConfigFile.exists()) {
-      def agentEntries = parser.parse(agentReflectConfigFile) as List
-      agentEntries.each { entry ->
-        mergedByType[entry.name as String] = entry as Map
-      }
-    }
-    mergedReflectConfigFile.text = JsonOutput.prettyPrint(JsonOutput.toJson(mergedByType.values().toList()))
-  }
+def canonicalizeJson = { String raw ->
+  def parser = new JsonSlurper()
+  JsonOutput.prettyPrint(JsonOutput.toJson(sortDeep(parser.parseText(raw))))
 }
 
 tasks.register('nativeAgentTest', Test) {
-  group = 'verification'
-  description = 'Runs backend tests with Graal tracing agent metadata enabled'
+  group = 'native'
+  description = 'Runs backend tests under the GraalVM tracing agent'
   testClassesDirs = sourceSets.test.output.classesDirs
   classpath = sourceSets.test.runtimeClasspath
   useJUnit()
@@ -313,56 +208,43 @@ tasks.register('nativeAgentTest', Test) {
     includeTestsMatching 'press.backend.*RoutesSpec'
     includeTestsMatching 'press.backend.MigrationSpec'
     includeTestsMatching 'press.backend.PressHttpSystemSpec'
-    excludeTestsMatching 'press.backend.FeedRoutesSpec'
   }
-  ignoreFailures = true
+  ignoreFailures = false
   shouldRunAfter test
   doFirst {
-    delete nativeAgentTestDir
-    nativeAgentTestDir.mkdirs()
+    delete nativeAgentRootDir
+    agentMergedDir.mkdirs()
+    copy {
+      from sourceMetadataDir
+      into agentMergedDir
+      include '*.json'
+    }
   }
-  jvmArgs "-agentlib:native-image-agent=config-output-dir=${nativeAgentTestDir.absolutePath},experimental-class-define-support"
+  jvmArgs "-agentlib:native-image-agent=config-merge-dir=${agentMergedDir.absolutePath},access-filter-file=${agentFilterFile.absolutePath},experimental-class-define-support"
 }
 
 tasks.register('nativeAgentRuntimeExercise', JavaExec) {
-  group = 'verification'
+  group = 'native'
   description = 'Runs runtime API exercise with Graal tracing agent metadata enabled'
   dependsOn testClasses
   classpath = sourceSets.test.runtimeClasspath
   mainClass.set('press.backend.NativeAgentExercise')
   workingDir rootProject.projectDir
-  doFirst {
-    delete nativeAgentRuntimeDir
-    nativeAgentRuntimeDir.mkdirs()
-  }
-  jvmArgs "-agentlib:native-image-agent=config-output-dir=${nativeAgentRuntimeDir.absolutePath},experimental-class-define-support"
-}
-
-tasks.register('nativeAgentCollect') {
-  group = 'verification'
-  description = 'Collects Graal tracing metadata from tests and runtime exercise'
-  doFirst {
-    delete nativeAgentRootDir
-    nativeAgentRootDir.mkdirs()
-  }
-  dependsOn 'nativeAgentTest', 'nativeAgentRuntimeExercise'
+  jvmArgs "-agentlib:native-image-agent=config-merge-dir=${agentMergedDir.absolutePath},access-filter-file=${agentFilterFile.absolutePath},experimental-class-define-support"
 }
 
 tasks.register('refreshNativeMetadata') {
-  group = 'build setup'
+  group = 'native'
   description = 'Updates tracked native-image metadata from tracing output'
-  dependsOn 'nativeAgentCollect'
+  dependsOn 'nativeAgentTest', 'nativeAgentRuntimeExercise'
   doLast {
-    nativeAgentMergedDir.mkdirs()
+    sourceMetadataDir.mkdirs()
     nativeAgentMetadataFileNames.each { name ->
-      def runtimeFile = file("${nativeAgentRuntimeDir}/${name}")
-      def testFile = file("${nativeAgentTestDir}/${name}")
-      def target = file("${sourceNativeImageDir}/${name}")
-      if (runtimeFile.exists() || testFile.exists()) {
-        def merged = mergeNativeMetadataFile(name, target, [runtimeFile, testFile])
-        file("${nativeAgentMergedDir}/${name}").text = merged
-        target.text = merged
-      }
+      def generated = file("${agentMergedDir}/${name}")
+      if (!generated.exists())
+        return
+      def target = file("${sourceMetadataDir}/${name}")
+      target.text = canonicalizeJson(generated.text)
     }
   }
 }
@@ -458,15 +340,16 @@ java /tmp/NativeSmokeCheck.java
 test -s /tmp/press-native-smoke.log'''
 }
 
-sourceSets.main.resources.srcDirs += "${layout.buildDirectory.get()}/generated-resources"
-processResources.dependsOn mergeReferenceConf, mergeReflectConfig, generateFavicon
-processResources.doLast {
-  copy {
-    from mergedReflectConfigFile
-    into "${destinationDir}/${nativeImageMetadataDir}"
-    rename { 'reflect-config.json' }
-  }
+tasks.register('crossRuntimeDbSmoke', Exec) {
+  group = 'native'
+  description = 'Verifies the same H2 file is readable by JVM and native'
+  dependsOn shadowJar, nativeImage
+  workingDir rootProject.projectDir
+  commandLine 'bash', 'scripts/cross-runtime-smoke.sh'
 }
+
+sourceSets.main.resources.srcDirs += "${layout.buildDirectory.get()}/generated-resources"
+processResources.dependsOn mergeReferenceConf, generateFavicon
 
 shadowJar {
   archiveClassifier = ''

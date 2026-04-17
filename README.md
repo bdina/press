@@ -75,12 +75,26 @@ The native stage runs `./gradlew :backend:nativeImage` inside `ghcr.io/graalvm/n
 substantial RAM (for example 8GB+ Docker memory limit). The runtime image is `debian:bookworm-slim` plus the binary and
 any `lib*.so` files from the build.
 
+**Runtime switching (same H2 DB, one runtime at a time):**
+
+```bash
+./scripts/docker-build gradle :backend:shadowJar
+./scripts/docker-build gradle :backend:nativeImage
+./scripts/press-run jvm
+# stop JVM process before switching
+./scripts/press-run native
+```
+
+Both `scripts/press-run` modes default to `jdbc:h2:./data/press`, so JVM and native can read the same database files
+when started one at a time.
+
 Refresh tracing metadata and validate native startup inside the docker-build environment:
 
 ```bash
-./scripts/docker-build ./gradlew :backend:refreshNativeMetadata
-./scripts/docker-build ./gradlew :backend:nativeImage
-./scripts/docker-build ./gradlew :backend:nativeSmoke
+./scripts/docker-build gradle :backend:refreshNativeMetadata
+./scripts/docker-build gradle :backend:nativeImage
+./scripts/docker-build bash scripts/native-smoke.sh
+./scripts/docker-build bash scripts/cross-runtime-smoke.sh
 ```
 
 Manual native run helper:
@@ -88,9 +102,8 @@ Manual native run helper:
 ```bash
 ./scripts/docker-build
 # inside container:
-./gradlew :backend:nativeImage
-./scripts/native-start
-curl -fsS http://127.0.0.1:8082/rest/server/get
+gradle :backend:nativeImage
+./scripts/press-run native
 ```
 
 In the `press-native` runtime image, `native-start` is the entrypoint and accepts overrides through

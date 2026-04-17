@@ -17,9 +17,10 @@ object NativeAgentExercise:
   def main(args: Array[String]): Unit =
     System.setProperty("press.http.host", "0.0.0.0")
     System.setProperty("press.http.port", port.toString)
-    System.setProperty("press.jdbc.url", s"jdbc:h2:./data/press-agent-${System.currentTimeMillis()}")
+    System.setProperty("press.jdbc.url", "jdbc:h2:./backend/build/native-agent/db/press")
     System.setProperty("press.jdbc.user", "sa")
     System.setProperty("press.jdbc.password", "")
+    System.setProperty("press.refresh.enabled", "false")
     val serverThread = Thread(() => Main.main(Array.empty), "native-agent-main")
     serverThread.setDaemon(true)
     serverThread.start()

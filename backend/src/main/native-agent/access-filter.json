@@ -1,0 +1,13 @@
+{
+  "rules": [
+    { "excludeClasses": "org.scalatest.**" },
+    { "excludeClasses": "org.scalactic.**" },
+    { "excludeClasses": "org.junit.**" },
+    { "excludeClasses": "junit.**" },
+    { "excludeClasses": "sbt.**" },
+    { "excludeClasses": "org.gradle.**" },
+    { "excludeClasses": "worker.org.gradle.**" },
+    { "excludeClasses": "okhttp3.mockwebserver.**" },
+    { "excludeClasses": "press.backend.NativeAgentExercise" }
+  ]
+}
