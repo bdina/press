@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+    branches: [master, main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Test
+        run: ./gradlew test --no-daemon --warning-mode all
+
+  native-image:
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: graalvm/setup-graalvm@v1
+        with:
+          java-version: "25"
+          distribution: "graalvm-community"
+          components: "native-image"
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          native-image-job-reports: "false"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Native image
+        run: ./gradlew nativeImage --no-daemon --warning-mode all
+      - name: Native smoke
+        run: ./scripts/native-smoke.sh
+      - name: Build JVM jar for cross-runtime smoke
+        run: ./gradlew :backend:shadowJar --no-daemon --warning-mode all
+      - name: Cross-runtime H2 smoke
+        run: ./scripts/cross-runtime-smoke.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: press-backend-native
+          path: |
+            backend/build/backend
+            backend/build/lib*.so
+          if-no-files-found: error

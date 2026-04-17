@@ -198,9 +198,24 @@ def canonicalizeJson = { String raw ->
   JsonOutput.prettyPrint(JsonOutput.toJson(sortDeep(parser.parseText(raw))))
 }
 
+tasks.register('seedNativeAgentMergedDir') {
+  group = 'native'
+  description = 'Seeds merged native-agent metadata from committed files'
+  doLast {
+    delete nativeAgentRootDir
+    agentMergedDir.mkdirs()
+    copy {
+      from sourceMetadataDir
+      into agentMergedDir
+      include '*.json'
+    }
+  }
+}
+
 tasks.register('nativeAgentTest', Test) {
   group = 'native'
   description = 'Runs backend tests under the GraalVM tracing agent'
+  dependsOn 'seedNativeAgentMergedDir'
   testClassesDirs = sourceSets.test.output.classesDirs
   classpath = sourceSets.test.runtimeClasspath
   useJUnit()
@@ -211,22 +226,14 @@ tasks.register('nativeAgentTest', Test) {
   }
   ignoreFailures = false
   shouldRunAfter test
-  doFirst {
-    delete nativeAgentRootDir
-    agentMergedDir.mkdirs()
-    copy {
-      from sourceMetadataDir
-      into agentMergedDir
-      include '*.json'
-    }
-  }
   jvmArgs "-agentlib:native-image-agent=config-merge-dir=${agentMergedDir.absolutePath},access-filter-file=${agentFilterFile.absolutePath},experimental-class-define-support"
 }
 
 tasks.register('nativeAgentRuntimeExercise', JavaExec) {
   group = 'native'
   description = 'Runs runtime API exercise with Graal tracing agent metadata enabled'
-  dependsOn testClasses
+  dependsOn 'seedNativeAgentMergedDir', testClasses
+  mustRunAfter 'nativeAgentTest'
   classpath = sourceSets.test.runtimeClasspath
   mainClass.set('press.backend.NativeAgentExercise')
   workingDir rootProject.projectDir
