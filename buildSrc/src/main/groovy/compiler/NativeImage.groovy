@@ -27,8 +27,6 @@ class NativeImageTask extends DefaultTask {
     private Option(String s) { this.arg = s }
   }
 
-  static final List EXECUTABLE = ['native-image']
-
   @Input
   List parameters = [Option.STATIC, Option.MUSL]
 
@@ -96,6 +94,8 @@ class NativeImageTask extends DefaultTask {
     def metadataArgs = [
       "-H:ReflectionConfigurationResources=${metadataRoot}/reflect-config.json",
       "-H:ResourceConfigurationResources=${metadataRoot}/resource-config.json",
+      "-H:DynamicProxyConfigurationResources=${metadataRoot}/proxy-config.json",
+      "-H:JNIConfigurationResources=${metadataRoot}/jni-config.json",
       "-H:SerializationConfigurationResources=${metadataRoot}/serialization-config.json"
     ]
     def source = ['-jar', jarPath, '-o', executableBaseName.get()]
@@ -124,19 +124,23 @@ class NativeImageTask extends DefaultTask {
   }
 
   private String findNativeImagePath() {
-    try {
-      def proc = new ProcessBuilder('bash', '-lc', 'command -v native-image')
-        .redirectErrorStream(true)
-        .start()
-      def output = proc.inputStream.text.trim()
-      def exitCode = proc.waitFor()
-      if (exitCode != 0 || output.isEmpty()) {
-        return null
-      }
-      output
-    } catch (Exception ignored) {
-      null
+    def graalvmHome = System.getenv('GRAALVM_HOME')
+    if (graalvmHome) {
+      def graalvmNativeImage = new File(graalvmHome, 'bin/native-image')
+      if (graalvmNativeImage.canExecute())
+        return graalvmNativeImage.absolutePath
     }
+    def pathValue = System.getenv('PATH') ?: ''
+    def pathEntries = pathValue.split(File.pathSeparator)
+    for (def entry : pathEntries) {
+      if (!entry)
+        continue
+      def candidate = new File(entry, 'native-image')
+      if (candidate.canExecute()) {
+        return candidate.absolutePath
+      }
+    }
+    null
   }
 }
 

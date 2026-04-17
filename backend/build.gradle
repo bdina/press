@@ -257,94 +257,11 @@ tasks.register('refreshNativeMetadata') {
 }
 
 tasks.register('nativeSmoke', Exec) {
-  group = 'verification'
-  description = 'Builds and smoke-tests native backend startup'
+  group = 'native'
+  description = 'Runs native backend smoke checks via script'
   dependsOn nativeImage
   workingDir rootProject.projectDir
-  commandLine 'bash', '-lc',
-    '''set -euo pipefail
-rm -f /tmp/press-native-smoke.log
-./backend/build/backend -Dpress.jdbc.url=jdbc:h2:./data/press-native-smoke-gradle -Dpress.http.port=18086 >/tmp/press-native-smoke.log 2>&1 &
-pid=$!
-cleanup() {
-  kill $pid >/dev/null 2>&1 || true
-  wait $pid >/dev/null 2>&1 || true
-}
-trap cleanup EXIT
-cat >/tmp/NativeSmokeCheck.java <<'EOF'
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
-import java.time.Duration;
-import java.util.Base64;
-
-public final class NativeSmokeCheck {
-  private static final String BASE = "http://127.0.0.1:18086";
-  private static final HttpClient CLIENT = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
-
-  public static void main(String[] args) throws Exception {
-    waitUntilReady();
-    expectStatus("/", request("/", "GET", null, null), 200);
-    expectStatus("/assets/press-frontend.js", request("/assets/press-frontend.js", "GET", null, null), 200);
-    expectStatus("/favicon.ico", request("/favicon.ico", "GET", null, null), 200);
-    expectStatus("/rest/server/get", request("/rest/server/get", "GET", null, null), 200);
-    expectStatus(
-      "/rest/user/initialSetup",
-      request(
-        "/rest/user/initialSetup",
-        "POST",
-        """
-        {"name":"admin","password":"secret12","email":"a@b.c"}
-        """.trim(),
-        "application/json"
-      ),
-      200
-    );
-    String auth = "Basic " + Base64.getEncoder().encodeToString("admin:secret12".getBytes(StandardCharsets.UTF_8));
-    expectStatus("/rest/user/profile", request("/rest/user/profile", "GET", auth, null), 200);
-    expectStatus("/rest/user/settings", request("/rest/user/settings", "GET", auth, null), 200);
-  }
-
-  private static void waitUntilReady() throws Exception {
-    for (int i = 0; i < 60; i++) {
-      try {
-        Response response = request("/rest/server/get", "GET", null, null);
-        if (response.status == 200) return;
-      } catch (Exception ignored) {
-      }
-      Thread.sleep(1000);
-    }
-    throw new IllegalStateException("native backend did not become ready");
-  }
-
-  private static Response request(String path, String method, String authOrBody, String contentType) throws Exception {
-    HttpRequest.Builder builder = HttpRequest.newBuilder().uri(URI.create(BASE + path)).timeout(Duration.ofSeconds(10));
-    if ("POST".equals(method)) {
-      builder.header("Content-Type", contentType);
-      builder.POST(HttpRequest.BodyPublishers.ofString(authOrBody, StandardCharsets.UTF_8));
-    } else {
-      if (authOrBody != null) builder.header("Authorization", authOrBody);
-      builder.GET();
-    }
-    HttpResponse<String> response = CLIENT.send(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-    return new Response(response.statusCode(), response.body());
-  }
-
-  private static void expectStatus(String path, Response response, int expected) {
-    if (response.status != expected) {
-      throw new IllegalStateException(
-        path + " expected " + expected + " got " + response.status + " body=" + response.body.substring(0, Math.min(400, response.body.length()))
-      );
-    }
-  }
-
-  private record Response(int status, String body) {}
-}
-EOF
-java /tmp/NativeSmokeCheck.java
-test -s /tmp/press-native-smoke.log'''
+  commandLine 'bash', 'scripts/native-smoke.sh'
 }
 
 tasks.register('crossRuntimeDbSmoke', Exec) {
@@ -381,6 +298,13 @@ nativeImage {
   minHeap = 128
   maxHeap = 256
   maxNew = 64
+  if (project.findProperty('press.native.extraArgs'))
+    extraArgs = project
+      .findProperty('press.native.extraArgs')
+      .toString()
+      .split(',')
+      .collect { it.trim() }
+      .findAll { !it.isEmpty() }
   if (project.findProperty('press.native.staticMusl') == 'true')
     parameters = [NativeImageTask.Option.STATIC, NativeImageTask.Option.MUSL, NativeImageTask.Option.CPU]
   else

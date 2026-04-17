@@ -5,7 +5,15 @@ PORT="${PRESS_HTTP_PORT:-18086}"
 DB_DIR="$(mktemp -d)"
 LOG="$(mktemp)"
 
-trap 'rm -rf "$DB_DIR"; rm -f "$LOG"; [ -n "${PID:-}" ] && kill "$PID" 2>/dev/null || true' EXIT
+cleanup() {
+  if [ -n "${PID:-}" ]; then
+    kill "$PID" 2>/dev/null || true
+    wait "$PID" 2>/dev/null || true
+  fi
+  rm -rf "$DB_DIR"
+  rm -f "$LOG"
+}
+trap cleanup EXIT
 
 http_get() {
   local url="$1"

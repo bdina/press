@@ -2,6 +2,7 @@
 set -euo pipefail
 
 DB_DIR="$(mktemp -d)"
+DB_DIR_ALT="$(mktemp -d)"
 PORT_A=18087
 PORT_B=18088
 PID_A=""
@@ -32,6 +33,7 @@ cleanup() {
   [ -n "$PID_A" ] && wait "$PID_A" 2>/dev/null || true
   [ -n "$PID_B" ] && wait "$PID_B" 2>/dev/null || true
   rm -rf "$DB_DIR"
+  rm -rf "$DB_DIR_ALT"
 }
 trap cleanup EXIT
 
@@ -50,6 +52,7 @@ wait_for_ready() {
 check_ready() {
   local port="$1"
   local auth='Basic YWRtaW46c2VjcmV0MTI='
+  http_get "http://127.0.0.1:${port}/rest/server/get" | grep -q '"initialSetupRequired":false'
   if command -v curl >/dev/null 2>&1; then
     curl -fsS -H "Authorization: ${auth}" "http://127.0.0.1:${port}/rest/user/profile" | grep -q '"name":"admin"'
   else
@@ -66,7 +69,8 @@ java --sun-misc-unsafe-memory-access=allow \
 PID_A=$!
 wait_for_ready "$PORT_A"
 http_post_json "http://127.0.0.1:${PORT_A}/rest/user/initialSetup" \
-  '{"name":"admin","password":"secret12","email":"a@b.c"}' >/dev/null || true
+  '{"name":"admin","password":"secret12","email":"a@b.c"}' >/dev/null
+check_ready "$PORT_A"
 kill "$PID_A" 2>/dev/null || true
 wait "$PID_A" 2>/dev/null || true
 PID_A=""
@@ -95,5 +99,44 @@ check_ready "$PORT_A"
 kill "$PID_A" 2>/dev/null || true
 wait "$PID_A" 2>/dev/null || true
 PID_A=""
+
+echo "Phase 4: create DB with native"
+./backend/build/backend \
+  "-Dpress.jdbc.url=jdbc:h2:${DB_DIR_ALT}/press" \
+  "-Dpress.http.host=127.0.0.1" \
+  "-Dpress.http.port=${PORT_B}" &
+PID_B=$!
+wait_for_ready "$PORT_B"
+http_post_json "http://127.0.0.1:${PORT_B}/rest/user/initialSetup" \
+  '{"name":"admin","password":"secret12","email":"a@b.c"}' >/dev/null
+check_ready "$PORT_B"
+kill "$PID_B" 2>/dev/null || true
+wait "$PID_B" 2>/dev/null || true
+PID_B=""
+
+echo "Phase 5: read DB with JVM"
+java --sun-misc-unsafe-memory-access=allow \
+  "-Dpress.jdbc.url=jdbc:h2:${DB_DIR_ALT}/press" \
+  "-Dpress.http.host=127.0.0.1" \
+  "-Dpress.http.port=${PORT_A}" \
+  -jar backend/build/libs/press.jar &
+PID_A=$!
+wait_for_ready "$PORT_A"
+check_ready "$PORT_A"
+kill "$PID_A" 2>/dev/null || true
+wait "$PID_A" 2>/dev/null || true
+PID_A=""
+
+echo "Phase 6: read DB again with native"
+./backend/build/backend \
+  "-Dpress.jdbc.url=jdbc:h2:${DB_DIR_ALT}/press" \
+  "-Dpress.http.host=127.0.0.1" \
+  "-Dpress.http.port=${PORT_B}" &
+PID_B=$!
+wait_for_ready "$PORT_B"
+check_ready "$PORT_B"
+kill "$PID_B" 2>/dev/null || true
+wait "$PID_B" 2>/dev/null || true
+PID_B=""
 
 echo "cross-runtime smoke: OK"
