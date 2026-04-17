@@ -94,8 +94,6 @@ class NativeImageTask extends DefaultTask {
     def metadataArgs = [
       "-H:ReflectionConfigurationResources=${metadataRoot}/reflect-config.json",
       "-H:ResourceConfigurationResources=${metadataRoot}/resource-config.json",
-      "-H:DynamicProxyConfigurationResources=${metadataRoot}/proxy-config.json",
-      "-H:JNIConfigurationResources=${metadataRoot}/jni-config.json",
       "-H:SerializationConfigurationResources=${metadataRoot}/serialization-config.json"
     ]
     def source = ['-jar', jarPath, '-o', executableBaseName.get()]
