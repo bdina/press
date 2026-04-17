@@ -198,6 +198,74 @@ def canonicalizeJson = { String raw ->
   JsonOutput.prettyPrint(JsonOutput.toJson(sortDeep(parser.parseText(raw))))
 }
 
+def loadAccessFilterExcludePatterns = {
+  if (!agentFilterFile.exists())
+    return []
+  def root = new JsonSlurper().parse(agentFilterFile)
+  def out = []
+  ((root.rules ?: []) as List).each { rule ->
+    def ex = rule.excludeClasses
+    if (ex)
+      out.add(ex.toString())
+  }
+  out
+}
+
+def classMatchesExclude = { String className, List<String> patterns ->
+  if (!className)
+    return false
+  for (String p : patterns) {
+    if (!p)
+      continue
+    if (p.endsWith('**')) {
+      def prefix = p.substring(0, p.length() - 2)
+      if (prefix.endsWith('.')) {
+        def pkg = prefix.substring(0, prefix.length() - 1)
+        if (className == pkg || className.startsWith(prefix))
+          return true
+      } else if (className == prefix || className.startsWith(prefix + '.'))
+        return true
+    } else if (className == p)
+      return true
+  }
+  false
+}
+
+def reflectEntryClassName = { Map m ->
+  def n = m.name ?: m.type
+  n ? n.toString() : ''
+}
+
+def filterNamedEntryList = { List list, List<String> patterns ->
+  list.findAll { item ->
+    if (!(item instanceof Map))
+      return true
+    def cn = reflectEntryClassName((Map) item)
+    !cn || !classMatchesExclude(cn, patterns)
+  }
+}
+
+def filterSerializationRoot = { Map root, List<String> patterns ->
+  ['types', 'lambdaCapturingTypes', 'proxies'].each { key ->
+    def v = root[key]
+    if (v instanceof List)
+      root[key] = filterNamedEntryList((List) v, patterns)
+  }
+  root
+}
+
+def filterMetadataByAccessRules = { String fileName, Object parsed, List<String> patterns ->
+  if (!patterns || patterns.isEmpty())
+    return parsed
+  if (fileName == 'serialization-config.json' && parsed instanceof Map) {
+    filterSerializationRoot((Map) parsed, patterns)
+    return parsed
+  }
+  if ((fileName == 'reflect-config.json' || fileName == 'jni-config.json') && parsed instanceof List)
+    return filterNamedEntryList((List) parsed, patterns)
+  parsed
+}
+
 tasks.register('seedNativeAgentMergedDir') {
   group = 'native'
   description = 'Seeds merged native-agent metadata from committed files'
@@ -226,7 +294,11 @@ tasks.register('nativeAgentTest', Test) {
   }
   ignoreFailures = false
   shouldRunAfter test
-  jvmArgs "-agentlib:native-image-agent=config-merge-dir=${agentMergedDir.absolutePath},access-filter-file=${agentFilterFile.absolutePath},experimental-class-define-support"
+  def nativeAgentJvmArgs =
+    "-agentlib:native-image-agent=config-merge-dir=${agentMergedDir.absolutePath}," +
+    "access-filter-file=${agentFilterFile.absolutePath}," +
+    "experimental-class-define-support"
+  jvmArgs nativeAgentJvmArgs
 }
 
 tasks.register('nativeAgentRuntimeExercise', JavaExec) {
@@ -237,7 +309,11 @@ tasks.register('nativeAgentRuntimeExercise', JavaExec) {
   classpath = sourceSets.test.runtimeClasspath
   mainClass.set('press.backend.NativeAgentExercise')
   workingDir rootProject.projectDir
-  jvmArgs "-agentlib:native-image-agent=config-merge-dir=${agentMergedDir.absolutePath},access-filter-file=${agentFilterFile.absolutePath},experimental-class-define-support"
+  def nativeAgentJvmArgs =
+    "-agentlib:native-image-agent=config-merge-dir=${agentMergedDir.absolutePath}," +
+    "access-filter-file=${agentFilterFile.absolutePath}," +
+    "experimental-class-define-support"
+  jvmArgs nativeAgentJvmArgs
 }
 
 tasks.register('refreshNativeMetadata') {
@@ -246,12 +322,16 @@ tasks.register('refreshNativeMetadata') {
   dependsOn 'nativeAgentTest', 'nativeAgentRuntimeExercise'
   doLast {
     sourceMetadataDir.mkdirs()
+    def patterns = loadAccessFilterExcludePatterns()
     nativeAgentMetadataFileNames.each { name ->
       def generated = file("${agentMergedDir}/${name}")
       if (!generated.exists())
         return
+      def parser = new JsonSlurper()
+      def parsed = parser.parseText(generated.text)
+      def filtered = filterMetadataByAccessRules(name, parsed, patterns)
       def target = file("${sourceMetadataDir}/${name}")
-      target.text = canonicalizeJson(generated.text)
+      target.text = JsonOutput.prettyPrint(JsonOutput.toJson(sortDeep(filtered)))
     }
   }
 }

@@ -45,7 +45,9 @@ What `refreshNativeMetadata` runs:
   starts the backend and calls representative REST + GReader routes (including success and error paths).
 - Merges output from tests and runtime exerciser via `config-merge-dir` and writes canonicalized metadata files back to
   source control (`reflect-config.json`, `resource-config.json`, `proxy-config.json`, `jni-config.json`,
-  `serialization-config.json`).
+  `serialization-config.json`). Before writing, entries matching `backend/src/main/native-agent/access-filter.json` are
+  removed from serialization (and reflect/jni lists) so stale excluded classes do not stay in git after the agent merged
+  old JSON.
 
 Temporary agent output path:
 
@@ -87,17 +89,20 @@ gradle :backend:nativeImage
 - `./scripts/press-run jvm` starts `backend/build/libs/press.jar`
 - both default to `jdbc:h2:./data/press` unless `PRESS_JDBC_URL` is set
 
-`scripts/native-start` defaults (runtime image entrypoint):
+`scripts/native-start` (runtime image entrypoint): runs `PRESS_NATIVE_BINARY` (default `/app/press`) with
+`PRESS_JDBC_URL` or `jdbc:h2:${PRESS_DATA_DIR:-/app/data}/press`, and `PRESS_HTTP_HOST` / `PRESS_HTTP_PORT`. For repo-local
+binaries use `./scripts/press-run native`.
 
-- Binary: `/app/press` when present, otherwise `./backend/build/backend` (override with `PRESS_NATIVE_BINARY`)
-- JDBC: `jdbc:h2:/app/data/press` for `/app/press`, otherwise `jdbc:h2:./backend/data/press` (override with `PRESS_JDBC_URL`)
-- HTTP host/port: `0.0.0.0:8082` (override with `PRESS_HTTP_HOST` / `PRESS_HTTP_PORT`)
+## CI
 
-## CI suggestion
+Workflow [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) builds `docker/press-ci-toolchain.Dockerfile` as
+`graalvm-dev:latest` (GraalVM native-image + Gradle + Node), then runs the same commands as local validation:
 
-- **PR**: JVM tests only (`.github/workflows/ci.yml` `test` job).
-- **Main / master push**: `native-image` job with `graalvm/setup-graalvm` (JDK 25 + `native-image` component); uploads
-  the `backend` executable from `backend/build/` (and JDK-produced `lib*.so` peers when using the default dynamic link).
+- **PR / push**: `./scripts/docker-build gradle test ...`
+- **Push to main/master only**: `./scripts/docker-build gradle :backend:nativeImage`, smoke scripts, artifact upload.
+
+This matches the recommended `./scripts/docker-build gradle …` workflow from the README; no host `java`/`gradle` install
+required on the runner beyond Docker.
 
 ## Docker
 

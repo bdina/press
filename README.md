@@ -5,10 +5,12 @@
 ## Requirements
 
 - **Recommended:** locally built image `graalvm-dev:latest` (for example from `~/git/graalvm-dev`, **JDK 25**) and
-  `./scripts/docker-build` (keep `~/bin/docker-build` in sync with it). **Interactive** `./scripts/docker-build`
+  `./scripts/docker-build` (keep `~/bin/docker-build` in sync with it). If the base is `native-image-community`, set
+  `ENTRYPOINT []` in the Dockerfile so `./scripts/docker-build` can run `bash -lc 'gradle …'` (see
+  `docker/press-ci-toolchain.Dockerfile`). **Interactive** `./scripts/docker-build`
   (no arguments) publishes **`127.0.0.1:8082→8082`** so **Docker Desktop (Windows/Mac)** can open the UI; **one-shot**
-  commands (for example `./scripts/docker-build ./gradlew test`) skip port publishing to avoid `8082` conflicts—set
-  `PRESS_PUBLISH_HTTP_PORT=1` when you need the mapped port (for example `./gradlew :backend:run`). Linux‑style
+  commands (for example `./scripts/docker-build gradle test`) skip port publishing to avoid `8082` conflicts—set
+  `PRESS_PUBLISH_HTTP_PORT=1` when you need the mapped port (for example `./scripts/docker-build gradle :backend:run`). Linux‑style
   `--network host` is not used. Optional `--device=/dev/dri` only when `/dev/dri` exists on the host. Override the host
   port with `PRESS_HTTP_PORT`.
 - Or **JDK 25** on the host (see [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md); Gradle version must support that JDK).
@@ -20,15 +22,15 @@ Interactive shell in the image (same layout as local `docker-build`):
 
 ```bash
 ./scripts/docker-build
-# then e.g. ./gradlew :backend:test
+# then e.g. gradle :backend:test
 ```
 
 One-shot commands without an interactive TTY:
 
 ```bash
-./scripts/docker-build ./gradlew :backend:compileScala
-./scripts/docker-build ./gradlew :backend:test
-./scripts/docker-build ./gradlew :backend:run
+./scripts/docker-build gradle :backend:compileScala
+./scripts/docker-build gradle :backend:test
+./scripts/docker-build gradle :backend:run
 ```
 
 Docker runs set `GRADLE_USER_HOME` and `org.gradle.projectcachedir` under **`.gradle-docker/`** and
@@ -43,7 +45,7 @@ Local JVM (if `java` is on your PATH):
 ```
 
 Default HTTP in the container: `0.0.0.0:8082`. From the laptop browser after
-`PRESS_PUBLISH_HTTP_PORT=1 ./scripts/docker-build ./gradlew :backend:run` (or an interactive shell then `:backend:run`):
+`PRESS_PUBLISH_HTTP_PORT=1 ./scripts/docker-build gradle :backend:run` (or an interactive shell then `:backend:run`):
 `http://127.0.0.1:8082/` (or `http://localhost:8082/`). H2 data file: `./data/press` (from `press.jdbc.url`).
 
 ## Runnable images (Docker Compose)
@@ -71,9 +73,12 @@ docker compose --profile native build
 docker compose --profile native up
 ```
 
-The native stage runs `./gradlew :backend:nativeImage` inside `ghcr.io/graalvm/native-image-community:25` and needs
-substantial RAM (for example 8GB+ Docker memory limit). The runtime image is `debian:bookworm-slim` plus the binary and
-any `lib*.so` files from the build.
+The native stage runs `./gradlew :backend:nativeImage` inside `ghcr.io/graalvm/native-image-community:25` (see root
+[`Dockerfile`](Dockerfile); the wrapper is copied into that build context) and needs substantial RAM (for example 8GB+
+Docker memory limit). The runtime image is `debian:bookworm-slim` plus the binary and any `lib*.so` files from the build.
+For day-to-day development, prefer `./scripts/docker-build gradle :backend:nativeImage` with the `graalvm-dev` toolchain
+image (see [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for how CI builds `docker/press-ci-toolchain.Dockerfile`
+as `graalvm-dev:latest`).
 
 **Runtime switching (same H2 DB, one runtime at a time):**
 
@@ -106,11 +111,10 @@ gradle :backend:nativeImage
 ./scripts/press-run native
 ```
 
-In the `press-native` runtime image, `native-start` is the entrypoint and accepts overrides through
-`PRESS_NATIVE_BINARY`, `PRESS_JDBC_URL`, `PRESS_HTTP_HOST`, and `PRESS_HTTP_PORT`.
-When run from the repository (including in `scripts/docker-build`), `native-start` falls back to
-`./backend/build/backend` and `jdbc:h2:./backend/data/press`, so it uses the same database files as `:backend:run`
-(`backend/data/press.mv.db`).
+In the `press-native` runtime image, `scripts/native-start` is the entrypoint: it runs `PRESS_NATIVE_BINARY` (default
+`/app/press`) with `PRESS_JDBC_URL` or `jdbc:h2:${PRESS_DATA_DIR:-/app/data}/press`, plus `PRESS_HTTP_HOST` /
+`PRESS_HTTP_PORT`. For local runs against `backend/build/backend`, use `./scripts/press-run native` (same defaults as
+`PRESS_DATA_DIR`/`press` under `./data`).
 
 **Static native image (musl, fully static link when dependencies allow it):**
 
@@ -140,7 +144,7 @@ named volume above.
 
 ## Frontend
 
-Scala.js + scalajs-react UI lives in the `frontend` Gradle module (Phase 6 in [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md)). Link output is copied into the backend JAR as `public/assets/press-frontend.js`; open `http://<host>:<port>/` after `./gradlew :backend:run` (or `:backend:shadowJar`). Build the bundle with `./gradlew :frontend:link` (Node is provisioned by the Scala.js Gradle plugin).
+Scala.js + scalajs-react UI lives in the `frontend` Gradle module (Phase 6 in [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md)). Link output is copied into the backend JAR as `public/assets/press-frontend.js`; open `http://<host>:<port>/` after `./scripts/docker-build gradle :backend:run` (or `:backend:shadowJar`). Build the bundle with `./scripts/docker-build gradle :frontend:link` (Node is available in the `graalvm-dev` / CI toolchain image; the Scala.js plugin can also provision Node on the host).
 
 ## NetNewsWire
 

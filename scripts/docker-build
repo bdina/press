@@ -9,6 +9,10 @@ TAG="${TAG:-latest}"
 run_docker() {
   local it_flags="$1"
   shift
+  local dri_flags=()
+  if [ -e /dev/dri ] && [ -r /dev/dri ]; then
+    dri_flags=(--device=/dev/dri:/dev/dri)
+  fi
   docker run --name "${GIT_PROJECT}-build-$(date +%s)" \
     -e JAVA_TOOL_OPTIONS="--sun-misc-unsafe-memory-access=allow" \
     --network host \
@@ -17,7 +21,7 @@ run_docker() {
     -v "${PWD}:/git/${GIT_PROJECT}/" \
     -w "/git/${GIT_PROJECT}" \
     --memory="${MEMORY}" \
-    --device=/dev/dri:/dev/dri \
+    "${dri_flags[@]}" \
     "${IMAGE}:${TAG}" \
     "$@"
 }
