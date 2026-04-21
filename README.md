@@ -63,8 +63,23 @@ docker compose --profile jvm build
 docker compose --profile jvm up
 ```
 
-Open `http://127.0.0.1:8082/`. H2 files live in the Compose named volume `press-data` (mounted at `/app/data` in the
-container).
+Open `http://127.0.0.1:8082/`. By default H2 files use the Compose named volume `press-data` (mounted at `/app/data`).
+
+**JVM with a bind mount (host directory instead of `press-data`):** use
+[`docker-compose.bind-data.yml`](docker-compose.bind-data.yml). The host path defaults to **`./.press-data`**; set
+**`PRESS_DATA_DIR`** to use another directory (for example a copy of dev files from `backend/data/`). The process user is
+UID **10001** — the host directory must be writable by that uid:
+
+```bash
+mkdir -p .press-data
+sudo chown -R 10001:10001 .press-data
+# optional: copy a dev database (stop :backend:run first)
+# cp backend/data/press.mv.db backend/data/press.trace.db .press-data/ 2>/dev/null || true
+docker compose -f docker-compose.yml -f docker-compose.bind-data.yml --profile jvm build
+docker compose -f docker-compose.yml -f docker-compose.bind-data.yml --profile jvm up
+```
+
+With Docker Compose v1 (no `docker compose` plugin), use the same `-f` flags with **`docker-compose`**.
 
 **Native image (longer build, smaller runtime):**
 
@@ -128,7 +143,8 @@ This uses `-Ppress.native.staticMusl=true` in the native build stage, which enab
 
 **Bind-mounting a host directory for data:** the app user in the image is UID `10001`. The host directory must be
 writable by that user (for example `sudo chown -R 10001:10001 ./my-data` before `-v ./my-data:/app/data`), or use the
-named volume above.
+named volume above. For JVM Compose, prefer **`docker-compose.bind-data.yml`** and `PRESS_DATA_DIR` instead of ad hoc
+`-v` flags.
 
 **Direct `docker build` targets:** `press-jvm` and `press-native` (see [`Dockerfile`](Dockerfile)). Optional base tag:
 `docker build --build-arg GRAAL_TAG=25 --target press-jvm -t press:jvm .`

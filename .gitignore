@@ -5,3 +5,4 @@ gradlew
 .gradle-docker/**
 .gradle-project-docker/**
 **/logs/**
+.press-data/**

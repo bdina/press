@@ -1,0 +1,12 @@
+# Optional: mount a host directory for H2 at /app/data instead of the named volume press-data.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.bind-data.yml --profile jvm up
+#   docker-compose -f docker-compose.yml -f docker-compose.bind-data.yml --profile jvm up
+#
+# Default host path is ./.press-data (create it and chown before first run; see README).
+# Override with: PRESS_DATA_DIR=/path/to/dir
+
+services:
+  press-jvm:
+    volumes:
+      - ${PRESS_DATA_DIR:-./.press-data}:/app/data
