@@ -10,6 +10,7 @@ services:
       - "8082:8082"
     volumes:
       - press-data:/app/data
+    mem_limit: 1024m
 
   press-native:
     profiles:
