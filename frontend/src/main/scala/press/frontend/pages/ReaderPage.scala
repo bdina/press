@@ -40,6 +40,12 @@ object ReaderPage:
       viewportWidth: Int
   )
 
+  private final case class EntrySelection(
+      focusedEntry: Option[String],
+      selectedIds: Set[String],
+      rangeAnchor: Option[String]
+  )
+
   private object ReaderSearchDebounce:
     var handle: Option[Int] = None
     def clear(): Unit =
@@ -87,6 +93,71 @@ object ReaderPage:
     epochMillis
       .flatMap(ms => Try(new js.Date(ms.toDouble).toLocaleString()).toOption)
       .getOrElse("Unknown date")
+
+  private[pages] def entryIdsFromEntriesJson(entriesJv: Option[Value]): Vector[String] =
+    entriesJv
+      .flatMap(_.obj.get("entries").collect { case a: Arr => a })
+      .map(
+        _.value.toVector.flatMap: ev =>
+          ev.obj.get("id").flatMap:
+            case Str(s) if s.nonEmpty => Some(s)
+            case Num(n) => Some(n.toString)
+            case _ => None
+      )
+      .getOrElse(Vector.empty)
+
+  private[pages] def reconcileSelection(
+      selected: Set[String],
+      anchor: Option[String],
+      visibleIds: Vector[String]
+  ): (Set[String], Option[String]) =
+    val visibleSet = visibleIds.toSet
+    val nextSelected = selected.intersect(visibleSet)
+    val nextAnchor = anchor.filter(visibleSet.contains)
+    (nextSelected, nextAnchor)
+
+  private[pages] def applyRangeSelection(
+      visibleIds: Vector[String],
+      selected: Set[String],
+      anchor: Option[String],
+      clickedId: String,
+      shouldSelect: Boolean
+  ): Set[String] =
+    val clickIdx = visibleIds.indexOf(clickedId)
+    val anchorIdx = anchor.flatMap(id => Option(visibleIds.indexOf(id)).filter(_ >= 0))
+    if clickIdx < 0 || anchorIdx.isEmpty then selected
+    else
+      val from = math.min(clickIdx, anchorIdx.get)
+      val to = math.max(clickIdx, anchorIdx.get)
+      val rangeIds = visibleIds.slice(from, to + 1).toSet
+      if shouldSelect then selected ++ rangeIds
+      else selected -- rangeIds
+
+  private[pages] def buildMarkMultiplePayload(entryIds: Vector[String], readValue: Boolean): Value =
+    Obj(
+      "requests" -> Arr.from(
+        entryIds.map(id => Obj("id" -> Str(id), "read" -> Bool(readValue)))
+      )
+    )
+
+  private[pages] def updateEntriesReadState(entriesJv: Option[Value], entryId: String, readValue: Boolean): Option[Value] =
+    entriesJv.map: v =>
+      val cp = read(write(v))
+      cp.obj.get("entries") match
+        case Some(arr: Arr) =>
+          val updated = arr.value.map: ev =>
+            val idMatches = ev.obj.get("id").exists:
+              case Str(s) => s == entryId
+              case Num(n) => n.toString == entryId
+              case _ => false
+            if idMatches then
+              val evCopy = read(write(ev))
+              evCopy.obj.update("read", Bool(readValue))
+              evCopy
+            else ev
+          cp.obj.update("entries", Arr.from(updated))
+          cp
+        case _ => cp
 
   private[pages] def settingsFrom(v: Value): ReaderSettings =
     val o = v.obj
@@ -253,7 +324,7 @@ object ReaderPage:
       .useState("UNREAD")
       .useState(Option.empty[Value])
       .useState(Option.empty[String])
-      .useState(Option.empty[String])
+      .useState(EntrySelection(None, Set.empty, None))
       .useState(Option.empty[Value])
       .useState(Option.empty[Int])
       .useState("DESC")
@@ -451,7 +522,7 @@ object ReaderPage:
           Callback {
             clearDwellTimer(ctx.hook8.value)
             ctx.hook8.setState.value(None).runNow()
-            ctx.hook6.setState.value(None).runNow()
+            ctx.hook6.setState.value(EntrySelection(None, Set.empty, None)).runNow()
             ctx.hook7.setState.value(None).runNow()
             ctx.hook18.setState.value(entriesPageSize).runNow()
             creds match
@@ -467,7 +538,7 @@ object ReaderPage:
                   case Failure(_) => ()
           }
       }
-      .useEffectWithDepsBy(ctx => ctx.hook6.value.getOrElse("")) { ctx => selKey =>
+      .useEffectWithDepsBy(ctx => ctx.hook6.value.focusedEntry.getOrElse("")) { ctx => selKey =>
         Callback {
           clearDwellTimer(ctx.hook8.value)
           ctx.hook8.setState.value(None).runNow()
@@ -493,21 +564,26 @@ object ReaderPage:
                               creds match
                                 case None => ()
                                 case Some(c2) =>
-                                  if ctx.hook6.value.contains(eid) then
+                                  if ctx.hook6.value.focusedEntry.contains(eid) then
                                     val mark = Obj("id" -> Str(eid), "read" -> true)
                                     ApiClient.postJson("/rest/entry/mark", mark, Some(c2)).onComplete:
                                       case Success(Right(_)) =>
-                                        val path = entriesPath(
-                                          ReaderPageSync.selFeed,
-                                          ReaderPageSync.readType,
-                                          ReaderPageSync.order,
-                                          ReaderPageSync.entriesLimit,
-                                          ReaderPageSync.postKeywords
-                                        )
-                                        ApiClient.getJson(path, Some(c2)).onComplete:
-                                          case Success(Right(jv)) =>
-                                            ctx.hook4.setState(Some(jv)).runNow()
-                                          case _ => ()
+                                        if ReaderPageSync.readType == "UNREAD" && ctx.hook6.value.selectedIds.contains(eid) then
+                                          updateEntriesReadState(ctx.hook4.value, eid, readValue = true).foreach(next =>
+                                            ctx.hook4.setState.value(Some(next)).runNow()
+                                          )
+                                        else
+                                          val path = entriesPath(
+                                            ReaderPageSync.selFeed,
+                                            ReaderPageSync.readType,
+                                            ReaderPageSync.order,
+                                            ReaderPageSync.entriesLimit,
+                                            ReaderPageSync.postKeywords
+                                          )
+                                          ApiClient.getJson(path, Some(c2)).onComplete:
+                                            case Success(Right(jv)) =>
+                                              ctx.hook4.setState(Some(jv)).runNow()
+                                            case _ => ()
                                         ApiClient.getJson("/rest/category/get", Some(c2)).onComplete:
                                           case Success(Right(jv)) =>
                                             ctx.hook1.setState.value(Some(jv)).runNow()
@@ -531,6 +607,18 @@ object ReaderPage:
                     case Failure(_) => ()
         }
       }
+      .useEffectWithDepsBy(ctx => entryIdsFromEntriesJson(ctx.hook4.value).mkString("\u001f")) { ctx => _ =>
+        Callback {
+          val entriesJv = ctx.hook4.value
+          val visibleIds = entryIdsFromEntriesJson(entriesJv)
+          val (nextSelected, nextAnchor) =
+            reconcileSelection(ctx.hook6.value.selectedIds, ctx.hook6.value.rangeAnchor, visibleIds)
+          val focusedEntry = ctx.hook6.value.focusedEntry.filter(visibleIds.contains)
+          val nextState = EntrySelection(focusedEntry, nextSelected, nextAnchor)
+          if nextState != ctx.hook6.value then
+            ctx.hook6.setState.value(nextState).runNow()
+        }
+      }
       .render: ctx =>
         val props = ctx.props
         val treeJv = ctx.hook1.value
@@ -540,8 +628,10 @@ object ReaderPage:
         val readType = ctx.hook3.value
         val entriesJv = ctx.hook4.value
         val err = ctx.hook5.value
-        val selEntry = ctx.hook6.value
+        val selEntry = ctx.hook6.value.focusedEntry
         val entryJv = ctx.hook7.value
+        val selectedEntryIds = ctx.hook6.value.selectedIds
+        val rangeAnchor = ctx.hook6.value.rangeAnchor
         val order = ctx.hook9.value
         val entriesLimit = ctx.hook18.value
         val postKeywordsDebounced = ctx.hook19.value
@@ -595,8 +685,17 @@ object ReaderPage:
                         else ctx.hook5.setState.value(Some(msg)).runNow()
                       case Failure(_) => ()
           }
-        def setSelEntry(id: Option[String]): Callback = ctx.hook6.setState.value(id)
-        def setOrder(v: String): Callback = ctx.hook9.setState.value(v) >> ctx.hook6.setState.value(None)
+        def setSelEntry(id: Option[String]): Callback =
+          ctx.hook6.setState.value(ctx.hook6.value.copy(focusedEntry = id))
+        def setSelectionState(nextSelectedIds: Set[String], nextRangeAnchor: Option[String]): Callback =
+          ctx.hook6.setState.value(
+            ctx.hook6.value.copy(
+              selectedIds = nextSelectedIds,
+              rangeAnchor = nextRangeAnchor
+            )
+          )
+        def setOrder(v: String): Callback =
+          ctx.hook9.setState.value(v) >> ctx.hook6.setState.value(ctx.hook6.value.copy(focusedEntry = None))
         def refreshTree: Callback =
           Callback {
             creds match
@@ -640,6 +739,48 @@ object ReaderPage:
                     else ctx.hook5.setState(Some(msg)).runNow()
                   case Failure(_) => ()
           }
+        val visibleEntryIds = entryIdsFromEntriesJson(entriesJv)
+        def toggleRowSelection(id: String, shiftKey: Boolean, focusAfterToggle: Boolean): Callback =
+          Callback {
+            val current = ctx.hook6.value
+            val currentSelected = current.selectedIds
+            val currentAnchor = current.rangeAnchor
+            val currentlySelected = currentSelected.contains(id)
+            val shouldSelect = !currentlySelected
+            val nextSelected =
+              if shiftKey then
+                applyRangeSelection(visibleEntryIds, currentSelected, currentAnchor, id, shouldSelect)
+              else if shouldSelect then currentSelected + id
+              else currentSelected - id
+            val nextAnchor = if shiftKey then currentAnchor else Some(id)
+            val nextFocused = if focusAfterToggle then Some(id) else current.focusedEntry
+            ctx.hook6.setState.value(current.copy(focusedEntry = nextFocused, selectedIds = nextSelected, rangeAnchor = nextAnchor)).runNow()
+          }
+        def markMultiple(readValue: Boolean): Callback =
+          if selectedEntryIds.isEmpty then Callback.empty
+          else
+            Callback {
+              creds match
+                case None => ()
+                case Some(c) =>
+                  val orderedIds = visibleEntryIds.filter(selectedEntryIds.contains)
+                  val payload = buildMarkMultiplePayload(orderedIds, readValue)
+                  ApiClient.postJson("/rest/entry/markMultiple", payload, Some(c)).onComplete:
+                    case Success(Right(_)) =>
+                      refreshEntries.runNow()
+                      refreshTree.runNow()
+                      selEntry.foreach: eid =>
+                        if selectedEntryIds.contains(eid) then
+                          val enc = URIUtils.encodeURIComponent(eid)
+                          ApiClient.getJson(s"/rest/entry/get?id=$enc", Some(c)).onComplete:
+                            case Success(Right(v)) => ctx.hook7.setState.value(Some(v)).runNow()
+                            case _ => ()
+                      setSelectionState(Set.empty[String], rangeAnchor).runNow()
+                    case Success(Left(msg)) =>
+                      if ApiClient.isHttpUnauthorized(msg) then props.onLogout.runNow()
+                      else ctx.hook5.setState.value(Some(msg)).runNow()
+                    case Failure(_) => ()
+            }
         def markCategoryScope(readValue: Boolean): Callback =
           Callback {
             creds match
@@ -1152,7 +1293,7 @@ object ReaderPage:
                 ^.alignItems := "center",
                 ^.columnGap := "0.35rem",
                 ^.minWidth := "0",
-                ^.flexWrap := (if layoutMode == LayoutMode.Wide then "nowrap" else "wrap"),
+                ^.flexWrap := "wrap",
                 <.span(^.flexShrink := "0", "Show: "),
                 <.button(
                   ^.flexShrink := "0",
@@ -1195,6 +1336,23 @@ object ReaderPage:
                   ^.fontSize := "0.8rem",
                   ^.onClick --> toggleShortcutsHelp,
                   "Shortcuts (?)"
+                ),
+                <.span(
+                  ^.flexShrink := "0",
+                  ^.fontSize := "0.85rem",
+                  s"Selected: ${selectedEntryIds.size}"
+                ),
+                <.button(
+                  ^.flex := "0 1 auto",
+                  ^.disabled := selectedEntryIds.isEmpty,
+                  ^.onClick --> markMultiple(true),
+                  "Mark selected read"
+                ),
+                <.button(
+                  ^.flex := "0 1 auto",
+                  ^.disabled := selectedEntryIds.isEmpty,
+                  ^.onClick --> markMultiple(false),
+                  "Mark selected unread"
                 )
               ),
               if shortcutsHelpOpen then
@@ -1235,18 +1393,31 @@ object ReaderPage:
                               val starred = eo.get("starred").exists(_.bool)
                               val feedName = eo.get("feedName").collect { case Str(s) => s }
                               val published = formatPublished(eo.get("published").collect { case Num(n) => n.toLong })
-                              val rowSelected = selEntry.contains(id)
+                              val rowFocused = selEntry.contains(id)
+                              val rowSelected = selectedEntryIds.contains(id)
                               <.div(
                                 ^.key := id,
                                 ^.padding := "0.35rem 0.4rem",
                                 ^.borderBottom := "1px solid #eee",
                                 ^.cursor := "pointer",
+                                ^.borderLeft := (if rowFocused then "3px solid #3b82f6" else "3px solid transparent"),
                                 ^.backgroundColor := (if rowSelected then "#f0f7ff" else "transparent"),
-                                ^.onClick --> setSelEntry(Some(id)),
+                                ^.onClick ==> ((e: ReactMouseEventFrom[dom.html.Div]) =>
+                                  toggleRowSelection(id, e.shiftKey, focusAfterToggle = true)
+                                ),
                                 <.div(
                                   ^.display := "flex",
                                   ^.alignItems := "center",
                                   ^.minWidth := "0",
+                                  <.input(
+                                    ^.`type` := "checkbox",
+                                    ^.checked := rowSelected,
+                                    ^.marginRight := "0.4rem",
+                                    ^.onClick ==> ((e: ReactMouseEventFrom[dom.html.Input]) =>
+                                        Callback(e.stopPropagation()) >>
+                                        toggleRowSelection(id, e.shiftKey, focusAfterToggle = false)
+                                    )
+                                  ),
                                   if starred then
                                     <.span(^.marginRight := "0.25rem", ^.flexShrink := "0", "★")
                                   else EmptyVdom,

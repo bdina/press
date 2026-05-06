@@ -2,7 +2,9 @@ package press.frontend.pages
 
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
+import ujson.Arr
 import ujson.Obj
+import ujson.Str
 
 final class ReaderPageSpec extends AnyFunSuite, Matchers:
   test("auto-read timer uses default 2 seconds when no explicit setting is present"):
@@ -61,3 +63,75 @@ final class ReaderPageSpec extends AnyFunSuite, Matchers:
     val (subscriptionPx, listingPx) = ReaderPage.effectivePaneWidthsFor(1600, 120, 150, subscriptionCollapsed = false)
     subscriptionPx should be >= 180
     listingPx should be >= 280
+
+  test("entry ids from entries json keeps only valid ids"):
+    val entries = Obj(
+      "entries" -> Arr(
+        Obj("id" -> Str("a")),
+        Obj("id" -> 12),
+        Obj("id" -> Obj("bad" -> Str("x"))),
+        Obj("title" -> Str("missing id"))
+      )
+    )
+    ReaderPage.entryIdsFromEntriesJson(Some(entries)) shouldBe Vector("a", "12")
+
+  test("reconcile selection removes ids not in current listing"):
+    val (selected, anchor) = ReaderPage.reconcileSelection(
+      selected = Set("a", "b", "c"),
+      anchor = Some("b"),
+      visibleIds = Vector("b", "d")
+    )
+    selected shouldBe Set("b")
+    anchor shouldBe Some("b")
+
+  test("reconcile selection clears anchor when row disappears"):
+    val (_, anchor) = ReaderPage.reconcileSelection(
+      selected = Set("x"),
+      anchor = Some("x"),
+      visibleIds = Vector("a", "b")
+    )
+    anchor shouldBe None
+
+  test("range selection selects forward interval from anchor"):
+    ReaderPage.applyRangeSelection(
+      visibleIds = Vector("a", "b", "c", "d"),
+      selected = Set("a"),
+      anchor = Some("a"),
+      clickedId = "c",
+      shouldSelect = true
+    ) shouldBe Set("a", "b", "c")
+
+  test("range selection selects backward interval from anchor"):
+    ReaderPage.applyRangeSelection(
+      visibleIds = Vector("a", "b", "c", "d"),
+      selected = Set("d"),
+      anchor = Some("d"),
+      clickedId = "b",
+      shouldSelect = true
+    ) shouldBe Set("b", "c", "d")
+
+  test("range selection removes interval when shouldSelect is false"):
+    ReaderPage.applyRangeSelection(
+      visibleIds = Vector("a", "b", "c", "d"),
+      selected = Set("a", "b", "c", "d"),
+      anchor = Some("a"),
+      clickedId = "c",
+      shouldSelect = false
+    ) shouldBe Set("d")
+
+  test("range selection no-op when anchor is missing"):
+    ReaderPage.applyRangeSelection(
+      visibleIds = Vector("a", "b", "c"),
+      selected = Set("a"),
+      anchor = None,
+      clickedId = "c",
+      shouldSelect = true
+    ) shouldBe Set("a")
+
+  test("mark multiple payload includes id and read entries"):
+    val payload = ReaderPage.buildMarkMultiplePayload(Vector("x", "y"), readValue = true)
+    val reqs = payload.obj("requests").arr
+    reqs.length shouldBe 2
+    reqs.head.obj("id").str shouldBe "x"
+    reqs.head.obj("read").bool shouldBe true
+    reqs(1).obj("id").str shouldBe "y"
