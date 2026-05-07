@@ -159,6 +159,81 @@ object ReaderPage:
           cp
         case _ => cp
 
+  private[pages] def entryIdString(entryJson: Value): String =
+    entryJson.obj.get("id") match
+      case Some(Str(s)) => s
+      case Some(Num(n)) => n.toString
+      case _ => ""
+
+  private[pages] def shouldKeepLocallyVisible(
+      readType: String,
+      focusedId: Option[String],
+      selectedIds: Set[String],
+      entryId: String
+  ): Boolean =
+    readType == "UNREAD" && (focusedId.contains(entryId) || selectedIds.contains(entryId))
+
+  private[pages] def spliceEntryByPublished(
+      entriesJv: Option[Value],
+      entryRow: Value,
+      order: String
+  ): Option[Value] =
+    entriesJv.flatMap: v =>
+      v.obj.get("entries") match
+        case Some(arr: Arr) =>
+          val rowId = entryIdString(entryRow)
+          val items = arr.value.toVector
+          val existingIds = items.map(entryIdString)
+          if rowId.isEmpty || existingIds.contains(rowId) then Some(v)
+          else
+            val rowPublished = entryRow.obj.get("published").collect { case Num(n) => n.toLong }
+            val insertAt = rowPublished match
+              case None => items.length
+              case Some(p) =>
+                val idx = items.indexWhere: ev =>
+                  ev.obj.get("published").collect { case Num(n) => n.toLong } match
+                    case Some(other) => if order == "ASC" then other > p else other < p
+                    case None => false
+                if idx < 0 then items.length else idx
+            val updated = items.take(insertAt) ++ Vector(entryRow) ++ items.drop(insertAt)
+            val cp = read(write(v))
+            cp.obj.update("entries", Arr.from(updated))
+            Some(cp)
+        case _ => None
+
+  private[pages] def entryRowById(entriesJv: Option[Value], entryId: String): Option[Value] =
+    entriesJv
+      .flatMap(_.obj.get("entries").collect { case arr: Arr => arr.value })
+      .flatMap(_.find(row => entryIdString(row) == entryId))
+
+  private[pages] def withReadState(entry: Value, readValue: Boolean): Value =
+    val cp = read(write(entry))
+    cp.obj.update("read", Bool(readValue))
+    cp
+
+  private[pages] def entriesJsonWithPinnedUnreadRow(
+      entriesJv: Option[Value],
+      detailJv: Option[Value],
+      focusedListingRow: Option[Value],
+      focusedId: Option[String],
+      readType: String,
+      order: String
+  ): Option[Value] =
+    (focusedId, detailJv, readType) match
+      case (Some(fid), _, "UNREAD") =>
+        val pinnedRow =
+          detailJv
+            .filter(detail => entryIdString(detail) == fid)
+            .orElse(focusedListingRow.filter(row => entryIdString(row) == fid))
+        val entryToPin = pinnedRow
+        entriesJv match
+          case Some(jv) =>
+            val ids = entryIdsFromEntriesJson(Some(jv))
+            if ids.contains(fid) then entriesJv
+            else entryToPin.flatMap(row => spliceEntryByPublished(Some(jv), row, order)).orElse(entriesJv)
+          case None => None
+      case _ => entriesJv
+
   private[pages] def settingsFrom(v: Value): ReaderSettings =
     val o = v.obj
     val dwell = o.get("previewAutoReadDelaySeconds").collect { case Num(n) => n.toInt }.getOrElse(2).max(1)
@@ -273,6 +348,7 @@ object ReaderPage:
     @volatile var entriesLimit: Int = entriesPageSize
     @volatile var postKeywords: String = ""
     @volatile var subscriptionCollapsed: Boolean = false
+    @volatile var focusedListingRow: Option[Value] = None
     @volatile var pollHandle: Option[Int] = None
     def updateKeys(sf: Option[Long], se: Option[String], rt: String, o: String, lim: Int, kw: String, collapsed: Boolean): Unit =
       selFeed = sf
@@ -522,6 +598,7 @@ object ReaderPage:
           Callback {
             clearDwellTimer(ctx.hook8.value)
             ctx.hook8.setState.value(None).runNow()
+            ReaderPageSync.focusedListingRow = None
             ctx.hook6.setState.value(EntrySelection(None, Set.empty, None)).runNow()
             ctx.hook7.setState.value(None).runNow()
             ctx.hook18.setState.value(entriesPageSize).runNow()
@@ -568,7 +645,17 @@ object ReaderPage:
                                     val mark = Obj("id" -> Str(eid), "read" -> true)
                                     ApiClient.postJson("/rest/entry/mark", mark, Some(c2)).onComplete:
                                       case Success(Right(_)) =>
-                                        if ReaderPageSync.readType == "UNREAD" && ctx.hook6.value.selectedIds.contains(eid) then
+                                        val keepLocal = shouldKeepLocallyVisible(
+                                          ReaderPageSync.readType,
+                                          ctx.hook6.value.focusedEntry,
+                                          ctx.hook6.value.selectedIds,
+                                          eid
+                                        )
+                                        ReaderPageSync.focusedListingRow =
+                                          ReaderPageSync.focusedListingRow
+                                            .filter(row => entryIdString(row) == eid)
+                                            .map(row => withReadState(row, readValue = true))
+                                        if keepLocal then
                                           updateEntriesReadState(ctx.hook4.value, eid, readValue = true).foreach(next =>
                                             ctx.hook4.setState.value(Some(next)).runNow()
                                           )
@@ -607,16 +694,39 @@ object ReaderPage:
                     case Failure(_) => ()
         }
       }
-      .useEffectWithDepsBy(ctx => entryIdsFromEntriesJson(ctx.hook4.value).mkString("\u001f")) { ctx => _ =>
+      .useEffectWithDepsBy { ctx =>
+        val merged = entriesJsonWithPinnedUnreadRow(
+          ctx.hook4.value,
+          ctx.hook7.value,
+          ReaderPageSync.focusedListingRow,
+          ctx.hook6.value.focusedEntry,
+          ctx.hook3.value,
+          ctx.hook9.value
+        )
+        entryIdsFromEntriesJson(merged).mkString("\u001f")
+      } { ctx => _ =>
         Callback {
-          val entriesJv = ctx.hook4.value
-          val visibleIds = entryIdsFromEntriesJson(entriesJv)
-          val (nextSelected, nextAnchor) =
-            reconcileSelection(ctx.hook6.value.selectedIds, ctx.hook6.value.rangeAnchor, visibleIds)
-          val focusedEntry = ctx.hook6.value.focusedEntry.filter(visibleIds.contains)
-          val nextState = EntrySelection(focusedEntry, nextSelected, nextAnchor)
-          if nextState != ctx.hook6.value then
-            ctx.hook6.setState.value(nextState).runNow()
+          val merged = entriesJsonWithPinnedUnreadRow(
+            ctx.hook4.value,
+            ctx.hook7.value,
+            ReaderPageSync.focusedListingRow,
+            ctx.hook6.value.focusedEntry,
+            ctx.hook3.value,
+            ctx.hook9.value
+          )
+          val visibleIds = entryIdsFromEntriesJson(merged)
+          val focused = ctx.hook6.value.focusedEntry
+          val readTy = ctx.hook3.value
+          if readTy == "UNREAD" && focused.exists(f => !visibleIds.contains(f)) then
+            ()
+          else
+            val (nextSelected, nextAnchor) =
+              reconcileSelection(ctx.hook6.value.selectedIds, ctx.hook6.value.rangeAnchor, visibleIds)
+            val nextFocused = focused.filter(visibleIds.contains)
+            val nextState = EntrySelection(nextFocused, nextSelected, nextAnchor)
+            if nextFocused.isEmpty then ReaderPageSync.focusedListingRow = None
+            if nextState != ctx.hook6.value then
+              ctx.hook6.setState.value(nextState).runNow()
         }
       }
       .render: ctx =>
@@ -630,6 +740,15 @@ object ReaderPage:
         val err = ctx.hook5.value
         val selEntry = ctx.hook6.value.focusedEntry
         val entryJv = ctx.hook7.value
+        val entriesForListing =
+          entriesJsonWithPinnedUnreadRow(
+            entriesJv,
+            entryJv,
+            ReaderPageSync.focusedListingRow,
+            selEntry,
+            readType,
+            ctx.hook9.value
+          )
         val selectedEntryIds = ctx.hook6.value.selectedIds
         val rangeAnchor = ctx.hook6.value.rangeAnchor
         val order = ctx.hook9.value
@@ -686,7 +805,9 @@ object ReaderPage:
                       case Failure(_) => ()
           }
         def setSelEntry(id: Option[String]): Callback =
-          ctx.hook6.setState.value(ctx.hook6.value.copy(focusedEntry = id))
+          Callback {
+            if id.isEmpty then ReaderPageSync.focusedListingRow = None
+          } >> ctx.hook6.setState.value(ctx.hook6.value.copy(focusedEntry = id))
         def setSelectionState(nextSelectedIds: Set[String], nextRangeAnchor: Option[String]): Callback =
           ctx.hook6.setState.value(
             ctx.hook6.value.copy(
@@ -695,7 +816,9 @@ object ReaderPage:
             )
           )
         def setOrder(v: String): Callback =
-          ctx.hook9.setState.value(v) >> ctx.hook6.setState.value(ctx.hook6.value.copy(focusedEntry = None))
+          Callback {
+            ReaderPageSync.focusedListingRow = None
+          } >> ctx.hook9.setState.value(v) >> ctx.hook6.setState.value(ctx.hook6.value.copy(focusedEntry = None))
         def refreshTree: Callback =
           Callback {
             creds match
@@ -739,8 +862,8 @@ object ReaderPage:
                     else ctx.hook5.setState(Some(msg)).runNow()
                   case Failure(_) => ()
           }
-        val visibleEntryIds = entryIdsFromEntriesJson(entriesJv)
-        def toggleRowSelection(id: String, shiftKey: Boolean, focusAfterToggle: Boolean): Callback =
+        val visibleEntryIds = entryIdsFromEntriesJson(entriesForListing)
+        def toggleRowSelection(id: String, shiftKey: Boolean, focusAfterToggle: Boolean, focusedRow: Option[Value]): Callback =
           Callback {
             val current = ctx.hook6.value
             val currentSelected = current.selectedIds
@@ -754,6 +877,8 @@ object ReaderPage:
               else currentSelected - id
             val nextAnchor = if shiftKey then currentAnchor else Some(id)
             val nextFocused = if focusAfterToggle then Some(id) else current.focusedEntry
+            if focusAfterToggle then
+              ReaderPageSync.focusedListingRow = focusedRow.map(v => read(write(v)))
             ctx.hook6.setState.value(current.copy(focusedEntry = nextFocused, selectedIds = nextSelected, rangeAnchor = nextAnchor)).runNow()
           }
         def markMultiple(readValue: Boolean): Callback =
@@ -879,20 +1004,19 @@ object ReaderPage:
             val c = ctx.hook20.value
             ctx.hook20.setState.value(c.copy(showSiteIframe = !c.showSiteIframe)).runNow()
           }
-        def entryIdString(entryJson: Value): String =
-          entryJson.obj.get("id") match
-            case Some(Str(s)) => s
-            case Some(Num(n)) => n.toString
-            case _ => ""
         ReaderPageKeyDispatch.applyShortcut = (action: ReaderShortcutAction) =>
           action match
             case ReaderShortcutAction.None => ()
             case ReaderShortcutAction.NextEntry =>
-              val ids = ReaderNavigation.entryIdsFromEntriesJson(entriesJv.getOrElse(Obj()))
-              ReaderNavigation.nextEntryId(ids, selEntry).foreach(id => setSelEntry(Some(id)).runNow())
+              val ids = ReaderNavigation.entryIdsFromEntriesJson(entriesForListing.getOrElse(Obj()))
+              ReaderNavigation.nextEntryId(ids, selEntry).foreach: id =>
+                ReaderPageSync.focusedListingRow = entryRowById(entriesForListing, id).map(v => read(write(v)))
+                setSelEntry(Some(id)).runNow()
             case ReaderShortcutAction.PrevEntry =>
-              val ids = ReaderNavigation.entryIdsFromEntriesJson(entriesJv.getOrElse(Obj()))
-              ReaderNavigation.prevEntryId(ids, selEntry).foreach(id => setSelEntry(Some(id)).runNow())
+              val ids = ReaderNavigation.entryIdsFromEntriesJson(entriesForListing.getOrElse(Obj()))
+              ReaderNavigation.prevEntryId(ids, selEntry).foreach: id =>
+                ReaderPageSync.focusedListingRow = entryRowById(entriesForListing, id).map(v => read(write(v)))
+                setSelEntry(Some(id)).runNow()
             case ReaderShortcutAction.ToggleRead =>
               (selEntry, entryJv) match
                 case (Some(_), Some(jv)) =>
@@ -1371,7 +1495,7 @@ object ReaderPage:
                 ^.flex := "1",
                 ^.minHeight := "0",
                 ^.overflowY := "auto",
-                entriesJv.fold[TagMod](<.p("Loading…")): jv =>
+                entriesForListing.fold[TagMod](<.p("Loading…")): jv =>
                   val entries: Arr = jv.obj.get("entries") match
                     case Some(a: Arr) => a
                     case _ => Arr()
@@ -1403,7 +1527,7 @@ object ReaderPage:
                                 ^.borderLeft := (if rowFocused then "3px solid #3b82f6" else "3px solid transparent"),
                                 ^.backgroundColor := (if rowSelected then "#f0f7ff" else "transparent"),
                                 ^.onClick ==> ((e: ReactMouseEventFrom[dom.html.Div]) =>
-                                  toggleRowSelection(id, e.shiftKey, focusAfterToggle = true)
+                                  toggleRowSelection(id, e.shiftKey, focusAfterToggle = true, focusedRow = Some(ev))
                                 ),
                                 <.div(
                                   ^.display := "flex",
@@ -1415,7 +1539,7 @@ object ReaderPage:
                                     ^.marginRight := "0.4rem",
                                     ^.onClick ==> ((e: ReactMouseEventFrom[dom.html.Input]) =>
                                         Callback(e.stopPropagation()) >>
-                                        toggleRowSelection(id, e.shiftKey, focusAfterToggle = false)
+                                        toggleRowSelection(id, e.shiftKey, focusAfterToggle = false, focusedRow = None)
                                     )
                                   ),
                                   if starred then

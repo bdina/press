@@ -3,6 +3,7 @@ package press.frontend.pages
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 import ujson.Arr
+import ujson.Num
 import ujson.Obj
 import ujson.Str
 
@@ -135,3 +136,95 @@ final class ReaderPageSpec extends AnyFunSuite, Matchers:
     reqs.head.obj("id").str shouldBe "x"
     reqs.head.obj("read").bool shouldBe true
     reqs(1).obj("id").str shouldBe "y"
+
+  test("keep locally visible when unread view focuses entry without multi-select"):
+    ReaderPage.shouldKeepLocallyVisible("UNREAD", Some("a"), Set.empty, "a") shouldBe true
+
+  test("keep locally visible when unread view multi-selects entry without focus"):
+    ReaderPage.shouldKeepLocallyVisible("UNREAD", None, Set("a"), "a") shouldBe true
+
+  test("do not keep locally visible when read type is ALL"):
+    ReaderPage.shouldKeepLocallyVisible("ALL", Some("a"), Set("a"), "a") shouldBe false
+
+  test("do not keep locally visible when read type is READ"):
+    ReaderPage.shouldKeepLocallyVisible("READ", Some("a"), Set("a"), "a") shouldBe false
+
+  test("do not keep locally visible when entry is neither focused nor selected"):
+    ReaderPage.shouldKeepLocallyVisible("UNREAD", Some("b"), Set("c"), "a") shouldBe false
+
+  private def entryRow(id: String, published: Long): Obj =
+    Obj("id" -> Str(id), "published" -> Num(published.toDouble))
+
+  test("splice entry by published descending inserts before older entries"):
+    val entries = Some(Obj("entries" -> Arr(entryRow("a", 30), entryRow("c", 10))))
+    val row = entryRow("b", 20)
+    val result = ReaderPage.spliceEntryByPublished(entries, row, "DESC").get
+    ReaderPage.entryIdsFromEntriesJson(Some(result)) shouldBe Vector("a", "b", "c")
+
+  test("splice entry by published ascending inserts before newer entries"):
+    val entries = Some(Obj("entries" -> Arr(entryRow("a", 10), entryRow("c", 30))))
+    val row = entryRow("b", 20)
+    val result = ReaderPage.spliceEntryByPublished(entries, row, "ASC").get
+    ReaderPage.entryIdsFromEntriesJson(Some(result)) shouldBe Vector("a", "b", "c")
+
+  test("splice entry by published is a no-op when id already in entries"):
+    val entries = Some(Obj("entries" -> Arr(entryRow("a", 10), entryRow("b", 20))))
+    val row = entryRow("b", 99)
+    val result = ReaderPage.spliceEntryByPublished(entries, row, "DESC").get
+    ReaderPage.entryIdsFromEntriesJson(Some(result)) shouldBe Vector("a", "b")
+
+  test("splice entry appends when row published is missing"):
+    val entries = Some(Obj("entries" -> Arr(entryRow("a", 30), entryRow("b", 10))))
+    val row = Obj("id" -> Str("c"))
+    val result = ReaderPage.spliceEntryByPublished(entries, row, "DESC").get
+    ReaderPage.entryIdsFromEntriesJson(Some(result)) shouldBe Vector("a", "b", "c")
+
+  test("splice entry appends when listing entries lack published timestamps"):
+    val entries = Some(Obj("entries" -> Arr(Obj("id" -> Str("a")), Obj("id" -> Str("b")))))
+    val row = entryRow("c", 25)
+    val result = ReaderPage.spliceEntryByPublished(entries, row, "DESC").get
+    ReaderPage.entryIdsFromEntriesJson(Some(result)) shouldBe Vector("a", "b", "c")
+
+  test("splice entry returns None when entries json is absent"):
+    ReaderPage.spliceEntryByPublished(None, entryRow("a", 10), "DESC") shouldBe None
+
+  test("splice entry returns None when entries field is missing"):
+    ReaderPage.spliceEntryByPublished(Some(Obj("name" -> Str("press"))), entryRow("a", 10), "DESC") shouldBe None
+
+  test("pinned unread listing splices detail row when missing from feed json"):
+    val feed = Some(Obj("entries" -> Arr(entryRow("b", 20))))
+    val detail = entryRow("a", 30)
+    val r =
+      ReaderPage.entriesJsonWithPinnedUnreadRow(feed, Some(detail), None, Some("a"), "UNREAD", "DESC").get
+    ReaderPage.entryIdsFromEntriesJson(Some(r)) shouldBe Vector("a", "b")
+
+  test("pinned unread listing leaves feed json when id already present"):
+    val feed = Some(Obj("entries" -> Arr(entryRow("a", 30))))
+    val detail = entryRow("a", 40)
+    val r =
+      ReaderPage.entriesJsonWithPinnedUnreadRow(feed, Some(detail), None, Some("a"), "UNREAD", "DESC").get
+    ReaderPage.entryIdsFromEntriesJson(Some(r)) shouldBe Vector("a")
+
+  test("pinned unread listing ignores detail when focused id does not match"):
+    val feed = Some(Obj("entries" -> Arr(entryRow("b", 20))))
+    val detail = entryRow("a", 30)
+    val r =
+      ReaderPage.entriesJsonWithPinnedUnreadRow(feed, Some(detail), None, Some("c"), "UNREAD", "DESC").get
+    ReaderPage.entryIdsFromEntriesJson(Some(r)) shouldBe Vector("b")
+
+  test("pinned listing passes through when read type is ALL"):
+    val feed = Some(Obj("entries" -> Arr(entryRow("b", 20))))
+    val detail = entryRow("a", 30)
+    val r =
+      ReaderPage.entriesJsonWithPinnedUnreadRow(feed, Some(detail), None, Some("a"), "ALL", "DESC").get
+    ReaderPage.entryIdsFromEntriesJson(Some(r)) shouldBe Vector("b")
+
+  test("pinned unread listing uses focused listing row when detail row is stale"):
+    val feed = Some(Obj("entries" -> Arr(entryRow("b", 20))))
+    val staleDetail = entryRow("a", 30)
+    val focusedListingRow = Some(entryRow("b", 20))
+    val r =
+      ReaderPage
+        .entriesJsonWithPinnedUnreadRow(feed, Some(staleDetail), focusedListingRow, Some("b"), "UNREAD", "DESC")
+        .get
+    ReaderPage.entryIdsFromEntriesJson(Some(r)) shouldBe Vector("b")
