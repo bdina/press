@@ -76,6 +76,12 @@ final class ReaderPageSpec extends AnyFunSuite, Matchers:
     )
     ReaderPage.entryIdsFromEntriesJson(Some(entries)) shouldBe Vector("a", "12")
 
+  test("hasMoreFromPageSize true when page is full"):
+    ReaderPage.hasMoreFromPageSize(pageEntryCount = 50, pageSize = 50) shouldBe true
+
+  test("hasMoreFromPageSize false when page is partial"):
+    ReaderPage.hasMoreFromPageSize(pageEntryCount = 12, pageSize = 50) shouldBe false
+
   test("reconcile selection removes ids not in current listing"):
     val (selected, anchor) = ReaderPage.reconcileSelection(
       selected = Set("a", "b", "c"),
@@ -190,6 +196,17 @@ final class ReaderPageSpec extends AnyFunSuite, Matchers:
 
   test("splice entry returns None when entries field is missing"):
     ReaderPage.spliceEntryByPublished(Some(Obj("name" -> Str("press"))), entryRow("a", 10), "DESC") shouldBe None
+
+  test("append entries dedup keeps existing order and appends unseen ids"):
+    val existing = Some(Obj("entries" -> Arr(entryRow("a", 30), entryRow("b", 20))))
+    val incoming = Obj("entries" -> Arr(entryRow("b", 20), entryRow("c", 10)))
+    val merged = ReaderPage.appendEntriesDedupById(existing, incoming).get
+    ReaderPage.entryIdsFromEntriesJson(Some(merged)) shouldBe Vector("a", "b", "c")
+
+  test("append entries dedup uses incoming envelope when existing is empty"):
+    val incoming = Obj("entries" -> Arr(entryRow("x", 2), entryRow("y", 1)))
+    val merged = ReaderPage.appendEntriesDedupById(None, incoming).get
+    ReaderPage.entryIdsFromEntriesJson(Some(merged)) shouldBe Vector("x", "y")
 
   test("pinned unread listing splices detail row when missing from feed json"):
     val feed = Some(Obj("entries" -> Arr(entryRow("b", 20))))

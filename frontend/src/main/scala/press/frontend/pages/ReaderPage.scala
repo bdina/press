@@ -63,6 +63,7 @@ object ReaderPage:
       sel: Option[Long],
       readType: String,
       order: String,
+      offset: Int,
       limit: Int,
       keywordsTrimmed: String
   ): String =
@@ -74,9 +75,9 @@ object ReaderPage:
       else s"&keywords=${URIUtils.encodeURIComponent(t)}"
     sel match
       case None =>
-        s"/rest/category/entries?id=all&readType=$rt&order=$ord&offset=0&limit=$limit&includeContent=false$kwPart"
+        s"/rest/category/entries?id=all&readType=$rt&order=$ord&offset=$offset&limit=$limit&includeContent=false$kwPart"
       case Some(id) =>
-        s"/rest/feed/entries?id=$id&readType=$rt&order=$ord&offset=0&limit=$limit&includeContent=false$kwPart"
+        s"/rest/feed/entries?id=$id&readType=$rt&order=$ord&offset=$offset&limit=$limit&includeContent=false$kwPart"
 
   private[pages] def stripHtmlToText(raw: String): String =
     if raw.isEmpty then ""
@@ -105,6 +106,28 @@ object ReaderPage:
             case _ => None
       )
       .getOrElse(Vector.empty)
+
+  private[pages] def hasMoreFromPageSize(pageEntryCount: Int, pageSize: Int): Boolean =
+    pageEntryCount >= pageSize
+
+  private[pages] def appendEntriesDedupById(existing: Option[Value], incomingPage: Value): Option[Value] =
+    val existingRows =
+      existing
+        .flatMap(_.obj.get("entries").collect { case arr: Arr => arr.value.toVector })
+        .getOrElse(Vector.empty)
+    val incomingRows =
+      incomingPage.obj.get("entries").collect { case arr: Arr => arr.value.toVector }.getOrElse(Vector.empty)
+    val seen = scala.collection.mutable.HashSet.empty[String]
+    val merged =
+      (existingRows ++ incomingRows).flatMap: row =>
+        val id = entryIdString(row)
+        if id.isEmpty || seen.contains(id) then None
+        else
+          seen += id
+          Some(row)
+    val cp = read(write(incomingPage))
+    cp.obj.update("entries", Arr.from(merged))
+    Some(cp)
 
   private[pages] def reconcileSelection(
       selected: Set[String],
@@ -349,6 +372,8 @@ object ReaderPage:
     @volatile var postKeywords: String = ""
     @volatile var subscriptionCollapsed: Boolean = false
     @volatile var focusedListingRow: Option[Value] = None
+    @volatile var hasMoreEntries: Boolean = true
+    @volatile var loadMoreInFlight: Boolean = false
     @volatile var pollHandle: Option[Int] = None
     def updateKeys(sf: Option[Long], se: Option[String], rt: String, o: String, lim: Int, kw: String, collapsed: Boolean): Unit =
       selFeed = sf
@@ -515,6 +540,7 @@ object ReaderPage:
                   ReaderPageSync.selFeed,
                   ReaderPageSync.readType,
                   ReaderPageSync.order,
+                  0,
                   ReaderPageSync.entriesLimit,
                   ReaderPageSync.postKeywords
                 )
@@ -602,13 +628,19 @@ object ReaderPage:
             ctx.hook6.setState.value(EntrySelection(None, Set.empty, None)).runNow()
             ctx.hook7.setState.value(None).runNow()
             ctx.hook18.setState.value(entriesPageSize).runNow()
+            ReaderPageSync.hasMoreEntries = true
+            ReaderPageSync.loadMoreInFlight = false
             creds match
               case None => ()
               case Some(c) =>
-                val path = entriesPath(key._1, key._2, key._3, entriesPageSize, key._4.trim)
+                val path = entriesPath(key._1, key._2, key._3, 0, entriesPageSize, key._4.trim)
                 ApiClient.getJson(path, Some(c)).onComplete:
                   case Success(Right(v)) =>
                     ctx.hook4.setState(Some(v)).runNow()
+                    val pageEntryCount = entryIdsFromEntriesJson(Some(v)).size
+                    ctx.hook18.setState.value(pageEntryCount).runNow()
+                    ReaderPageSync.hasMoreEntries = hasMoreFromPageSize(pageEntryCount, entriesPageSize)
+                    ReaderPageSync.loadMoreInFlight = false
                   case Success(Left(msg)) =>
                     if ApiClient.isHttpUnauthorized(msg) then ctx.props.onLogout.runNow()
                     else ctx.hook5.setState(Some(msg)).runNow()
@@ -664,6 +696,7 @@ object ReaderPage:
                                             ReaderPageSync.selFeed,
                                             ReaderPageSync.readType,
                                             ReaderPageSync.order,
+                                            0,
                                             ReaderPageSync.entriesLimit,
                                             ReaderPageSync.postKeywords
                                           )
@@ -754,6 +787,8 @@ object ReaderPage:
         val order = ctx.hook9.value
         val entriesLimit = ctx.hook18.value
         val postKeywordsDebounced = ctx.hook19.value
+        val hasMoreEntries = ReaderPageSync.hasMoreEntries
+        val loadingMoreEntries = ReaderPageSync.loadMoreInFlight
         val chrome = ctx.hook20.value
         val subscriptionCollapsed = chrome.subscriptionCollapsed
         val fullArticle = chrome.fullArticle
@@ -837,31 +872,42 @@ object ReaderPage:
             creds match
               case None => ()
               case Some(c) =>
-                val path = entriesPath(selFeed, readType, order, ctx.hook18.value, ctx.hook19.value.trim)
+                val path = entriesPath(selFeed, readType, order, 0, ctx.hook18.value, ctx.hook19.value.trim)
                 ApiClient.getJson(path, Some(c)).onComplete:
                   case Success(Right(v)) =>
                     ctx.hook4.setState(Some(v)).runNow()
+                    val pageEntryCount = entryIdsFromEntriesJson(Some(v)).size
+                    ReaderPageSync.hasMoreEntries = hasMoreFromPageSize(pageEntryCount, entriesPageSize)
                   case Success(Left(msg)) =>
                     if ApiClient.isHttpUnauthorized(msg) then props.onLogout.runNow()
                     else ctx.hook5.setState(Some(msg)).runNow()
                   case Failure(_) => ()
           }
         def loadMoreEntries: Callback =
-          Callback {
-            creds match
-              case None => ()
-              case Some(c) =>
-                val next = ctx.hook18.value + entriesPageSize
-                ctx.hook18.setState.value(next).runNow()
-                val path = entriesPath(selFeed, readType, order, next, ctx.hook19.value.trim)
-                ApiClient.getJson(path, Some(c)).onComplete:
-                  case Success(Right(v)) =>
-                    ctx.hook4.setState(Some(v)).runNow()
-                  case Success(Left(msg)) =>
-                    if ApiClient.isHttpUnauthorized(msg) then props.onLogout.runNow()
-                    else ctx.hook5.setState(Some(msg)).runNow()
-                  case Failure(_) => ()
-          }
+          if !hasMoreEntries || loadingMoreEntries then Callback.empty
+          else
+            Callback {
+              creds match
+                case None => ()
+                case Some(c) =>
+                  ReaderPageSync.loadMoreInFlight = true
+                  val currentOffset = ctx.hook18.value
+                  val path = entriesPath(selFeed, readType, order, currentOffset, entriesPageSize, ctx.hook19.value.trim)
+                  ApiClient.getJson(path, Some(c)).onComplete:
+                    case Success(Right(v)) =>
+                      val fetchedCount = entryIdsFromEntriesJson(Some(v)).size
+                      val merged = appendEntriesDedupById(ctx.hook4.value, v)
+                      ctx.hook4.setState(merged).runNow()
+                      ctx.hook18.setState.value(currentOffset + fetchedCount).runNow()
+                      ReaderPageSync.hasMoreEntries = hasMoreFromPageSize(fetchedCount, entriesPageSize)
+                      ReaderPageSync.loadMoreInFlight = false
+                    case Success(Left(msg)) =>
+                      ReaderPageSync.loadMoreInFlight = false
+                      if ApiClient.isHttpUnauthorized(msg) then props.onLogout.runNow()
+                      else ctx.hook5.setState(Some(msg)).runNow()
+                    case Failure(_) =>
+                      ReaderPageSync.loadMoreInFlight = false
+            }
         val visibleEntryIds = entryIdsFromEntriesJson(entriesForListing)
         def toggleRowSelection(id: String, shiftKey: Boolean, focusAfterToggle: Boolean, focusedRow: Option[Value]): Callback =
           Callback {
@@ -1151,9 +1197,6 @@ object ReaderPage:
           treeJv.fold((Nil: List[CategoryTreeParse.FeedRow], Nil: List[CategoryTreeParse.SubscriptionPaneCategory]))(
             v => CategoryTreeParse.subscriptionPaneLayout(v, subscriptionSearch)
           )
-        val entryCount =
-          entriesJv.flatMap(jv => jv.obj.get("entries").collect { case a: Arr => a.value.length }).getOrElse(0)
-        val hasMoreEntries = entryCount >= entriesLimit && entryCount > 0
         def expandSubscriptionSidebar: Callback =
           Callback {
             val c = ctx.hook20.value
@@ -1495,6 +1538,13 @@ object ReaderPage:
                 ^.flex := "1",
                 ^.minHeight := "0",
                 ^.overflowY := "auto",
+                ^.onScroll ==> ((e: japgolly.scalajs.react.ReactUIEventFrom[dom.html.Element]) =>
+                  Callback {
+                    val el = e.currentTarget
+                    val remainingPx = el.scrollHeight - el.scrollTop - el.clientHeight
+                    if remainingPx <= 220 then loadMoreEntries.runNow()
+                  }
+                ),
                 entriesForListing.fold[TagMod](<.p("Loading…")): jv =>
                   val entries: Arr = jv.obj.get("entries") match
                     case Some(a: Arr) => a
@@ -1579,9 +1629,7 @@ object ReaderPage:
                               )
                           .toIndexedSeq*
                       ),
-                      if hasMoreEntries then
-                        <.div(^.marginTop := "0.5rem", <.button(^.onClick --> loadMoreEntries, "Load more"))
-                      else EmptyVdom
+                      EmptyVdom
                     )
               )
             ),
