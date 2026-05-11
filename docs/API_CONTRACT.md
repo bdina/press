@@ -22,7 +22,14 @@ response—copy it into NetNewsWire. You can **Clear** the password there as wel
 - **API URL:** `https://<host>/api/greader.php` (no path suffix in the app; NNW appends `/accounts/ClientLogin`, `/reader/api/0/…` itself). Use **HTTPS** when syncing from phones or over the internet; reverse proxies must forward `/api/greader.php` to the Press server.
 - **Login in the app:** Use your Press **username** and the generated **Reader API password** you copied from Settings.
 - **Folders:** Subscriptions without a web UI folder are exposed under the synthetic label **All** (`user/-/label/All`), matching how the web UI lists them under **All**.
-- **Reader routes** (after `ClientLogin`, with `Authorization: GoogleLogin auth=…`): include `tag/list` (starred, reading-list, Uncategorized, then user folders), `subscription/list`, `unread-count` (optional query `all=true` to include zero-count rows), `stream/items/ids`, `stream/items/contents`, `edit-tag`, subscription `quickadd` / `edit` / `import`, `rename-tag`, `disable-tag`, and `token` for mutating requests.
+- **ClientLogin body:** `SID`, `LSID=null`, and `Auth` (FreshRSS-style `username/<session-secret>` on the
+  wire; the server still stores sessions with an internal separator). Use the **Auth** value in the `Authorization`
+  header.
+- **Reader routes** (after `ClientLogin`, with `Authorization: GoogleLogin auth=…`): include `user-info`, `tag/list`
+  (starred, reading-list, Uncategorized, then user folders), `subscription/list`, `unread-count` (optional query
+  `all=true` to include zero-count rows), `stream/items/ids`, `stream/items/contents`, `edit-tag`, subscription
+  `quickadd` (URL may be in the **query** `quickadd=` as in NetNewsWire, or in the form body) / `edit` / `import`,
+  `rename-tag`, `disable-tag`, and `token` for mutating requests (57-character FreshRSS-shaped action token).
 - **Stream order and `ot`:** `stream/items/ids` sorts and applies incremental `ot` (seconds, like Google Reader) using the same effective time as the web UI: `COALESCE(entry.published, entry.inserted_at)`. Item JSON still exposes feed `published`, and `crawlTimeMsec` / `timestampUsec` from first-seen `inserted_at`. Unread-count `newestItemTimestampUsec` per feed uses that same effective time for unread rows.
 
 ## Error representation

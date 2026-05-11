@@ -57,6 +57,7 @@ Base: `/api/greader.php`
 |--------|----------------|
 | GET/POST | `/api/greader.php/accounts/ClientLogin` |
 | GET | `/api/greader.php/reader/api/0/token` |
+| GET | `/api/greader.php/reader/api/0/user-info` |
 | GET | `/api/greader.php/reader/api/0/tag/list` |
 | GET | `/api/greader.php/reader/api/0/subscription/list` |
 | GET | `/api/greader.php/reader/api/0/unread-count` |

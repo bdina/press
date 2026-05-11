@@ -2,6 +2,8 @@ package press.backend.greader
 
 import press.backend.api.dto.ApiError
 
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import java.util.UUID
 import javax.sql.DataSource
 import scala.util.Using
@@ -82,7 +84,7 @@ final class GReaderSessionStore(ds: DataSource, ttlMs: Long):
             val created = rs.getLong(1)
             if System.currentTimeMillis - created > ttlMs then None
             else
-              val t = UUID.randomUUID().toString.replace("-", "") + "ZZZZZZZZZZZZZZZZZ"
+              val t = GReaderSessionStore.freshRssStyleActionToken(authKey)
               Using.resource(
                 c.prepareStatement("UPDATE greader_session SET action_token = ? WHERE auth_key = ?")
               ): up =>
@@ -92,7 +94,8 @@ final class GReaderSessionStore(ds: DataSource, ttlMs: Long):
               Some(t)
 
   def validActionToken(authKey: String, t: String): Boolean =
-    if t.isEmpty then false
+    val trimmed = t.trim
+    if trimmed.isEmpty then false
     else
       Using.resource(ds.getConnection): c =>
         Using.resource(
@@ -102,14 +105,22 @@ final class GReaderSessionStore(ds: DataSource, ttlMs: Long):
           Using.resource(st.executeQuery()): rs =>
             if !rs.next() then false
             else
-              val at = Option(rs.getString(1)).getOrElse("")
+              val at = Option(rs.getString(1)).map(_.trim).getOrElse("")
               val created = rs.getLong(2)
               val expired = System.currentTimeMillis - created > ttlMs
-              !expired && at == t
+              !expired && at == trimmed
 
 object GReaderSessionStore:
   val AuthKeyPartSeparator: Char = '|'
   val defaultTtlMs: Long = 30L * 24 * 3600 * 1000
+  val actionTokenWireLength: Int = 57
+
+  def freshRssStyleActionToken(authKey: String): String =
+    val md = MessageDigest.getInstance("SHA-1")
+    val noise = s"$authKey:${System.currentTimeMillis()}:${UUID.randomUUID()}"
+    val hex = md.digest(noise.getBytes(StandardCharsets.UTF_8)).map(b => f"${b & 0xff}%02x").mkString
+    val pad = "Z" * 17
+    (hex + pad).take(actionTokenWireLength)
 
   def ensureUsernameCompatibleWithReaderApi(username: String): Either[ApiError, Unit] =
     if username.indexOf(AuthKeyPartSeparator) >= 0 || username.indexOf('/') >= 0 then

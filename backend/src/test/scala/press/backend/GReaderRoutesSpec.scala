@@ -4,7 +4,6 @@ import com.typesafe.config.ConfigFactory
 import org.apache.pekko.http.scaladsl.model.ContentTypes
 import org.apache.pekko.http.scaladsl.model.HttpEntity
 import org.apache.pekko.http.scaladsl.model.HttpHeader
-import org.apache.pekko.http.scaladsl.model.headers.Authorization
 import org.apache.pekko.http.scaladsl.model.StatusCodes
 import org.apache.pekko.http.scaladsl.model.headers.BasicHttpCredentials
 import org.apache.pekko.http.scaladsl.model.headers.RawHeader
@@ -22,6 +21,7 @@ import press.backend.config.AppConfig
 import press.backend.db.DataSourceBuilder
 import press.backend.db.SchemaMigrationRunner
 import press.backend.greader.GReaderService
+import press.backend.greader.GReaderSessionStore
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import spray.json.*
@@ -152,21 +152,23 @@ final class GReaderRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
         val txt = responseAs[String]
         txt should include("Auth=")
         txt should include("SID=")
+        txt should include("LSID=null")
         val authLine = txt.linesIterator.find(_.startsWith("Auth=")).getOrElse(fail("no Auth"))
         val authVal = authLine.stripPrefix("Auth=").trim
-        HttpHeader.parse("authorization", s"GoogleLogin auth=$authVal") match
-          case HttpHeader.ParsingResult.Error(e) =>
-            fail(s"Authorization should parse strictly: ${e.summary}")
-          case HttpHeader.ParsingResult.Ok(h, errs) =>
-            errs shouldBe Nil
-            h shouldBe a[Authorization]
+        authVal should include("/")
+        Get("/api/greader.php/reader/api/0/user-info?output=json") ~>
+          addHeader(RawHeader("Authorization", s"GoogleLogin auth=$authVal")) ~> route ~> check:
+          status shouldBe StatusCodes.OK
+          val ui = responseAs[String].parseJson.asJsObject
+          ui.fields("userId").asInstanceOf[JsString].value shouldBe "admin"
+          ui.fields("userEmail").asInstanceOf[JsString].value shouldBe "a@b.c"
         Get("/api/greader.php/reader/api/0/subscription/list?output=json") ~>
           addHeader(RawHeader("Authorization", s"GoogleLogin auth=$authVal")) ~> route ~> check:
           status shouldBe StatusCodes.OK
           responseAs[String] should include("subscriptions")
-        val authNetNewsWireStyle = authVal.replace('|', '/')
+        val authCanonicalStyle = authVal.replace('/', '|')
         Get("/api/greader.php/reader/api/0/subscription/list?output=json") ~>
-          addHeader(RawHeader("Authorization", s"GoogleLogin auth=$authNetNewsWireStyle")) ~> route ~> check:
+          addHeader(RawHeader("Authorization", s"GoogleLogin auth=$authCanonicalStyle")) ~> route ~> check:
           status shouldBe StatusCodes.OK
           responseAs[String] should include("subscriptions")
         Get(
@@ -295,8 +297,11 @@ final class GReaderRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
     Get("/api/greader.php/reader/api/0/token") ~> addHeader(authH) ~> route ~> check:
       status shouldBe StatusCodes.OK
       val tok = responseAs[String].trim
+      tok.length shouldBe GReaderSessionStore.actionTokenWireLength
       val hex = java.lang.Long.toHexString(unreadStatusId)
-      val form = s"T=${java.net.URLEncoder.encode(tok, "UTF-8")}&output=json&i=tag%3Agoogle.com%2C2005%3Areader%2Fitem%2F$hex"
+      val encodedToken = java.net.URLEncoder.encode(tok + "\n", "UTF-8")
+      val form =
+        s"T=$encodedToken&output=json&i=tag%3Agoogle.com%2C2005%3Areader%2Fitem%2F$hex"
       Post(
         "/api/greader.php/reader/api/0/stream/items/contents",
         HttpEntity(ContentTypes.`application/x-www-form-urlencoded`, form)
@@ -685,6 +690,62 @@ final class GReaderRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
       status shouldBe StatusCodes.OK
       val items = responseAs[String].parseJson.asJsObject.fields("items").asInstanceOf[JsArray].elements
       items.map(_.asJsObject.fields("title").asInstanceOf[JsString].value) shouldBe List("fast", "mid", "slow")
+
+  test("subscription quickadd accepts quickadd query parameter like NetNewsWire"):
+    val route = routeWithDs("greader_quickadd_query")
+    Post(
+      "/rest/user/initialSetup",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"qa","password":"webpass123","email":"qa@ex"}""")
+    ) ~>
+      route ~> check:
+      status shouldBe StatusCodes.OK
+    val web = BasicHttpCredentials("qa", "webpass123")
+    var apiPass = ""
+    Post(
+      "/rest/user/profile",
+      HttpEntity(
+        ContentTypes.`application/json`,
+        """{"currentPassword":"webpass123","generateReaderApiPassword":true}"""
+      )
+    ) ~> addCredentials(web) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      apiPass = responseAs[String].parseJson.convertTo[ProfileSaveResponse].readerApiPassword.getOrElse(
+        fail("expected generated reader API password")
+      )
+    var authVal = ""
+    Get(s"/api/greader.php/accounts/ClientLogin?Email=qa&Passwd=$apiPass") ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      authVal =
+        responseAs[String]
+          .linesIterator
+          .find(_.startsWith("Auth="))
+          .getOrElse(fail("no Auth"))
+          .stripPrefix("Auth=")
+          .trim
+    val authH = RawHeader("Authorization", s"GoogleLogin auth=$authVal")
+    var tok = ""
+    Get("/api/greader.php/reader/api/0/token") ~> addHeader(authH) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      tok = responseAs[String].trim
+      tok.length shouldBe GReaderSessionStore.actionTokenWireLength
+    val server = MockWebServer()
+    val rssXml =
+      """<?xml version="1.0"?><rss version="2.0"><channel><title>Q</title>
+        |<item><title>Iq</title><link>http://qa</link><guid>gq</guid></item></channel></rss>""".stripMargin
+    server.enqueue(MockResponse().setBody(rssXml).addHeader("Content-Type", "application/rss+xml"))
+    server.start()
+    try
+      val feedUrl = server.url("/quick.xml").toString
+      val qEnc = java.net.URLEncoder.encode(feedUrl, "UTF-8")
+      val body = s"T=${java.net.URLEncoder.encode(tok, "UTF-8")}"
+      Post(
+        s"/api/greader.php/reader/api/0/subscription/quickadd?quickadd=$qEnc",
+        HttpEntity(ContentTypes.`application/x-www-form-urlencoded`, body)
+      ) ~> addHeader(authH) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+        val j = responseAs[String].parseJson.asJsObject
+        j.fields("numResults").asInstanceOf[JsNumber].value.toInt shouldBe 1
+    finally server.shutdown()
 
   test("GoogleLogin auth value with slash is rejected by strict HTTP Authorization parse"):
     HttpHeader.parse("authorization", "GoogleLogin auth=testuser/notokenchars") match

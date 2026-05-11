@@ -107,6 +107,11 @@ object GReaderRoutes:
                       )
                     case Right(t) =>
                       complete(HttpEntity(ContentTypes.`text/plain(UTF-8)`, t + "\n")),
+              path("reader" / "api" / "0" / "user-info"):
+                get:
+                  parameters("output".?): _ =>
+                    onSuccess(rb(GReaderService.userInfoJson(ds, userId))): json =>
+                      complete(HttpEntity(ContentTypes.`application/json`, json)),
               path("reader" / "api" / "0" / "tag" / "list"):
                 get:
                   parameters("output".?): _ =>
@@ -166,20 +171,24 @@ object GReaderRoutes:
                           if ok then complete(StatusCodes.OK) else complete(StatusCodes.BadRequest),
               path("reader" / "api" / "0" / "subscription" / "quickadd"):
                 post:
-                  entity(as[String]): raw =>
-                    val pairs = parseUrlEncoded(raw)
-                    val m = foldFormMap(pairs)
-                    val t = m.getOrElse("T", "")
-                    onSuccess(rb(sessions.validActionToken(authKey, t))):
-                      case false =>
-                        complete(
-                          StatusCodes.Unauthorized,
-                          HttpEntity(ContentTypes.`text/plain(UTF-8)`, "Unauthorized")
-                        )
-                      case true =>
-                        val quick = m.getOrElse("quickadd", "")
-                        onSuccess(rb(GReaderService.quickAdd(ds, userId, quick))): json =>
-                          complete(HttpEntity(ContentTypes.`application/json`, json)),
+                  parameters("quickadd".?): quickQuery =>
+                    entity(as[String]): raw =>
+                      val pairs = parseUrlEncoded(raw)
+                      val m = foldFormMap(pairs)
+                      val t = m.getOrElse("T", "")
+                      val quickForm = m.getOrElse("quickadd", "").trim
+                      val quick =
+                        if quickForm.nonEmpty then quickForm
+                        else quickQuery.getOrElse("").trim
+                      onSuccess(rb(sessions.validActionToken(authKey, t))):
+                        case false =>
+                          complete(
+                            StatusCodes.Unauthorized,
+                            HttpEntity(ContentTypes.`text/plain(UTF-8)`, "Unauthorized")
+                          )
+                        case true =>
+                          onSuccess(rb(GReaderService.quickAdd(ds, userId, quick))): json =>
+                            complete(HttpEntity(ContentTypes.`application/json`, json)),
               path("reader" / "api" / "0" / "subscription" / "edit"):
                 post:
                   entity(as[String]): raw =>

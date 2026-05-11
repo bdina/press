@@ -42,8 +42,27 @@ object GReaderService:
             else if !Passwords.verify(p, gc.readerPasswordHash, gc.readerSalt) then "Error=BadRequest\n"
             else
               val authKey = sessions.createSession(gc.id, gc.name)
-              val sid = authKey
-              s"SID=$sid\nAuth=$authKey\n"
+              val wireAuth = authKey.replace('|', '/')
+              s"SID=$wireAuth\nLSID=null\nAuth=$wireAuth\n"
+
+  def userInfoJson(ds: DataSource, userId: Long): String =
+    Using.resource(ds.getConnection): c =>
+      JdbcUserRepository.findById(c, userId) match
+        case None =>
+          JsObject(
+            "userId" -> JsString(""),
+            "userName" -> JsString(""),
+            "userProfileId" -> JsString(""),
+            "userEmail" -> JsString("")
+          ).compactPrint
+        case Some(u) =>
+          val mail = u.email.getOrElse("")
+          JsObject(
+            "userId" -> JsString(u.name),
+            "userName" -> JsString(u.name),
+            "userProfileId" -> JsString(u.name),
+            "userEmail" -> JsString(mail)
+          ).compactPrint
 
   def labelStreamId(categoryName: String): String =
     val enc = URLEncoder.encode(categoryName, StandardCharsets.UTF_8).replace("+", "%20")
