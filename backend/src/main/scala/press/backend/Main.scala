@@ -24,11 +24,12 @@ object Main:
     val cfg = AppConfig(rawConfig)
     val ds = DataSourceBuilder.build(cfg)
     SchemaMigrationRunner.run(ds)
-    given system: ActorSystem = ActorSystem("press")
+    given system: ActorSystem = ActorSystem("press", rawConfig)
     given ExecutionContextExecutor = system.dispatcher
     given Materializer = Materializer(system)
-    val route = PressRoutes.build(ds, cfg)
-    val refreshJob = FeedRefreshScheduler.start(ds, cfg)
+    val blockingEc = system.dispatchers.lookup("pekko.actor.press-blocking-dispatcher")
+    val route = PressRoutes.build(ds, cfg, blockingEc)
+    val refreshJob = FeedRefreshScheduler.start(ds, cfg, blockingEc)
     val binding =
       Await.result(Http().newServerAt(cfg.httpHost, cfg.httpPort).bind(route), 60.seconds)
     val port = binding.localAddress.getPort

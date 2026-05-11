@@ -11,6 +11,7 @@ import org.apache.pekko.http.scaladsl.model.StatusCodes
 import org.apache.pekko.http.scaladsl.model.headers.BasicHttpCredentials
 import org.apache.pekko.http.scaladsl.server.Route
 import org.apache.pekko.http.scaladsl.testkit.ScalatestRouteTest
+import org.apache.pekko.http.scaladsl.testkit.RouteTestTimeout
 import org.junit.runner.RunWith
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
@@ -40,6 +41,7 @@ import spray.json.enrichString
 
 @RunWith(classOf[JUnitRunner])
 final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
+  implicit val routeTestTimeout: RouteTestTimeout = RouteTestTimeout(15.seconds)
 
   private def routeWithDs(memName: String): (Route, AppConfig, javax.sql.DataSource) =
     val cfg = AppConfig(
@@ -61,7 +63,7 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
     SchemaMigrationRunner.run(ds)
     given org.apache.pekko.actor.ActorSystem = system
     given scala.concurrent.ExecutionContext = system.dispatcher
-    (PressRoutes.build(ds, cfg), cfg, ds)
+    (PressRoutes.build(ds, cfg, PressRouteTestSupport.blockingDispatcher(using system)), cfg, ds)
 
   private def rssFixture: String =
     val stream = getClass.getResourceAsStream("/feed/rss.xml")

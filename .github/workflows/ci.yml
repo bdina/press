@@ -11,6 +11,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Shellcheck script syntax
+        run: bash -n scripts/docker-build && bash -n scripts/native-smoke.sh && bash -n scripts/cross-runtime-smoke.sh
       - name: Build toolchain image (GraalVM native-image + Gradle + Node)
         run: docker build -t graalvm-dev:latest -f docker/press-ci-toolchain.Dockerfile .
       - name: Test
@@ -23,6 +25,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Shellcheck script syntax
+        run: bash -n scripts/docker-build && bash -n scripts/native-smoke.sh && bash -n scripts/cross-runtime-smoke.sh
       - name: Build toolchain image (GraalVM native-image + Gradle + Node)
         run: docker build -t graalvm-dev:latest -f docker/press-ci-toolchain.Dockerfile .
       - name: Native image

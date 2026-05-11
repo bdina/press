@@ -35,7 +35,8 @@ import scala.io.Source
 @RunWith(classOf[JUnitRunner])
 final class PressHttpSystemSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
 
-  override def testConfig = ConfigFactory.parseString("pekko.loglevel = WARNING")
+  override def testConfig =
+    ConfigFactory.parseString("pekko.loglevel = WARNING").withFallback(ConfigFactory.load())
 
   private def routeWithDs(memName: String): Route =
     val cfg = AppConfig(
@@ -57,7 +58,7 @@ final class PressHttpSystemSpec extends AnyFunSuite, Matchers, ScalatestRouteTes
     SchemaMigrationRunner.run(ds)
     given org.apache.pekko.actor.ActorSystem = system
     given scala.concurrent.ExecutionContext = system.dispatcher
-    PressRoutes.build(ds, cfg)
+    PressRoutes.build(ds, cfg, PressRouteTestSupport.blockingDispatcher(using system))
 
   private def rssFixture: String =
     val stream = getClass.getResourceAsStream("/feed/rss.xml")

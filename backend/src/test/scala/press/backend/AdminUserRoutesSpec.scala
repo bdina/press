@@ -44,7 +44,7 @@ final class AdminUserRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTes
     SchemaMigrationRunner.run(ds)
     given org.apache.pekko.actor.ActorSystem = system
     given scala.concurrent.ExecutionContext = system.dispatcher
-    (PressRoutes.build(ds, cfg), ds)
+    (PressRoutes.build(ds, cfg, PressRouteTestSupport.blockingDispatcher(using system)), ds)
 
   test("admin user routes require admin; save, get, getAll, delete, metrics"):
     val (route, _) = routeWithDs("press_admin_routes")

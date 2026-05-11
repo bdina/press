@@ -58,7 +58,7 @@ final class GReaderRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
     SchemaMigrationRunner.run(ds)
     given org.apache.pekko.actor.ActorSystem = system
     given scala.concurrent.ExecutionContext = system.dispatcher
-    (PressRoutes.build(ds, cfg), ds)
+    (PressRoutes.build(ds, cfg, PressRouteTestSupport.blockingDispatcher(using system)), ds)
 
   private def insertFeedWithUnreadEntry(ds: javax.sql.DataSource, userId: Long): Long =
     Using.resource(ds.getConnection): c =>
@@ -324,6 +324,367 @@ final class GReaderRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
       status shouldBe StatusCodes.OK
       val after = responseAs[String].parseJson.asJsObject
       after.fields("itemRefs").asInstanceOf[JsArray].elements should have length 0
+
+  test("ot uses inserted_at when published is null"):
+    val (route, ds) = routeWithDataSource("greader_ot_null_pub")
+    Post("/rest/user/initialSetup", HttpEntity(ContentTypes.`application/json`, """{"name":"u3a","password":"webpass123","email":"a@b.c"}""")) ~>
+      route ~> check:
+      status shouldBe StatusCodes.OK
+    val insertedAt = java.time.Instant.now.minusSeconds(60)
+    Using.resource(ds.getConnection): c =>
+      val feedId = Using.resource(
+        c.prepareStatement("INSERT INTO feed (rss_url, title, error_count) VALUES (?, ?, 0)", Statement.RETURN_GENERATED_KEYS)
+      ): st =>
+        st.setString(1, "https://example.com/np.xml")
+        st.setString(2, "Np")
+        st.executeUpdate()
+        Using.resource(st.getGeneratedKeys): k =>
+          k.next()
+          k.getLong(1)
+      Using.resource(
+        c.prepareStatement(
+          """INSERT INTO feed_subscription (user_id, feed_id, category_id, title, position)
+            |VALUES (?, ?, NULL, ?, 0)""".stripMargin
+        )
+      ): st =>
+        st.setLong(1, 1L)
+        st.setLong(2, feedId)
+        st.setString(3, "Np")
+        st.executeUpdate()
+      val eId = Using.resource(
+        c.prepareStatement(
+          "INSERT INTO feed_entry (feed_id, guid, url, published, inserted_at) VALUES (?, ?, ?, NULL, ?)",
+          Statement.RETURN_GENERATED_KEYS
+        )
+      ): st =>
+        st.setLong(1, feedId)
+        st.setString(2, "guid-np")
+        st.setString(3, "https://example.com/np/1")
+        st.setTimestamp(4, java.sql.Timestamp.from(insertedAt))
+        st.executeUpdate()
+        Using.resource(st.getGeneratedKeys): k =>
+          k.next()
+          k.getLong(1)
+      Using.resource(
+        c.prepareStatement("INSERT INTO feed_entry_content (entry_id, title, content) VALUES (?, ?, ?)")
+      ): st =>
+        st.setLong(1, eId)
+        st.setString(2, "No pub")
+        st.setString(3, "body")
+        st.executeUpdate()
+      c.commit()
+    val web = BasicHttpCredentials("u3a", "webpass123")
+    var apiPass = ""
+    Post(
+      "/rest/user/profile",
+      HttpEntity(
+        ContentTypes.`application/json`,
+        """{"currentPassword":"webpass123","generateReaderApiPassword":true}"""
+      )
+    ) ~> addCredentials(web) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      apiPass = responseAs[String].parseJson.convertTo[ProfileSaveResponse].readerApiPassword.getOrElse(
+        fail("expected generated reader API password")
+      )
+    var authVal = ""
+    Get(s"/api/greader.php/accounts/ClientLogin?Email=u3a&Passwd=$apiPass") ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      authVal =
+        responseAs[String].linesIterator.find(_.startsWith("Auth=")).getOrElse(fail("no Auth")).stripPrefix("Auth=").trim
+    val authH = RawHeader("Authorization", s"GoogleLogin auth=$authVal")
+    val rl = GReaderService.ReadingListStream
+    val otSeconds = insertedAt.minusSeconds(120).getEpochSecond
+    Get(
+      s"/api/greader.php/reader/api/0/stream/items/ids?output=json&n=1000&s=$rl&ot=$otSeconds"
+    ) ~> addHeader(authH) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      val refs = responseAs[String].parseJson.asJsObject.fields("itemRefs").asInstanceOf[JsArray].elements
+      refs should have length 1
+
+  test("ot excludes item when published is older than ot even if inserted_at is new"):
+    val (route, ds) = routeWithDataSource("greader_ot_old_pub")
+    Post("/rest/user/initialSetup", HttpEntity(ContentTypes.`application/json`, """{"name":"u3b","password":"webpass123","email":"a@b.c"}""")) ~>
+      route ~> check:
+      status shouldBe StatusCodes.OK
+    val backdatedPublished = java.time.Instant.now.minusSeconds(7L * 24 * 3600)
+    val recentInsertedAt = java.time.Instant.now.minusSeconds(60)
+    Using.resource(ds.getConnection): c =>
+      val feedId = Using.resource(
+        c.prepareStatement("INSERT INTO feed (rss_url, title, error_count) VALUES (?, ?, 0)", Statement.RETURN_GENERATED_KEYS)
+      ): st =>
+        st.setString(1, "https://example.com/backdated.xml")
+        st.setString(2, "Backdated")
+        st.executeUpdate()
+        Using.resource(st.getGeneratedKeys): k =>
+          k.next()
+          k.getLong(1)
+      Using.resource(
+        c.prepareStatement(
+          """INSERT INTO feed_subscription (user_id, feed_id, category_id, title, position)
+            |VALUES (?, ?, NULL, ?, 0)""".stripMargin
+        )
+      ): st =>
+        st.setLong(1, 1L)
+        st.setLong(2, feedId)
+        st.setString(3, "Backdated")
+        st.executeUpdate()
+      val eId = Using.resource(
+        c.prepareStatement(
+          "INSERT INTO feed_entry (feed_id, guid, url, published, inserted_at) VALUES (?, ?, ?, ?, ?)",
+          Statement.RETURN_GENERATED_KEYS
+        )
+      ): st =>
+        st.setLong(1, feedId)
+        st.setString(2, "guid-backdated")
+        st.setString(3, "https://example.com/backdated/p1")
+        st.setTimestamp(4, java.sql.Timestamp.from(backdatedPublished))
+        st.setTimestamp(5, java.sql.Timestamp.from(recentInsertedAt))
+        st.executeUpdate()
+        Using.resource(st.getGeneratedKeys): k =>
+          k.next()
+          k.getLong(1)
+      Using.resource(
+        c.prepareStatement("INSERT INTO feed_entry_content (entry_id, title, content) VALUES (?, ?, ?)")
+      ): st =>
+        st.setLong(1, eId)
+        st.setString(2, "Backdated post")
+        st.setString(3, "body")
+        st.executeUpdate()
+      c.commit()
+    val web = BasicHttpCredentials("u3b", "webpass123")
+    var apiPass = ""
+    Post(
+      "/rest/user/profile",
+      HttpEntity(
+        ContentTypes.`application/json`,
+        """{"currentPassword":"webpass123","generateReaderApiPassword":true}"""
+      )
+    ) ~> addCredentials(web) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      apiPass = responseAs[String].parseJson.convertTo[ProfileSaveResponse].readerApiPassword.getOrElse(
+        fail("expected generated reader API password")
+      )
+    var authVal = ""
+    Get(s"/api/greader.php/accounts/ClientLogin?Email=u3b&Passwd=$apiPass") ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      authVal =
+        responseAs[String].linesIterator.find(_.startsWith("Auth=")).getOrElse(fail("no Auth")).stripPrefix("Auth=").trim
+    val authH = RawHeader("Authorization", s"GoogleLogin auth=$authVal")
+    val rl = GReaderService.ReadingListStream
+    val otSeconds = recentInsertedAt.minusSeconds(120).getEpochSecond
+    Get(
+      s"/api/greader.php/reader/api/0/stream/items/ids?output=json&n=1000&s=$rl&ot=$otSeconds"
+    ) ~> addHeader(authH) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      val refs = responseAs[String].parseJson.asJsObject.fields("itemRefs").asInstanceOf[JsArray].elements
+      refs should have length 0
+
+  test("ot includes item when published is newer than ot despite old inserted_at; crawlTimeMsec stays inserted_at"):
+    val (route, ds) = routeWithDataSource("greader_ot_pub_wins")
+    Post("/rest/user/initialSetup", HttpEntity(ContentTypes.`application/json`, """{"name":"u3c","password":"webpass123","email":"a@b.c"}""")) ~>
+      route ~> check:
+      status shouldBe StatusCodes.OK
+    val oldInsertedAt = java.time.Instant.now.minusSeconds(7L * 24 * 3600)
+    val newerPublished = java.time.Instant.now.minusSeconds(120)
+    Using.resource(ds.getConnection): c =>
+      val feedId = Using.resource(
+        c.prepareStatement("INSERT INTO feed (rss_url, title, error_count) VALUES (?, ?, 0)", Statement.RETURN_GENERATED_KEYS)
+      ): st =>
+        st.setString(1, "https://example.com/pubwin.xml")
+        st.setString(2, "PubWin")
+        st.executeUpdate()
+        Using.resource(st.getGeneratedKeys): k =>
+          k.next()
+          k.getLong(1)
+      Using.resource(
+        c.prepareStatement(
+          """INSERT INTO feed_subscription (user_id, feed_id, category_id, title, position)
+            |VALUES (?, ?, NULL, ?, 0)""".stripMargin
+        )
+      ): st =>
+        st.setLong(1, 1L)
+        st.setLong(2, feedId)
+        st.setString(3, "PubWin")
+        st.executeUpdate()
+      val eId = Using.resource(
+        c.prepareStatement(
+          "INSERT INTO feed_entry (feed_id, guid, url, published, inserted_at) VALUES (?, ?, ?, ?, ?)",
+          Statement.RETURN_GENERATED_KEYS
+        )
+      ): st =>
+        st.setLong(1, feedId)
+        st.setString(2, "guid-pubwin")
+        st.setString(3, "https://example.com/pubwin/p1")
+        st.setTimestamp(4, java.sql.Timestamp.from(newerPublished))
+        st.setTimestamp(5, java.sql.Timestamp.from(oldInsertedAt))
+        st.executeUpdate()
+        Using.resource(st.getGeneratedKeys): k =>
+          k.next()
+          k.getLong(1)
+      Using.resource(
+        c.prepareStatement("INSERT INTO feed_entry_content (entry_id, title, content) VALUES (?, ?, ?)")
+      ): st =>
+        st.setLong(1, eId)
+        st.setString(2, "Pub wins")
+        st.setString(3, "body")
+        st.executeUpdate()
+      c.commit()
+    val web = BasicHttpCredentials("u3c", "webpass123")
+    var apiPass = ""
+    Post(
+      "/rest/user/profile",
+      HttpEntity(
+        ContentTypes.`application/json`,
+        """{"currentPassword":"webpass123","generateReaderApiPassword":true}"""
+      )
+    ) ~> addCredentials(web) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      apiPass = responseAs[String].parseJson.convertTo[ProfileSaveResponse].readerApiPassword.getOrElse(
+        fail("expected generated reader API password")
+      )
+    var authVal = ""
+    Get(s"/api/greader.php/accounts/ClientLogin?Email=u3c&Passwd=$apiPass") ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      authVal =
+        responseAs[String].linesIterator.find(_.startsWith("Auth=")).getOrElse(fail("no Auth")).stripPrefix("Auth=").trim
+    val authH = RawHeader("Authorization", s"GoogleLogin auth=$authVal")
+    val rl = GReaderService.ReadingListStream
+    val otSeconds = java.time.Instant.now.minusSeconds(600).getEpochSecond
+    var statusId = 0L
+    Get(
+      s"/api/greader.php/reader/api/0/stream/items/ids?output=json&n=1000&s=$rl&ot=$otSeconds"
+    ) ~> addHeader(authH) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      val body = responseAs[String].parseJson.asJsObject
+      val refs = body.fields("itemRefs").asInstanceOf[JsArray].elements
+      refs should have length 1
+      statusId = refs.head.asJsObject.fields("id").asInstanceOf[JsString].value.toLong
+    var tok = ""
+    Get("/api/greader.php/reader/api/0/token") ~> addHeader(authH) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      tok = responseAs[String].trim
+    val hex = java.lang.Long.toHexString(statusId)
+    val form = s"T=${java.net.URLEncoder.encode(tok, "UTF-8")}&output=json&i=tag%3Agoogle.com%2C2005%3Areader%2Fitem%2F$hex"
+    Post(
+      "/api/greader.php/reader/api/0/stream/items/contents",
+      HttpEntity(ContentTypes.`application/x-www-form-urlencoded`, form)
+    ) ~> addHeader(authH) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      val cj = responseAs[String].parseJson.asJsObject
+      val items = cj.fields("items").asInstanceOf[JsArray].elements
+      items should have length 1
+      val crawlMs = items.head.asJsObject.fields("crawlTimeMsec").asInstanceOf[JsString].value.toLong
+      crawlMs shouldBe oldInsertedAt.toEpochMilli
+      val pubSec = items.head.asJsObject.fields("published").asInstanceOf[JsNumber].value.toLong
+      pubSec shouldBe newerPublished.getEpochSecond
+    val futureOtSeconds = java.time.Instant.now.plusSeconds(60).getEpochSecond
+    Get(
+      s"/api/greader.php/reader/api/0/stream/items/ids?output=json&n=1000&s=$rl&ot=$futureOtSeconds"
+    ) ~> addHeader(authH) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      val after = responseAs[String].parseJson.asJsObject
+      after.fields("itemRefs").asInstanceOf[JsArray].elements should have length 0
+
+  test("stream items ids ordered by COALESCE(published, inserted_at) desc"):
+    val (route, ds) = routeWithDataSource("greader_stream_order")
+    Post("/rest/user/initialSetup", HttpEntity(ContentTypes.`application/json`, """{"name":"u3d","password":"webpass123","email":"a@b.c"}""")) ~>
+      route ~> check:
+      status shouldBe StatusCodes.OK
+    val tNewerPub = java.time.Instant.now.minusSeconds(120)
+    val tOldPub = java.time.Instant.now.minusSeconds(7L * 24 * 3600)
+    val tInsertOld = java.time.Instant.now.minusSeconds(7L * 24 * 3600)
+    val tInsert30s = java.time.Instant.now.minusSeconds(30)
+    val tInsert60s = java.time.Instant.now.minusSeconds(60)
+    Using.resource(ds.getConnection): c =>
+      val feedId = Using.resource(
+        c.prepareStatement("INSERT INTO feed (rss_url, title, error_count) VALUES (?, ?, 0)", Statement.RETURN_GENERATED_KEYS)
+      ): st =>
+        st.setString(1, "https://example.com/ord.xml")
+        st.setString(2, "Ord")
+        st.executeUpdate()
+        Using.resource(st.getGeneratedKeys): k =>
+          k.next()
+          k.getLong(1)
+      Using.resource(
+        c.prepareStatement(
+          """INSERT INTO feed_subscription (user_id, feed_id, category_id, title, position)
+            |VALUES (?, ?, NULL, ?, 0)""".stripMargin
+        )
+      ): st =>
+        st.setLong(1, 1L)
+        st.setLong(2, feedId)
+        st.setString(3, "Ord")
+        val _ = st.executeUpdate()
+      def insEntry(guid: String, title: String, pub: Option[java.time.Instant], insAt: java.time.Instant): Unit =
+        val eId = Using.resource(
+          c.prepareStatement(
+            "INSERT INTO feed_entry (feed_id, guid, url, published, inserted_at) VALUES (?, ?, ?, ?, ?)",
+            Statement.RETURN_GENERATED_KEYS
+          )
+        ): st =>
+          st.setLong(1, feedId)
+          st.setString(2, guid)
+          st.setString(3, s"https://example.com/ord/$guid")
+          pub match
+            case None => st.setNull(4, java.sql.Types.TIMESTAMP)
+            case Some(p) => st.setTimestamp(4, java.sql.Timestamp.from(p))
+          st.setTimestamp(5, java.sql.Timestamp.from(insAt))
+          st.executeUpdate()
+          Using.resource(st.getGeneratedKeys): k =>
+            k.next()
+            k.getLong(1)
+        Using.resource(
+          c.prepareStatement("INSERT INTO feed_entry_content (entry_id, title, content) VALUES (?, ?, ?)")
+        ): st =>
+          st.setLong(1, eId)
+          st.setString(2, title)
+          st.setString(3, "x")
+          val _ = st.executeUpdate()
+      insEntry("g-slow", "slow", Some(tOldPub), tInsert30s)
+      insEntry("g-mid", "mid", Some(tNewerPub), tInsertOld)
+      insEntry("g-fast", "fast", None, tInsert60s)
+      c.commit()
+    val web = BasicHttpCredentials("u3d", "webpass123")
+    var apiPass = ""
+    Post(
+      "/rest/user/profile",
+      HttpEntity(
+        ContentTypes.`application/json`,
+        """{"currentPassword":"webpass123","generateReaderApiPassword":true}"""
+      )
+    ) ~> addCredentials(web) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      apiPass = responseAs[String].parseJson.convertTo[ProfileSaveResponse].readerApiPassword.getOrElse(
+        fail("expected generated reader API password")
+      )
+    var authVal = ""
+    Get(s"/api/greader.php/accounts/ClientLogin?Email=u3d&Passwd=$apiPass") ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      authVal =
+        responseAs[String].linesIterator.find(_.startsWith("Auth=")).getOrElse(fail("no Auth")).stripPrefix("Auth=").trim
+    val authH = RawHeader("Authorization", s"GoogleLogin auth=$authVal")
+    val rl = GReaderService.ReadingListStream
+    var itemRefs: Vector[JsValue] = Vector.empty
+    Get(
+      s"/api/greader.php/reader/api/0/stream/items/ids?output=json&n=1000&s=$rl"
+    ) ~> addHeader(authH) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      itemRefs = responseAs[String].parseJson.asJsObject.fields("itemRefs").asInstanceOf[JsArray].elements
+      itemRefs should have length 3
+    var tokOrd = ""
+    Get("/api/greader.php/reader/api/0/token") ~> addHeader(authH) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      tokOrd = responseAs[String].trim
+    val ids = itemRefs.map(_.asJsObject.fields("id").asInstanceOf[JsString].value.toLong)
+    val iParams = ids.map(id => s"i=${java.net.URLEncoder.encode(s"tag:google.com,2005:reader/item/${java.lang.Long.toHexString(id)}", "UTF-8")}").mkString("&")
+    val form = s"T=${java.net.URLEncoder.encode(tokOrd, "UTF-8")}&output=json&$iParams"
+    Post(
+      "/api/greader.php/reader/api/0/stream/items/contents",
+      HttpEntity(ContentTypes.`application/x-www-form-urlencoded`, form)
+    ) ~> addHeader(authH) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      val items = responseAs[String].parseJson.asJsObject.fields("items").asInstanceOf[JsArray].elements
+      items.map(_.asJsObject.fields("title").asInstanceOf[JsString].value) shouldBe List("fast", "mid", "slow")
 
   test("GoogleLogin auth value with slash is rejected by strict HTTP Authorization parse"):
     HttpHeader.parse("authorization", "GoogleLogin auth=testuser/notokenchars") match

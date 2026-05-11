@@ -45,7 +45,7 @@ final class UserAuthRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest
     SchemaMigrationRunner.run(ds)
     given org.apache.pekko.actor.ActorSystem = system
     given scala.concurrent.ExecutionContext = system.dispatcher
-    (PressRoutes.build(ds, cfg), ds)
+    (PressRoutes.build(ds, cfg, PressRouteTestSupport.blockingDispatcher(using system)), ds)
 
   test("initial setup then settings round-trip with basic auth"):
     val (route, _) = routeWithDs("press_user_routes_a")

@@ -51,6 +51,9 @@ final class AppConfig(val raw: Config):
   val jdbcUser: String = raw.getString("press.jdbc.user")
   val jdbcPassword: String = raw.getString("press.jdbc.password")
   val allowRegistrations: Boolean = raw.getBoolean("press.allow-registrations")
+  val maxFeedFetchBytes: Int =
+    if raw.hasPath("press.fetch.max-feed-bytes") then raw.getInt("press.fetch.max-feed-bytes")
+    else 5_242_880
   val imageProxyEnabled: Boolean = raw.getBoolean("press.image-proxy-enabled")
   val demoAccountEnabled: Boolean = raw.getBoolean("press.demo-account-enabled")
   val demoAccountName: Option[String] =

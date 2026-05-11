@@ -10,7 +10,7 @@ applicable, following [tablo2hdhomerun](https://github.com/bdina/tablo2hdhomerun
 |-------|--------|--------|
 | Unit | Pure parsing, OPML import, keyword tokenization, date helpers | ScalaTest |
 | Integration | Full HTTP app with MockWebServer for feeds, H2 file or mem | ScalaTest, RestAssured or sttp |
-| Contract | OpenAPI examples vs live responses | Optional schemathesis / Dredd |
+| Contract | OpenAPI paths vs [ROUTE_INVENTORY.md](ROUTE_INVENTORY.md) | `OpenApiRouteInventorySpec` |
 | E2E | Browser against `/api-docs` or Redoc | Playwright (optional) |
 
 ## Fixtures
@@ -39,8 +39,20 @@ Map to CommaFeed `commafeed-server` tests:
 
 ## CI gates
 
-- `./gradlew test` must pass on each push.
+- `./gradlew test` must pass on each push (or equivalent inside Docker, see below).
 - **Native image** build may run nightly or on release tags (slower); see [NATIVE_IMAGE.md](NATIVE_IMAGE.md).
+
+## Docker validation (preferred)
+
+Build the toolchain image once if needed (`docker build -t graalvm-dev:latest -f docker/press-ci-toolchain.Dockerfile .`), then:
+
+- Full JVM test suite: `./scripts/docker-build gradle test --no-daemon --warning-mode all`
+- Backend only: `./scripts/docker-build gradle :backend:test --no-daemon --warning-mode all`
+- Frontend only: `./scripts/docker-build gradle :frontend:test --no-daemon --warning-mode all`
+- Native metadata / image / smoke (after Graal-sensitive changes): see [README.md](../README.md) and [NATIVE_IMAGE.md](NATIVE_IMAGE.md)
+
+Regression-focused backend areas: dedicated blocking dispatcher for JDBC/feed work, scheduler overlap guard,
+bounded RSS/image HTTP reads, listing indexes (V009), and OpenAPI/inventory parity (`OpenApiRouteInventorySpec`).
 
 ## Flaky tests
 
@@ -50,5 +62,6 @@ Map to CommaFeed `commafeed-server` tests:
 ## Coverage targets (soft)
 
 - All paths in [openapi/press-api.yaml](openapi/press-api.yaml) have at least one **integration** happy-path test
-  before MVP release.
+  before MVP release; each `/rest/...` path must appear in [ROUTE_INVENTORY.md](ROUTE_INVENTORY.md)
+  (enforced by `OpenApiRouteInventorySpec`).
 - Error paths: 400/403/404/429 for feed/category/user flows that CommaFeed asserts.

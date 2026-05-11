@@ -56,30 +56,33 @@ object ImageHttpFetch:
         .GET()
         .build()
     try
-      val resp = client.send(req, HttpResponse.BodyHandlers.ofByteArray())
+      val resp = client.send(req, HttpResponse.BodyHandlers.ofInputStream())
       val code = resp.statusCode()
       if isRedirect(code) then followRedirect(resp, redirectsRemaining)
       else if code >= 200 && code < 300 then
-        val body = resp.body()
-        if body.length > MaxBodyBytes then
-          log.debug("imageFetch tooLarge bytes={} url={}", java.lang.Integer.valueOf(body.length), urlForLog(uri))
-          Left(s"response too large (max $MaxBodyBytes bytes)")
-        else
-          val ct =
-            resp.headers().firstValue("Content-Type").toScala.map(_.trim).filter(_.nonEmpty).getOrElse("application/octet-stream")
-          val ctl = ct.toLowerCase(Locale.ROOT)
-          if ctl.startsWith("image/") then
-            log.debug(
-              "imageFetch ok status={} bytes={} url={}",
-              java.lang.Integer.valueOf(code),
-              java.lang.Integer.valueOf(body.length),
-              urlForLog(uri)
-            )
-            Right((body, ct))
-          else
-            log.debug("imageFetch notImage contentType={} url={}", ct, urlForLog(uri))
-            Left(s"response is not an image (content-type: $ct)")
+        LimitedBodyReader.readAll(resp.body(), MaxBodyBytes) match
+          case Left(msg) =>
+            log.debug("imageFetch tooLarge url={} message={}", urlForLog(uri), msg)
+            Left(msg)
+          case Right(body) =>
+            val ct =
+              resp.headers().firstValue("Content-Type").toScala.map(_.trim).filter(_.nonEmpty).getOrElse(
+                "application/octet-stream"
+              )
+            val ctl = ct.toLowerCase(Locale.ROOT)
+            if ctl.startsWith("image/") then
+              log.debug(
+                "imageFetch ok status={} bytes={} url={}",
+                java.lang.Integer.valueOf(code),
+                java.lang.Integer.valueOf(body.length),
+                urlForLog(uri)
+              )
+              Right((body, ct))
+            else
+              log.debug("imageFetch notImage contentType={} url={}", ct, urlForLog(uri))
+              Left(s"response is not an image (content-type: $ct)")
       else
+        LimitedBodyReader.discard(resp.body())
         log.debug("imageFetch httpError status={} url={}", java.lang.Integer.valueOf(code), urlForLog(uri))
         Left(s"HTTP request failed with status $code")
     catch
@@ -94,7 +97,11 @@ object ImageHttpFetch:
   private def isRedirect(code: Int): Boolean =
     code == 301 || code == 302 || code == 303 || code == 307 || code == 308
 
-  private def followRedirect(resp: HttpResponse[Array[Byte]], redirectsRemaining: Int): Either[String, (Array[Byte], String)] =
+  private def followRedirect(
+      resp: HttpResponse[java.io.InputStream],
+      redirectsRemaining: Int
+  ): Either[String, (Array[Byte], String)] =
+    LimitedBodyReader.discard(resp.body())
     if redirectsRemaining <= 0 then Left(s"too many HTTP redirects (limit is $MaxRedirects)")
     else
       val priorUri = resp.uri()

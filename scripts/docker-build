@@ -5,30 +5,44 @@ MEMORY="${MEMORY:-8gb}"
 GIT_PROJECT="${PWD##*/}"
 IMAGE="${IMAGE:-graalvm-dev}"
 TAG="${TAG:-latest}"
+HTTP_PORT="${PRESS_HTTP_PORT:-8082}"
+HOST_MAP="127.0.0.1:${HTTP_PORT}:8082"
 
 run_docker() {
   local it_flags="$1"
-  shift
+  local publish_mode="$2"
+  shift 2
   local dri_flags=()
   if [ -e /dev/dri ] && [ -r /dev/dri ]; then
     dri_flags=(--device=/dev/dri:/dev/dri)
   fi
+  local publish_flags=()
+  if [ "$publish_mode" = "publish" ]; then
+    publish_flags=(-p "$HOST_MAP")
+  fi
   docker run --name "${GIT_PROJECT}-build-$(date +%s)" \
     -e JAVA_TOOL_OPTIONS="--sun-misc-unsafe-memory-access=allow" \
-    --network host \
+    -e GRADLE_USER_HOME="/git/${GIT_PROJECT}/.gradle-docker" \
+    -e GRADLE_OPTS="-Dorg.gradle.projectcachedir=/git/${GIT_PROJECT}/.gradle-project-docker" \
     ${it_flags} \
     --rm \
     -v "${PWD}:/git/${GIT_PROJECT}/" \
     -w "/git/${GIT_PROJECT}" \
     --memory="${MEMORY}" \
+    "${publish_flags[@]}" \
     "${dri_flags[@]}" \
     "${IMAGE}:${TAG}" \
     "$@"
 }
 
 if [ "$#" -eq 0 ]; then
-  run_docker "-it"
+  run_docker "-it" "publish" bash
 else
-  quoted=$(printf '%q ' "$@")
-  run_docker "-i" bash -lc "${quoted% }"
+  if [ "${PRESS_PUBLISH_HTTP_PORT:-0}" = "1" ]; then
+    quoted=$(printf '%q ' "$@")
+    run_docker "-i" "publish" bash -lc "${quoted% }"
+  else
+    quoted=$(printf '%q ' "$@")
+    run_docker "-i" "nopublish" bash -lc "${quoted% }"
+  fi
 fi

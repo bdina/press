@@ -23,6 +23,7 @@ response—copy it into NetNewsWire. You can **Clear** the password there as wel
 - **Login in the app:** Use your Press **username** and the generated **Reader API password** you copied from Settings.
 - **Folders:** Subscriptions without a web UI folder are exposed under the synthetic label **All** (`user/-/label/All`), matching how the web UI lists them under **All**.
 - **Reader routes** (after `ClientLogin`, with `Authorization: GoogleLogin auth=…`): include `tag/list` (starred, reading-list, Uncategorized, then user folders), `subscription/list`, `unread-count` (optional query `all=true` to include zero-count rows), `stream/items/ids`, `stream/items/contents`, `edit-tag`, subscription `quickadd` / `edit` / `import`, `rename-tag`, `disable-tag`, and `token` for mutating requests.
+- **Stream order and `ot`:** `stream/items/ids` sorts and applies incremental `ot` (seconds, like Google Reader) using the same effective time as the web UI: `COALESCE(entry.published, entry.inserted_at)`. Item JSON still exposes feed `published`, and `crawlTimeMsec` / `timestampUsec` from first-seen `inserted_at`. Unread-count `newestItemTimestampUsec` per feed uses that same effective time for unread rows.
 
 ## Error representation
 

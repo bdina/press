@@ -23,6 +23,8 @@ import press.backend.config.AppConfig
 import press.backend.db.DataSourceBuilder
 import press.backend.db.SchemaMigrationRunner
 import press.backend.refresh.FeedRefreshScheduler
+
+import java.util.concurrent.TimeUnit
 import scala.io.Source
 
 @RunWith(classOf[JUnitRunner])
@@ -105,7 +107,7 @@ final class FeedRefreshSchedulerSpec
     SchemaMigrationRunner.run(ds)
     given org.apache.pekko.actor.ActorSystem = system
     given scala.concurrent.ExecutionContext = system.dispatcher
-    val route = PressRoutes.build(ds, cfg)
+    val route = PressRoutes.build(ds, cfg, PressRouteTestSupport.blockingDispatcher(using system))
     try
       val feedUrl = server.url("/feed.xml").toString
       Post(
@@ -129,7 +131,7 @@ final class FeedRefreshSchedulerSpec
           .setBody(rssWithSecondItem)
           .addHeader("Content-Type", "application/rss+xml; charset=utf-8")
       )
-      val handle = FeedRefreshScheduler.start(ds, cfg)
+      val handle = FeedRefreshScheduler.start(ds, cfg, PressRouteTestSupport.blockingDispatcher(using system))
       try
         eventually:
           Get(s"/rest/feed/entries?id=$subId&readType=ALL") ~> addCredentials(creds) ~> route ~> check:
@@ -175,7 +177,7 @@ final class FeedRefreshSchedulerSpec
     SchemaMigrationRunner.run(ds)
     given org.apache.pekko.actor.ActorSystem = system
     given scala.concurrent.ExecutionContext = system.dispatcher
-    val route = PressRoutes.build(ds, cfg)
+    val route = PressRoutes.build(ds, cfg, PressRouteTestSupport.blockingDispatcher(using system))
     try
       val feedUrl = server.url("/feed.xml").toString
       Post(
@@ -209,7 +211,7 @@ final class FeedRefreshSchedulerSpec
           .setBody(rssUpgradedModuleContent)
           .addHeader("Content-Type", "application/rss+xml; charset=utf-8")
       )
-      val handle = FeedRefreshScheduler.start(ds, cfg)
+      val handle = FeedRefreshScheduler.start(ds, cfg, PressRouteTestSupport.blockingDispatcher(using system))
       try
         eventually:
           Get(s"/rest/entry/get?id=$eid") ~> addCredentials(creds) ~> route ~> check:
@@ -217,6 +219,66 @@ final class FeedRefreshSchedulerSpec
             val one = responseAs[press.backend.api.dto.Entry]
             one.content.getOrElse("") should include("<p>full article</p>")
             one.content.getOrElse("") should include("""<img src="https://img.example/u.jpg" />""")
+      finally handle.foreach(_.cancel())
+    finally
+      server.shutdown()
+
+  test("overlapping scheduler tick is skipped while prior refresh runs"):
+    FeedRefreshScheduler.overlapSkipCount.set(0)
+    val server = MockWebServer()
+    server.enqueue(
+      MockResponse()
+        .setBody(rssFixture)
+        .setBodyDelay(400, TimeUnit.MILLISECONDS)
+        .addHeader("Content-Type", "application/rss+xml; charset=utf-8")
+    )
+    server.start()
+    val mem = "press_refresh_overlap"
+    val cfg = AppConfig(
+      ConfigFactory
+        .parseString(s"""press {
+        http.host = "127.0.0.1"
+        http.port = 0
+        jdbc.url = "jdbc:h2:mem:$mem;DB_CLOSE_DELAY=-1"
+        jdbc.user = sa
+        jdbc.password = ""
+        allow-registrations = true
+        image-proxy-enabled = false
+        demo-account-enabled = false
+        app-version = "test"
+        refresh {
+          enabled = true
+          tick-interval = 100ms
+          min-interval-per-feed = 50ms
+          per-host-min-interval = 20ms
+          parallelism = 2
+          max-backoff-exponent = 4
+        }
+        }""")
+        .resolve()
+    )
+    val ds = DataSourceBuilder.build(cfg)
+    SchemaMigrationRunner.run(ds)
+    given org.apache.pekko.actor.ActorSystem = system
+    given scala.concurrent.ExecutionContext = system.dispatcher
+    val route = PressRoutes.build(ds, cfg, PressRouteTestSupport.blockingDispatcher(using system))
+    try
+      val feedUrl = server.url("/slow.xml").toString
+      Post(
+        "/rest/user/initialSetup",
+        HttpEntity(ContentTypes.`application/json`, """{"name":"ov","password":"secret12","email":"a@b.c"}""")
+      ) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      val creds = BasicHttpCredentials("ov", "secret12")
+      Post(
+        "/rest/feed/subscribe",
+        HttpEntity(ContentTypes.`application/json`, s"""{"title":"Slow","url":"$feedUrl"}""")
+      ) ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      val handle = FeedRefreshScheduler.start(ds, cfg, PressRouteTestSupport.blockingDispatcher(using system))
+      try
+        Thread.sleep(350)
+        FeedRefreshScheduler.overlapSkipCount.get() should be > 0
       finally handle.foreach(_.cancel())
     finally
       server.shutdown()

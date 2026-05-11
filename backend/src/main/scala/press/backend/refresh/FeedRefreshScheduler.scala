@@ -15,17 +15,22 @@ import javax.sql.DataSource
 import scala.concurrent.Await
 import scala.concurrent.ExecutionContext
 import scala.concurrent.Future
-import scala.concurrent.blocking
 import scala.concurrent.duration.Duration
 import scala.util.Using
+
 import java.net.URI
 import java.time.Instant
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 object FeedRefreshScheduler:
   private val log = LoggerFactory.getLogger(getClass.getName.stripSuffix("$"))
+  private val tickRunning = AtomicBoolean(false)
+  private[press] val overlapSkipCount = AtomicInteger(0)
 
-  def start(ds: DataSource, cfg: AppConfig)(using system: ActorSystem): Option[Cancellable] =
+  def start(ds: DataSource, cfg: AppConfig, blockingEc: ExecutionContext)(using
+      system: ActorSystem
+  ): Option[Cancellable] =
     if !cfg.refresh.enabled then None
     else
       given ExecutionContext = system.dispatcher
@@ -33,7 +38,7 @@ object FeedRefreshScheduler:
       val r = cfg.refresh
       val job =
         system.scheduler.scheduleWithFixedDelay(r.tickInterval, r.tickInterval): () =>
-          runTick(ds, cfg)
+          runTick(ds, cfg, blockingEc)
       Some(job)
 
   private def hostKey(rssUrl: String): String =
@@ -66,7 +71,21 @@ object FeedRefreshScheduler:
     if t.length <= 96 then t
     else t.take(93) + "..."
 
-  private def runTick(ds: DataSource, cfg: AppConfig)(using ExecutionContext, Materializer): Unit =
+  private def runTick(ds: DataSource, cfg: AppConfig, blockingEc: ExecutionContext)(using
+      Materializer
+  ): Unit =
+    if !tickRunning.compareAndSet(false, true) then
+      overlapSkipCount.incrementAndGet()
+      log.debug("feedRefreshTick skipped overlapping tick")
+      return
+    val _: Future[Unit] = Future {
+      try runTickBody(ds, cfg, blockingEc)
+      finally tickRunning.set(false)
+    }(using blockingEc)
+
+  private def runTickBody(ds: DataSource, cfg: AppConfig, blockingEc: ExecutionContext)(using
+      Materializer
+  ): Unit =
     val tickStartNs = System.nanoTime()
     val now = Instant.now()
     val due =
@@ -85,18 +104,19 @@ object FeedRefreshScheduler:
           .groupBy(maxSubstreams = 256, row => hostKey(row.rssUrl))
           .throttle(1, r.perHostMinInterval, 1, ThrottleMode.shaping)
           .mapAsyncUnordered(r.parallelism): row =>
-            Future:
-              blocking:
-                val success = FeedService.refreshSingleFeed(ds, row.id, row.rssUrl)
-                if success then okCount.incrementAndGet()
-                else
-                  failedCount.incrementAndGet()
-                  log.warn(
-                    "scheduledFeedRefresh failed feedId={} hostKey={} rssUrl={}",
-                    java.lang.Long.valueOf(row.id),
-                    hostKey(row.rssUrl),
-                    urlForLog(row.rssUrl)
-                  )
+            (Future:
+              val success = FeedService.refreshSingleFeed(ds, row.id, row.rssUrl, cfg.maxFeedFetchBytes)
+              if success then okCount.incrementAndGet()
+              else
+                failedCount.incrementAndGet()
+                log.warn(
+                  "scheduledFeedRefresh failed feedId={} hostKey={} rssUrl={}",
+                  java.lang.Long.valueOf(row.id),
+                  hostKey(row.rssUrl),
+                  urlForLog(row.rssUrl)
+                )
+              ()
+            )(using blockingEc)
           .mergeSubstreams
           .runWith(Sink.ignore)
       (Await.result(done, Duration.Inf): Unit)

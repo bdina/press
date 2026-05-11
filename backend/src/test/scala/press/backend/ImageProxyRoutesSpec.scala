@@ -42,7 +42,7 @@ final class ImageProxyRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTe
     SchemaMigrationRunner.run(ds)
     given org.apache.pekko.actor.ActorSystem = system
     given scala.concurrent.ExecutionContext = system.dispatcher
-    PressRoutes.build(ds, cfg)
+    PressRoutes.build(ds, cfg, PressRouteTestSupport.blockingDispatcher(using system))
 
   test("proxy returns 403 when disabled"):
     val cfg = AppConfig(
@@ -64,7 +64,7 @@ final class ImageProxyRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTe
     SchemaMigrationRunner.run(ds)
     given org.apache.pekko.actor.ActorSystem = system
     given scala.concurrent.ExecutionContext = system.dispatcher
-    val route = PressRoutes.build(ds, cfg)
+    val route = PressRoutes.build(ds, cfg, PressRouteTestSupport.blockingDispatcher(using system))
     Post(
       "/rest/user/initialSetup",
       HttpEntity(ContentTypes.`application/json`, """{"name":"a","password":"secret12","email":"a@b.c"}""")
@@ -97,4 +97,28 @@ final class ImageProxyRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTe
       Get(s"/rest/server/proxy?u=$u") ~> addCredentials(creds) ~> route ~> check:
         status shouldBe StatusCodes.OK
         response.entity.isKnownEmpty shouldBe false
+    finally server.shutdown()
+
+  test("proxy rejects upstream image larger than max body"):
+    val server = MockWebServer()
+    val oversized = Array.fill[Byte](2_000_001)(0x2a)
+    val buf = Buffer()
+    buf.write(oversized)
+    server.enqueue(
+      MockResponse()
+        .setBody(buf)
+        .addHeader("Content-Type", "image/jpeg")
+    )
+    server.start()
+    try
+      val route = routeProxyEnabled("press_proxy_big")
+      Post(
+        "/rest/user/initialSetup",
+        HttpEntity(ContentTypes.`application/json`, """{"name":"b","password":"secret12","email":"b@b.c"}""")
+      ) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      val creds = BasicHttpCredentials("b", "secret12")
+      val u = server.url("/huge.jpg").toString
+      Get(s"/rest/server/proxy?u=$u") ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.ServiceUnavailable
     finally server.shutdown()

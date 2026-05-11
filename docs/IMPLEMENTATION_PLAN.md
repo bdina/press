@@ -18,7 +18,7 @@ When the host has no JDK on `PATH` (common in CI sandboxes or minimal agents), r
 1. **Wrapper script** (always invoke from the repo root):
 
    ```bash
-   ./scripts/docker-build ./gradlew clean test --warning-mode all
+   ./scripts/docker-build gradle clean test --warning-mode all
    ```
 
    Defaults: `IMAGE=graalvm-dev`, `TAG=latest`, `MEMORY=8gb`. One-shot invocations do not publish `8082` unless
@@ -40,7 +40,7 @@ When the host has no JDK on `PATH` (common in CI sandboxes or minimal agents), r
      -w "/git/${GIT_PROJECT}" \
      --memory="${MEMORY:-8gb}" \
      graalvm-dev:latest \
-     bash -lc './gradlew clean compileScala compileTestScala test --warning-mode all'
+     bash -lc 'gradle clean compileScala compileTestScala test --warning-mode all'
    ```
 
 Use **`-i`** (not `-it`) when passing a non-interactive command so stdin is not a TTY. The image supplies JDK 25,

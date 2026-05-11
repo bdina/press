@@ -1,0 +1,202 @@
+package press.frontend.reader
+
+import org.scalajs.dom
+import scala.scalajs.js.URIUtils
+import scala.util.Try
+import ujson.*
+
+final case class ReaderSettings(
+    dwellSeconds: Int,
+    previewMaxChars: Int,
+    previewIncludeImages: Boolean
+)
+
+object ReaderEntryModel:
+  def stripHtmlToText(raw: String): String =
+    if raw.isEmpty then ""
+    else
+      val el = dom.document.createElement("div")
+      el.innerHTML = raw
+      Option(el.textContent).map(_.trim).getOrElse("")
+
+  def truncateText(raw: String, maxChars: Int): String =
+    if raw.length > maxChars then raw.take(maxChars) + "…"
+    else raw
+
+  def entryIdsFromEntriesJson(entriesJv: Option[Value]): Vector[String] =
+    entriesJv
+      .flatMap(_.obj.get("entries").collect { case a: Arr => a })
+      .map(
+        _.value.toVector.flatMap: ev =>
+          ev.obj.get("id").flatMap:
+            case Str(s) if s.nonEmpty => Some(s)
+            case Num(n) => Some(n.toString)
+            case _ => None
+      )
+      .getOrElse(Vector.empty)
+
+  def hasMoreFromPageSize(pageEntryCount: Int, pageSize: Int): Boolean =
+    pageEntryCount >= pageSize
+
+  def appendEntriesDedupById(existing: Option[Value], incomingPage: Value): Option[Value] =
+    val existingRows =
+      existing
+        .flatMap(_.obj.get("entries").collect { case arr: Arr => arr.value.toVector })
+        .getOrElse(Vector.empty)
+    val incomingRows =
+      incomingPage.obj.get("entries").collect { case arr: Arr => arr.value.toVector }.getOrElse(Vector.empty)
+    val seen = scala.collection.mutable.HashSet.empty[String]
+    val merged =
+      (existingRows ++ incomingRows).flatMap: row =>
+        val id = entryIdString(row)
+        if id.isEmpty || seen.contains(id) then None
+        else
+          seen += id
+          Some(row)
+    val cp = read(write(incomingPage))
+    cp.obj.update("entries", Arr.from(merged))
+    Some(cp)
+
+  def reconcileSelection(
+      selected: Set[String],
+      anchor: Option[String],
+      visibleIds: Vector[String]
+  ): (Set[String], Option[String]) =
+    val visibleSet = visibleIds.toSet
+    val nextSelected = selected.intersect(visibleSet)
+    val nextAnchor = anchor.filter(visibleSet.contains)
+    (nextSelected, nextAnchor)
+
+  def applyRangeSelection(
+      visibleIds: Vector[String],
+      selected: Set[String],
+      anchor: Option[String],
+      clickedId: String,
+      shouldSelect: Boolean
+  ): Set[String] =
+    val clickIdx = visibleIds.indexOf(clickedId)
+    val anchorIdx = anchor.flatMap(id => Option(visibleIds.indexOf(id)).filter(_ >= 0))
+    if clickIdx < 0 || anchorIdx.isEmpty then selected
+    else
+      val from = math.min(clickIdx, anchorIdx.get)
+      val to = math.max(clickIdx, anchorIdx.get)
+      val rangeIds = visibleIds.slice(from, to + 1).toSet
+      if shouldSelect then selected ++ rangeIds
+      else selected -- rangeIds
+
+  def buildMarkMultiplePayload(entryIds: Vector[String], readValue: Boolean): Value =
+    Obj(
+      "requests" -> Arr.from(
+        entryIds.map(id => Obj("id" -> Str(id), "read" -> Bool(readValue)))
+      )
+    )
+
+  def updateEntriesReadState(entriesJv: Option[Value], entryId: String, readValue: Boolean): Option[Value] =
+    entriesJv.map: v =>
+      val cp = read(write(v))
+      cp.obj.get("entries") match
+        case Some(arr: Arr) =>
+          val updated = arr.value.map: ev =>
+            val idMatches = ev.obj.get("id").exists:
+              case Str(s) => s == entryId
+              case Num(n) => n.toString == entryId
+              case _ => false
+            if idMatches then
+              val evCopy = read(write(ev))
+              evCopy.obj.update("read", Bool(readValue))
+              evCopy
+            else ev
+          cp.obj.update("entries", Arr.from(updated))
+          cp
+        case _ => cp
+
+  def entryIdString(entryJson: Value): String =
+    entryJson.obj.get("id") match
+      case Some(Str(s)) => s
+      case Some(Num(n)) => n.toString
+      case _ => ""
+
+  def shouldKeepLocallyVisible(
+      readType: String,
+      focusedId: Option[String],
+      selectedIds: Set[String],
+      entryId: String
+  ): Boolean =
+    readType == "UNREAD" && (focusedId.contains(entryId) || selectedIds.contains(entryId))
+
+  def spliceEntryByPublished(
+      entriesJv: Option[Value],
+      entryRow: Value,
+      order: String
+  ): Option[Value] =
+    entriesJv.flatMap: v =>
+      v.obj.get("entries") match
+        case Some(arr: Arr) =>
+          val rowId = entryIdString(entryRow)
+          val items = arr.value.toVector
+          val existingIds = items.map(entryIdString)
+          if rowId.isEmpty || existingIds.contains(rowId) then Some(v)
+          else
+            val rowPublished = entryRow.obj.get("published").collect { case Num(n) => n.toLong }
+            val insertAt = rowPublished match
+              case None => items.length
+              case Some(p) =>
+                val idx = items.indexWhere: ev =>
+                  ev.obj.get("published").collect { case Num(n) => n.toLong } match
+                    case Some(other) => if order == "ASC" then other > p else other < p
+                    case None => false
+                if idx < 0 then items.length else idx
+            val updated = items.take(insertAt) ++ Vector(entryRow) ++ items.drop(insertAt)
+            val cp = read(write(v))
+            cp.obj.update("entries", Arr.from(updated))
+            Some(cp)
+        case _ => None
+
+  def entryRowById(entriesJv: Option[Value], entryId: String): Option[Value] =
+    entriesJv
+      .flatMap(_.obj.get("entries").collect { case arr: Arr => arr.value })
+      .flatMap(_.find(row => entryIdString(row) == entryId))
+
+  def withReadState(entry: Value, readValue: Boolean): Value =
+    val cp = read(write(entry))
+    cp.obj.update("read", Bool(readValue))
+    cp
+
+  def entriesJsonWithPinnedUnreadRow(
+      entriesJv: Option[Value],
+      detailJv: Option[Value],
+      focusedListingRow: Option[Value],
+      focusedId: Option[String],
+      readType: String,
+      order: String
+  ): Option[Value] =
+    (focusedId, detailJv, readType) match
+      case (Some(fid), _, "UNREAD") =>
+        val pinnedRow =
+          detailJv
+            .filter(detail => entryIdString(detail) == fid)
+            .orElse(focusedListingRow.filter(row => entryIdString(row) == fid))
+        val entryToPin = pinnedRow
+        entriesJv match
+          case Some(jv) =>
+            val ids = entryIdsFromEntriesJson(Some(jv))
+            if ids.contains(fid) then entriesJv
+            else entryToPin.flatMap(row => spliceEntryByPublished(Some(jv), row, order)).orElse(entriesJv)
+          case None => None
+      case _ => entriesJv
+
+  def settingsFrom(v: Value): ReaderSettings =
+    val o = v.obj
+    val dwell = o.get("previewAutoReadDelaySeconds").collect { case Num(n) => n.toInt }.getOrElse(2).max(1)
+    val maxChars = o.get("previewMaxChars").collect { case Num(n) => n.toInt }.getOrElse(2000).max(100)
+    val includeImages = o.get("previewIncludeImages").collect { case Bool(b) => b }.getOrElse(true)
+    ReaderSettings(dwell, maxChars, includeImages)
+
+  def subscriptionFaviconUrl(feedUrl: String): Option[String] =
+    Try:
+      val u = new dom.URL(feedUrl)
+      val host = u.hostname
+      if host.isEmpty then throw new IllegalArgumentException("empty host")
+      val enc = URIUtils.encodeURIComponent(host)
+      s"https://www.google.com/s2/favicons?domain=$enc&sz=32"
+    .toOption.filter(_.nonEmpty)

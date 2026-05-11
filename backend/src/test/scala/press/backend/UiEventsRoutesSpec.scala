@@ -40,7 +40,7 @@ final class UiEventsRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest
     SchemaMigrationRunner.run(ds)
     given org.apache.pekko.actor.ActorSystem = system
     given scala.concurrent.ExecutionContext = system.dispatcher
-    PressRoutes.build(ds, cfg)
+    PressRoutes.build(ds, cfg, PressRouteTestSupport.blockingDispatcher(using system))
 
   test("ui events requires valid token"):
     val route = routeWithDs("press_ui_events_auth")

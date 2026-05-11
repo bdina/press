@@ -2,6 +2,7 @@ package press.backend
 
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okio.Buffer
 import org.junit.runner.RunWith
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
@@ -109,3 +110,19 @@ final class RssHttpFetchSpec extends AnyFunSuite, Matchers:
     RssHttpFetch.fetch("ftp://example.com/feed") shouldBe Left(
       "unsupported URL scheme: 'ftp'; only http and https are allowed"
     )
+
+  test("fetch rejects body larger than maxFeedBytes"):
+    val server = MockWebServer()
+    val buf = Buffer()
+    buf.write(Array.fill[Byte](5000)(0x20))
+    server.enqueue(
+      MockResponse()
+        .setBody(buf)
+        .addHeader("Content-Type", "application/rss+xml; charset=utf-8")
+    )
+    server.start()
+    try
+      RssHttpFetch.fetch(server.url("/big.xml").toString, maxFeedBytes = 100) shouldBe Left(
+        "response too large (max 100 bytes)"
+      )
+    finally server.shutdown()

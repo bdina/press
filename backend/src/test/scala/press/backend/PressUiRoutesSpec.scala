@@ -38,7 +38,7 @@ final class PressUiRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
     SchemaMigrationRunner.run(ds)
     given org.apache.pekko.actor.ActorSystem = system
     given scala.concurrent.ExecutionContext = system.dispatcher
-    PressRoutes.build(ds, cfg)
+    PressRoutes.build(ds, cfg, PressRouteTestSupport.blockingDispatcher(using system))
 
   test("ui shell routes serve index asset and favicon"):
     val route = routeWithDs("press_ui_routes")

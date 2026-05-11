@@ -1,5 +1,6 @@
 package press.backend.feed
 
+import com.typesafe.config.ConfigFactory
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -14,6 +15,11 @@ object RssHttpFetch:
   private val log = LoggerFactory.getLogger(getClass.getName.stripSuffix("$"))
   val MaxRedirects: Int = 5
 
+  private lazy val defaultMaxFeedBytes: Int =
+    val c = ConfigFactory.load()
+    if c.hasPath("press.fetch.max-feed-bytes") then c.getInt("press.fetch.max-feed-bytes")
+    else 5_242_880
+
   private def urlForLog(uri: URI): String =
     val s = uri.toString
     if s.length <= 96 then s
@@ -26,10 +32,10 @@ object RssHttpFetch:
       .followRedirects(HttpClient.Redirect.NEVER)
       .build()
 
-  def fetch(url: String): Either[String, Array[Byte]] =
+  def fetch(url: String, maxFeedBytes: Int = defaultMaxFeedBytes): Either[String, Array[Byte]] =
     parseInitialUri(url.trim) match
       case Left(msg) => Left(msg)
-      case Right(uri) => getFollowingRedirects(uri, MaxRedirects)
+      case Right(uri) => getFollowingRedirects(uri, MaxRedirects, maxFeedBytes)
 
   private def parseInitialUri(trimmed: String): Either[String, URI] =
     if trimmed.isEmpty then Left("invalid URL: empty")
@@ -47,7 +53,7 @@ object RssHttpFetch:
     else if s.isEmpty then Some("unsupported URL scheme: missing scheme; only http and https are allowed")
     else Some(s"unsupported URL scheme: '$s'; only http and https are allowed")
 
-  private def getFollowingRedirects(uri: URI, redirectsRemaining: Int): Either[String, Array[Byte]] =
+  private def getFollowingRedirects(uri: URI, redirectsRemaining: Int, maxFeedBytes: Int): Either[String, Array[Byte]] =
     val req =
       HttpRequest
         .newBuilder(uri)
@@ -56,23 +62,28 @@ object RssHttpFetch:
         .GET()
         .build()
     try
-      val resp = client.send(req, HttpResponse.BodyHandlers.ofByteArray())
+      val resp = client.send(req, HttpResponse.BodyHandlers.ofInputStream())
       val code = resp.statusCode()
-      if isRedirect(code) then followRedirect(resp, redirectsRemaining)
+      if isRedirect(code) then followRedirect(resp, redirectsRemaining, maxFeedBytes)
       else if code >= 200 && code < 300 then
-        if responseAppearsHtml(resp) then
-          log.debug("rssFetch notRss status={} url={}", java.lang.Integer.valueOf(code), urlForLog(uri))
-          Left("response appears to be HTML, not an RSS or Atom feed")
-        else
-          val body = resp.body()
-          log.debug(
-            "rssFetch ok status={} bytes={} url={}",
-            java.lang.Integer.valueOf(code),
-            java.lang.Integer.valueOf(body.length),
-            urlForLog(uri)
-          )
-          Right(body)
+        LimitedBodyReader.readAll(resp.body(), maxFeedBytes) match
+          case Left(msg) =>
+            log.debug("rssFetch tooLarge url={} message={}", urlForLog(uri), msg)
+            Left(msg)
+          case Right(body) =>
+            if responseAppearsHtml(resp, body) then
+              log.debug("rssFetch notRss status={} url={}", java.lang.Integer.valueOf(code), urlForLog(uri))
+              Left("response appears to be HTML, not an RSS or Atom feed")
+            else
+              log.debug(
+                "rssFetch ok status={} bytes={} url={}",
+                java.lang.Integer.valueOf(code),
+                java.lang.Integer.valueOf(body.length),
+                urlForLog(uri)
+              )
+              Right(body)
       else
+        LimitedBodyReader.discard(resp.body())
         log.debug("rssFetch httpError status={} url={}", java.lang.Integer.valueOf(code), urlForLog(uri))
         Left(s"HTTP request failed with status $code")
     catch
@@ -87,7 +98,12 @@ object RssHttpFetch:
   private def isRedirect(code: Int): Boolean =
     code == 301 || code == 302 || code == 303 || code == 307 || code == 308
 
-  private def followRedirect(resp: HttpResponse[Array[Byte]], redirectsRemaining: Int): Either[String, Array[Byte]] =
+  private def followRedirect(
+      resp: HttpResponse[java.io.InputStream],
+      redirectsRemaining: Int,
+      maxFeedBytes: Int
+  ): Either[String, Array[Byte]] =
+    LimitedBodyReader.discard(resp.body())
     if redirectsRemaining <= 0 then Left(s"too many HTTP redirects (limit is $MaxRedirects)")
     else
       val priorUri = resp.uri()
@@ -97,7 +113,7 @@ object RssHttpFetch:
         case Some(rawLoc) =>
           resolveRedirectTarget(priorUri, rawLoc) match
             case Left(msg) => Left(msg)
-            case Right(next) => getFollowingRedirects(next, redirectsRemaining - 1)
+            case Right(next) => getFollowingRedirects(next, redirectsRemaining - 1, maxFeedBytes)
 
   private def resolveRedirectTarget(priorUri: URI, rawLocation: String): Either[String, URI] =
     val loc = rawLocation.trim
@@ -111,11 +127,11 @@ object RssHttpFetch:
       catch case _: IllegalArgumentException =>
         Left("bad redirect target: could not parse Location URL")
 
-  private def responseAppearsHtml(resp: HttpResponse[Array[Byte]]): Boolean =
+  private def responseAppearsHtml(resp: HttpResponse[?], body: Array[Byte]): Boolean =
     val ct =
       resp.headers().firstValue("Content-Type").toScala.map(_.toLowerCase(Locale.ROOT)).getOrElse("")
     if ct.contains("text/html") || ct.contains("application/xhtml+xml") then true
-    else bodySniffLooksLikeHtml(resp.body())
+    else bodySniffLooksLikeHtml(body)
 
   private def bodySniffLooksLikeHtml(body: Array[Byte]): Boolean =
     if body.length == 0 then false

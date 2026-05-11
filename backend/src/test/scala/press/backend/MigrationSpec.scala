@@ -216,3 +216,34 @@ final class MigrationSpec extends AnyFunSuite:
         assert(rs2.next())
         assert(rs2.getLong(1) == 1L)
       finally st2.close()
+
+  test("V009 adds feed_entry and feed_entry_status listing indexes"):
+    val cfg = testConfig("jdbc:h2:mem:press_migration_v9;DB_CLOSE_DELAY=-1")
+    val ds = DataSourceBuilder.build(cfg)
+    SchemaMigrationRunner.run(ds)
+    Using.resource(ds.getConnection): c =>
+      val st = c.createStatement()
+      try
+        val rs = st.executeQuery("SELECT version FROM press_schema_version WHERE version = 9")
+        assert(rs.next())
+        assert(rs.getInt(1) == 9)
+      finally st.close()
+      val st2 = c.createStatement()
+      try
+        val rs2 = st2.executeQuery(
+          """SELECT INDEX_NAME FROM INFORMATION_SCHEMA.INDEXES
+            |WHERE TABLE_SCHEMA = 'PUBLIC' AND UPPER(TABLE_NAME) = 'FEED_ENTRY'
+            |AND UPPER(INDEX_NAME) = 'IDX_FEED_ENTRY_FEED_INSERTED_AT'""".stripMargin
+        )
+        assert(rs2.next())
+      finally st2.close()
+      val st3 = c.createStatement()
+      try
+        val rs3 = st3.executeQuery(
+          """SELECT COUNT(*) FROM INFORMATION_SCHEMA.INDEXES
+            |WHERE TABLE_SCHEMA = 'PUBLIC' AND UPPER(TABLE_NAME) = 'FEED_ENTRY_STATUS'
+            |AND UPPER(INDEX_NAME) IN ('IDX_FES_USER_ENTRY', 'IDX_FES_USER_STARRED')""".stripMargin
+        )
+        assert(rs3.next())
+        assert(rs3.getLong(1) == 2L)
+      finally st3.close()

@@ -298,6 +298,7 @@ object GReaderService:
     val hex = java.lang.Long.toHexString(r.statusId)
     val tagId = s"tag:google.com,2005:reader/item/$hex"
     val pubSec = r.published.getOrElse(r.insertedAt).toInstant.getEpochSecond.toDouble
+    val crawlMs = r.insertedAt.toInstant.toEpochMilli
     val href = r.url.orElse(r.feedLink).getOrElse(r.rssUrl)
     val summary = r.content.getOrElse("")
     val folderVec: Vector[JsValue] = r.categoryLabel match
@@ -309,7 +310,8 @@ object GReaderService:
       "title" -> JsString(r.title.getOrElse("")),
       "author" -> r.author.map(JsString(_)).getOrElse(JsNull),
       "published" -> JsNumber(pubSec),
-      "crawlTimeMsec" -> JsString(System.currentTimeMillis.toString),
+      "crawlTimeMsec" -> JsString(crawlMs.toString),
+      "timestampUsec" -> JsString((crawlMs * 1000L).toString),
       "summary" -> JsObject("content" -> JsString(summary)),
       "alternate" -> JsArray(Vector(JsObject("href" -> JsString(href)))),
       "categories" -> JsArray(catVec),

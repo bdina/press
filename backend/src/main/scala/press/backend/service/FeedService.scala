@@ -21,12 +21,16 @@ import scala.util.Using
 object FeedService:
   private val log = LoggerFactory.getLogger(getClass.getName.stripSuffix("$"))
   private val MaxLimit = 1000
+  private val DefaultMaxFeedBytes = 5_242_880
 
   def fetchInfo(req: FeedInfoRequest): Either[ApiError, FeedInfo] =
+    fetchInfo(req, DefaultMaxFeedBytes)
+
+  def fetchInfo(req: FeedInfoRequest, maxFeedBytes: Int): Either[ApiError, FeedInfo] =
     val url = req.url.trim
     if url.isEmpty then Left(ApiError("url is required", Some("VALIDATION")))
     else
-      RssHttpFetch.fetch(url) match
+      RssHttpFetch.fetch(url, maxFeedBytes) match
         case Left(msg) => Left(ApiError(msg, Some("FETCH_FAILED")))
         case Right(bytes) =>
           RssParser.parse(bytes) match
@@ -35,6 +39,14 @@ object FeedService:
               Right(FeedInfo(url, ftitle.orElse(flink)))
 
   def subscribe(ds: DataSource, auth: AuthUser, body: SubscribeRequest): Either[ApiError, Long] =
+    subscribe(ds, auth, body, DefaultMaxFeedBytes)
+
+  def subscribe(
+      ds: DataSource,
+      auth: AuthUser,
+      body: SubscribeRequest,
+      maxFeedBytes: Int
+  ): Either[ApiError, Long] =
     val title = body.title.trim
     val url = body.url.trim
     if title.isEmpty then Left(ApiError("title is required", Some("VALIDATION")))
@@ -44,7 +56,7 @@ object FeedService:
         case Left(e) => Left(e)
         case Right(catOpt) =>
           val fetched =
-            RssHttpFetch.fetch(url) match
+            RssHttpFetch.fetch(url, maxFeedBytes) match
               case Left(msg) => Left(ApiError(msg, Some("FETCH_FAILED")))
               case Right(bytes) =>
                 val fetchedAt = Instant.now()
@@ -183,7 +195,10 @@ object FeedService:
           Right(RssXmlBuilder.build(sub.title, Some(sub.rssUrl), rows))
 
   def refreshSingleFeed(ds: DataSource, feedId: Long, rssUrl: String): Boolean =
-    RssHttpFetch.fetch(rssUrl) match
+    refreshSingleFeed(ds, feedId, rssUrl, DefaultMaxFeedBytes)
+
+  def refreshSingleFeed(ds: DataSource, feedId: Long, rssUrl: String, maxFeedBytes: Int): Boolean =
+    RssHttpFetch.fetch(rssUrl, maxFeedBytes) match
       case Left(msg) =>
         Using.resource(ds.getConnection): c =>
           JdbcFeedRepository.recordFetchFailure(c, feedId, msg)
@@ -210,18 +225,29 @@ object FeedService:
                   throw e
 
   def refreshAll(ds: DataSource, auth: AuthUser): Either[ApiError, Unit] =
+    refreshAll(ds, auth, DefaultMaxFeedBytes)
+
+  def refreshAll(ds: DataSource, auth: AuthUser, maxFeedBytes: Int): Either[ApiError, Unit] =
     val subs =
       Using.resource(ds.getConnection)(c => JdbcFeedSubscriptionRepository.listByUser(c, auth.userId))
     subs.foreach: sub =>
-      val _ = refreshSingleFeed(ds, sub.feedId, sub.rssUrl)
+      val _ = refreshSingleFeed(ds, sub.feedId, sub.rssUrl, maxFeedBytes)
     Right(())
 
   def refreshOne(ds: DataSource, auth: AuthUser, subscriptionId: Long): Either[ApiError, Unit] =
+    refreshOne(ds, auth, subscriptionId, DefaultMaxFeedBytes)
+
+  def refreshOne(
+      ds: DataSource,
+      auth: AuthUser,
+      subscriptionId: Long,
+      maxFeedBytes: Int
+  ): Either[ApiError, Unit] =
     Using.resource(ds.getConnection): c =>
       JdbcFeedSubscriptionRepository.findByIdForUser(c, auth.userId, subscriptionId) match
         case None => Left(ApiError("subscription not found", Some("NOT_FOUND")))
         case Some(sub) =>
-          val _ = refreshSingleFeed(ds, sub.feedId, sub.rssUrl)
+          val _ = refreshSingleFeed(ds, sub.feedId, sub.rssUrl, maxFeedBytes)
           Right(())
 
   def faviconPng(ds: DataSource, auth: AuthUser, subscriptionId: Long): Either[ApiError, Array[Byte]] =
@@ -266,6 +292,14 @@ object FeedService:
             Right(())
 
   def modify(ds: DataSource, auth: AuthUser, body: FeedModificationRequest): Either[ApiError, Unit] =
+    modify(ds, auth, body, DefaultMaxFeedBytes)
+
+  def modify(
+      ds: DataSource,
+      auth: AuthUser,
+      body: FeedModificationRequest,
+      maxFeedBytes: Int
+  ): Either[ApiError, Unit] =
     parseCategoryUpdate(body.categoryId) match
       case Left(e) => Left(e)
       case Right(catField) =>
@@ -292,7 +326,7 @@ object FeedService:
                     val u = raw.trim
                     if u.isEmpty || u == sub.rssUrl.trim then Right(None)
                     else
-                      RssHttpFetch.fetch(u) match
+                      RssHttpFetch.fetch(u, maxFeedBytes) match
                         case Left(msg) => Left(ApiError(msg, Some("FETCH_FAILED")))
                         case Right(bytes) =>
                           val fetchedAt = Instant.now()

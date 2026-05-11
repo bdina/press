@@ -10,8 +10,12 @@ import press.frontend.ApiClient
 import press.frontend.CategoryTreeParse
 import press.frontend.Session
 import press.frontend.components.IndeterminateRefreshProgress
+import press.frontend.reader.ReaderEntryModel
 import press.frontend.reader.ReaderKeyboard
+import press.frontend.reader.ReaderLayoutModel
 import press.frontend.reader.ReaderNavigation
+import press.frontend.reader.ReaderRealtimeModel
+import press.frontend.reader.ReaderSettings
 import press.frontend.reader.ReaderShortcutAction
 import scala.scalajs.concurrent.JSExecutionContext.Implicits.queue
 import scala.scalajs.js
@@ -25,12 +29,6 @@ final case class ReaderProps(onLogout: Callback, treeReloadIntervalMs: Long)
 
 object ReaderPage:
   given Reusability[ReaderProps] = Reusability.always
-
-  private[pages] final case class ReaderSettings(
-      dwellSeconds: Int,
-      previewMaxChars: Int,
-      previewIncludeImages: Boolean
-  )
 
   private final case class ReaderChrome(
       subscriptionCollapsed: Boolean,
@@ -79,279 +77,16 @@ object ReaderPage:
       case Some(id) =>
         s"/rest/feed/entries?id=$id&readType=$rt&order=$ord&offset=$offset&limit=$limit&includeContent=false$kwPart"
 
-  private[pages] def stripHtmlToText(raw: String): String =
-    if raw.isEmpty then ""
-    else
-      val el = dom.document.createElement("div")
-      el.innerHTML = raw
-      Option(el.textContent).map(_.trim).getOrElse("")
-
-  private[pages] def truncateText(raw: String, maxChars: Int): String =
-    if raw.length > maxChars then raw.take(maxChars) + "…"
-    else raw
-
   private def formatPublished(epochMillis: Option[Long]): String =
     epochMillis
       .flatMap(ms => Try(new js.Date(ms.toDouble).toLocaleString()).toOption)
       .getOrElse("Unknown date")
-
-  private[pages] def entryIdsFromEntriesJson(entriesJv: Option[Value]): Vector[String] =
-    entriesJv
-      .flatMap(_.obj.get("entries").collect { case a: Arr => a })
-      .map(
-        _.value.toVector.flatMap: ev =>
-          ev.obj.get("id").flatMap:
-            case Str(s) if s.nonEmpty => Some(s)
-            case Num(n) => Some(n.toString)
-            case _ => None
-      )
-      .getOrElse(Vector.empty)
-
-  private[pages] def hasMoreFromPageSize(pageEntryCount: Int, pageSize: Int): Boolean =
-    pageEntryCount >= pageSize
-
-  private[pages] def appendEntriesDedupById(existing: Option[Value], incomingPage: Value): Option[Value] =
-    val existingRows =
-      existing
-        .flatMap(_.obj.get("entries").collect { case arr: Arr => arr.value.toVector })
-        .getOrElse(Vector.empty)
-    val incomingRows =
-      incomingPage.obj.get("entries").collect { case arr: Arr => arr.value.toVector }.getOrElse(Vector.empty)
-    val seen = scala.collection.mutable.HashSet.empty[String]
-    val merged =
-      (existingRows ++ incomingRows).flatMap: row =>
-        val id = entryIdString(row)
-        if id.isEmpty || seen.contains(id) then None
-        else
-          seen += id
-          Some(row)
-    val cp = read(write(incomingPage))
-    cp.obj.update("entries", Arr.from(merged))
-    Some(cp)
-
-  private[pages] def reconcileSelection(
-      selected: Set[String],
-      anchor: Option[String],
-      visibleIds: Vector[String]
-  ): (Set[String], Option[String]) =
-    val visibleSet = visibleIds.toSet
-    val nextSelected = selected.intersect(visibleSet)
-    val nextAnchor = anchor.filter(visibleSet.contains)
-    (nextSelected, nextAnchor)
-
-  private[pages] def applyRangeSelection(
-      visibleIds: Vector[String],
-      selected: Set[String],
-      anchor: Option[String],
-      clickedId: String,
-      shouldSelect: Boolean
-  ): Set[String] =
-    val clickIdx = visibleIds.indexOf(clickedId)
-    val anchorIdx = anchor.flatMap(id => Option(visibleIds.indexOf(id)).filter(_ >= 0))
-    if clickIdx < 0 || anchorIdx.isEmpty then selected
-    else
-      val from = math.min(clickIdx, anchorIdx.get)
-      val to = math.max(clickIdx, anchorIdx.get)
-      val rangeIds = visibleIds.slice(from, to + 1).toSet
-      if shouldSelect then selected ++ rangeIds
-      else selected -- rangeIds
-
-  private[pages] def buildMarkMultiplePayload(entryIds: Vector[String], readValue: Boolean): Value =
-    Obj(
-      "requests" -> Arr.from(
-        entryIds.map(id => Obj("id" -> Str(id), "read" -> Bool(readValue)))
-      )
-    )
-
-  private[pages] def updateEntriesReadState(entriesJv: Option[Value], entryId: String, readValue: Boolean): Option[Value] =
-    entriesJv.map: v =>
-      val cp = read(write(v))
-      cp.obj.get("entries") match
-        case Some(arr: Arr) =>
-          val updated = arr.value.map: ev =>
-            val idMatches = ev.obj.get("id").exists:
-              case Str(s) => s == entryId
-              case Num(n) => n.toString == entryId
-              case _ => false
-            if idMatches then
-              val evCopy = read(write(ev))
-              evCopy.obj.update("read", Bool(readValue))
-              evCopy
-            else ev
-          cp.obj.update("entries", Arr.from(updated))
-          cp
-        case _ => cp
-
-  private[pages] def entryIdString(entryJson: Value): String =
-    entryJson.obj.get("id") match
-      case Some(Str(s)) => s
-      case Some(Num(n)) => n.toString
-      case _ => ""
-
-  private[pages] def shouldKeepLocallyVisible(
-      readType: String,
-      focusedId: Option[String],
-      selectedIds: Set[String],
-      entryId: String
-  ): Boolean =
-    readType == "UNREAD" && (focusedId.contains(entryId) || selectedIds.contains(entryId))
-
-  private[pages] def spliceEntryByPublished(
-      entriesJv: Option[Value],
-      entryRow: Value,
-      order: String
-  ): Option[Value] =
-    entriesJv.flatMap: v =>
-      v.obj.get("entries") match
-        case Some(arr: Arr) =>
-          val rowId = entryIdString(entryRow)
-          val items = arr.value.toVector
-          val existingIds = items.map(entryIdString)
-          if rowId.isEmpty || existingIds.contains(rowId) then Some(v)
-          else
-            val rowPublished = entryRow.obj.get("published").collect { case Num(n) => n.toLong }
-            val insertAt = rowPublished match
-              case None => items.length
-              case Some(p) =>
-                val idx = items.indexWhere: ev =>
-                  ev.obj.get("published").collect { case Num(n) => n.toLong } match
-                    case Some(other) => if order == "ASC" then other > p else other < p
-                    case None => false
-                if idx < 0 then items.length else idx
-            val updated = items.take(insertAt) ++ Vector(entryRow) ++ items.drop(insertAt)
-            val cp = read(write(v))
-            cp.obj.update("entries", Arr.from(updated))
-            Some(cp)
-        case _ => None
-
-  private[pages] def entryRowById(entriesJv: Option[Value], entryId: String): Option[Value] =
-    entriesJv
-      .flatMap(_.obj.get("entries").collect { case arr: Arr => arr.value })
-      .flatMap(_.find(row => entryIdString(row) == entryId))
-
-  private[pages] def withReadState(entry: Value, readValue: Boolean): Value =
-    val cp = read(write(entry))
-    cp.obj.update("read", Bool(readValue))
-    cp
-
-  private[pages] def entriesJsonWithPinnedUnreadRow(
-      entriesJv: Option[Value],
-      detailJv: Option[Value],
-      focusedListingRow: Option[Value],
-      focusedId: Option[String],
-      readType: String,
-      order: String
-  ): Option[Value] =
-    (focusedId, detailJv, readType) match
-      case (Some(fid), _, "UNREAD") =>
-        val pinnedRow =
-          detailJv
-            .filter(detail => entryIdString(detail) == fid)
-            .orElse(focusedListingRow.filter(row => entryIdString(row) == fid))
-        val entryToPin = pinnedRow
-        entriesJv match
-          case Some(jv) =>
-            val ids = entryIdsFromEntriesJson(Some(jv))
-            if ids.contains(fid) then entriesJv
-            else entryToPin.flatMap(row => spliceEntryByPublished(Some(jv), row, order)).orElse(entriesJv)
-          case None => None
-      case _ => entriesJv
-
-  private[pages] def settingsFrom(v: Value): ReaderSettings =
-    val o = v.obj
-    val dwell = o.get("previewAutoReadDelaySeconds").collect { case Num(n) => n.toInt }.getOrElse(2).max(1)
-    val maxChars = o.get("previewMaxChars").collect { case Num(n) => n.toInt }.getOrElse(2000).max(100)
-    val includeImages = o.get("previewIncludeImages").collect { case Bool(b) => b }.getOrElse(true)
-    ReaderSettings(dwell, maxChars, includeImages)
-
-  private[pages] def subscriptionFaviconUrl(feedUrl: String): Option[String] =
-    Try:
-      val u = new dom.URL(feedUrl)
-      val host = u.hostname
-      if host.isEmpty then throw new IllegalArgumentException("empty host")
-      val enc = URIUtils.encodeURIComponent(host)
-      s"https://www.google.com/s2/favicons?domain=$enc&sz=32"
-    .toOption.filter(_.nonEmpty)
 
   private def clearDwellTimer(h: Option[Int]): Unit =
     h.foreach(dom.window.clearTimeout)
 
   private val subscriptionPaneStorageKey = "press.reader.subscriptionPanePx"
   private val listingPaneStorageKey = "press.reader.listingPanePx"
-  private val defaultSubscriptionPanePx = 240
-  private val defaultListingPanePx = 460
-  private val minSubscriptionPanePx = 180
-  private val maxSubscriptionPanePx = 1600
-  private val minListingPanePx = 280
-  private val maxListingPanePx = 1600
-  private val minPreviewPanePx = 320
-  private val compactBreakpointPx = 980
-  private val wideBreakpointPx = 1350
-
-  private enum LayoutMode:
-    case Compact
-    case Medium
-    case Wide
-
-  private final case class PaneWidths(subscriptionPx: Int, listingPx: Int)
-
-  private def clamp(value: Int, min: Int, max: Int): Int =
-    math.max(min, math.min(max, value))
-
-  private def layoutModeForWidth(viewportWidth: Int): LayoutMode =
-    if viewportWidth >= wideBreakpointPx then LayoutMode.Wide
-    else if viewportWidth >= compactBreakpointPx then LayoutMode.Medium
-    else LayoutMode.Compact
-
-  private[pages] def layoutModeNameForWidth(viewportWidth: Int): String =
-    layoutModeForWidth(viewportWidth).toString
-
-  private def minPreviewPanePxFor(layoutMode: LayoutMode): Int =
-    layoutMode match
-      case LayoutMode.Wide => minPreviewPanePx
-      case LayoutMode.Medium => 280
-      case LayoutMode.Compact => 0
-
-  private def computePaneWidths(
-      viewportWidth: Int,
-      subscriptionPanePx: Int,
-      listingPanePx: Int,
-      subscriptionCollapsed: Boolean,
-      layoutMode: LayoutMode
-  ): PaneWidths =
-    val compactMode = layoutMode == LayoutMode.Compact
-    val effectiveSubscriptionCollapsed = subscriptionCollapsed || compactMode
-    val subPx =
-      if effectiveSubscriptionCollapsed then 0
-      else
-        val maxSubscriptionFromViewport =
-          math.max(minSubscriptionPanePx, viewportWidth - listingPanePx - minPreviewPanePxFor(layoutMode) - 48)
-        clamp(subscriptionPanePx, minSubscriptionPanePx, maxSubscriptionFromViewport)
-    val listingPx =
-      layoutMode match
-        case LayoutMode.Compact => 0
-        case LayoutMode.Medium =>
-          val available = viewportWidth - subPx - 48
-          val preferredFromViewport = (available * 0.45).toInt
-          val preferred = math.min(listingPanePx, preferredFromViewport)
-          val maxListingFromViewport =
-            math.max(minListingPanePx, viewportWidth - subPx - minPreviewPanePxFor(layoutMode) - 48)
-          clamp(preferred, minListingPanePx, maxListingFromViewport)
-        case LayoutMode.Wide =>
-          val maxListingFromViewport =
-            math.max(minListingPanePx, viewportWidth - subPx - minPreviewPanePxFor(layoutMode) - 48)
-          clamp(listingPanePx, minListingPanePx, maxListingFromViewport)
-    PaneWidths(subPx, listingPx)
-
-  private[pages] def effectivePaneWidthsFor(
-      viewportWidth: Int,
-      subscriptionPanePx: Int,
-      listingPanePx: Int,
-      subscriptionCollapsed: Boolean
-  ): (Int, Int) =
-    val mode = layoutModeForWidth(viewportWidth)
-    val widths = computePaneWidths(viewportWidth, subscriptionPanePx, listingPanePx, subscriptionCollapsed, mode)
-    (widths.subscriptionPx, widths.listingPx)
 
   private def readStoredInt(key: String): Option[Int] =
     Option(dom.window.localStorage)
@@ -405,15 +140,6 @@ object ReaderPage:
       clearReconnect()
       clearDebounce()
 
-  private[pages] def parseUiUpdateSignal(raw: String): Option[(Boolean, Boolean)] =
-    Try(read(raw)).toOption.flatMap:
-      case o: Obj =>
-        val treeChanged = o.obj.get("treeChanged").exists(_.bool)
-        val entriesChanged = o.obj.get("entriesChanged").exists(_.bool)
-        val heartbeat = o.obj.get("heartbeat").exists(_.bool)
-        if heartbeat then None else Some((treeChanged, entriesChanged))
-      case _ => None
-
   private object ReaderPageKeyDispatch:
     @volatile var applyShortcut: ReaderShortcutAction => Unit = _ => ()
 
@@ -432,8 +158,8 @@ object ReaderPage:
       .useState("")
       .useState("")
       .useState(ReaderSettings(3, 2000, true))
-      .useState(defaultSubscriptionPanePx)
-      .useState(defaultListingPanePx)
+      .useState(ReaderLayoutModel.defaultSubscriptionPanePx)
+      .useState(ReaderLayoutModel.defaultListingPanePx)
       .useState(false)
       .useState(false)
       .useState(Option.empty[Value])
@@ -452,7 +178,7 @@ object ReaderPage:
                     case Some(Str(rm)) if rm == "UNREAD" || rm == "ALL" || rm == "READ" =>
                       ctx.hook3.setState.value(rm).runNow()
                     case _ => ()
-                  ctx.hook12.setState.value(settingsFrom(sv)).runNow()
+                  ctx.hook12.setState.value(ReaderEntryModel.settingsFrom(sv)).runNow()
                 case Success(Left(msg)) if ApiClient.isHttpUnauthorized(msg) =>
                   ctx.props.onLogout.runNow()
                 case _ => ()
@@ -468,10 +194,10 @@ object ReaderPage:
       .useEffectOnMountBy { ctx =>
         Callback {
           readStoredInt(subscriptionPaneStorageKey)
-            .map(v => clamp(v, minSubscriptionPanePx, maxSubscriptionPanePx))
+            .map(v => ReaderLayoutModel.clamp(v, ReaderLayoutModel.minSubscriptionPaneWidth, ReaderLayoutModel.maxSubscriptionPaneWidth))
             .foreach(v => ctx.hook13.setState.value(v).runNow())
           readStoredInt(listingPaneStorageKey)
-            .map(v => clamp(v, minListingPanePx, maxListingPanePx))
+            .map(v => ReaderLayoutModel.clamp(v, ReaderLayoutModel.minListingPaneWidth, ReaderLayoutModel.maxListingPaneWidth))
             .foreach(v => ctx.hook14.setState.value(v).runNow())
           Option(dom.window.localStorage).foreach: ls =>
             val collapsed =
@@ -561,7 +287,7 @@ object ReaderPage:
                 () =>
                   if dom.document.visibilityState == "visible" then runSync()
                 ,
-                220.0
+                ReaderRealtimeModel.sseEventDebounceMs
               )
             ReaderRealtimeSync.eventDebounceHandle = Some(h)
           def connectSse(): Unit =
@@ -573,27 +299,27 @@ object ReaderPage:
                     ApiClient.openUiEvents(
                       token,
                       onMessage = raw =>
-                        parseUiUpdateSignal(raw).foreach: (treeChanged, entriesChanged) =>
+                        ReaderRealtimeModel.parseUiUpdateSignal(raw).foreach: (treeChanged, entriesChanged) =>
                           if treeChanged || entriesChanged then runSyncDebounced(),
                       onError = () =>
                         ReaderRealtimeSync.closeEventSource()
                         ReaderRealtimeSync.clearReconnect()
-                        val rh = dom.window.setTimeout(() => connectSse(), 1200.0)
+                        val rh = dom.window.setTimeout(() => connectSse(), ReaderRealtimeModel.sseReconnectAfterOpenMs)
                         ReaderRealtimeSync.reconnectHandle = Some(rh)
                     ) match
                       case Left(_) =>
                         ReaderRealtimeSync.clearReconnect()
-                        val rh = dom.window.setTimeout(() => connectSse(), 1200.0)
+                        val rh = dom.window.setTimeout(() => connectSse(), ReaderRealtimeModel.sseReconnectAfterOpenMs)
                         ReaderRealtimeSync.reconnectHandle = Some(rh)
                       case Right(handle) =>
                         ReaderRealtimeSync.closeHandle = Some(handle)
                   case Success(Left(_)) =>
                     ReaderRealtimeSync.clearReconnect()
-                    val rh = dom.window.setTimeout(() => connectSse(), 1500.0)
+                    val rh = dom.window.setTimeout(() => connectSse(), ReaderRealtimeModel.sseReconnectAfterTokenMs)
                     ReaderRealtimeSync.reconnectHandle = Some(rh)
                   case Failure(_) =>
                     ReaderRealtimeSync.clearReconnect()
-                    val rh = dom.window.setTimeout(() => connectSse(), 1500.0)
+                    val rh = dom.window.setTimeout(() => connectSse(), ReaderRealtimeModel.sseReconnectAfterTokenMs)
                     ReaderRealtimeSync.reconnectHandle = Some(rh)
           val visHandler: js.Function1[dom.Event, Unit] =
             (_: dom.Event) =>
@@ -637,9 +363,9 @@ object ReaderPage:
                 ApiClient.getJson(path, Some(c)).onComplete:
                   case Success(Right(v)) =>
                     ctx.hook4.setState(Some(v)).runNow()
-                    val pageEntryCount = entryIdsFromEntriesJson(Some(v)).size
+                    val pageEntryCount = ReaderEntryModel.entryIdsFromEntriesJson(Some(v)).size
                     ctx.hook18.setState.value(pageEntryCount).runNow()
-                    ReaderPageSync.hasMoreEntries = hasMoreFromPageSize(pageEntryCount, entriesPageSize)
+                    ReaderPageSync.hasMoreEntries = ReaderEntryModel.hasMoreFromPageSize(pageEntryCount, entriesPageSize)
                     ReaderPageSync.loadMoreInFlight = false
                   case Success(Left(msg)) =>
                     if ApiClient.isHttpUnauthorized(msg) then ctx.props.onLogout.runNow()
@@ -677,7 +403,7 @@ object ReaderPage:
                                     val mark = Obj("id" -> Str(eid), "read" -> true)
                                     ApiClient.postJson("/rest/entry/mark", mark, Some(c2)).onComplete:
                                       case Success(Right(_)) =>
-                                        val keepLocal = shouldKeepLocallyVisible(
+                                        val keepLocal = ReaderEntryModel.shouldKeepLocallyVisible(
                                           ReaderPageSync.readType,
                                           ctx.hook6.value.focusedEntry,
                                           ctx.hook6.value.selectedIds,
@@ -685,10 +411,10 @@ object ReaderPage:
                                         )
                                         ReaderPageSync.focusedListingRow =
                                           ReaderPageSync.focusedListingRow
-                                            .filter(row => entryIdString(row) == eid)
-                                            .map(row => withReadState(row, readValue = true))
+                                            .filter(row => ReaderEntryModel.entryIdString(row) == eid)
+                                            .map(row => ReaderEntryModel.withReadState(row, readValue = true))
                                         if keepLocal then
-                                          updateEntriesReadState(ctx.hook4.value, eid, readValue = true).foreach(next =>
+                                          ReaderEntryModel.updateEntriesReadState(ctx.hook4.value, eid, readValue = true).foreach(next =>
                                             ctx.hook4.setState.value(Some(next)).runNow()
                                           )
                                         else
@@ -728,7 +454,7 @@ object ReaderPage:
         }
       }
       .useEffectWithDepsBy { ctx =>
-        val merged = entriesJsonWithPinnedUnreadRow(
+        val merged = ReaderEntryModel.entriesJsonWithPinnedUnreadRow(
           ctx.hook4.value,
           ctx.hook7.value,
           ReaderPageSync.focusedListingRow,
@@ -736,10 +462,10 @@ object ReaderPage:
           ctx.hook3.value,
           ctx.hook9.value
         )
-        entryIdsFromEntriesJson(merged).mkString("\u001f")
+        ReaderEntryModel.entryIdsFromEntriesJson(merged).mkString("\u001f")
       } { ctx => _ =>
         Callback {
-          val merged = entriesJsonWithPinnedUnreadRow(
+          val merged = ReaderEntryModel.entriesJsonWithPinnedUnreadRow(
             ctx.hook4.value,
             ctx.hook7.value,
             ReaderPageSync.focusedListingRow,
@@ -747,14 +473,14 @@ object ReaderPage:
             ctx.hook3.value,
             ctx.hook9.value
           )
-          val visibleIds = entryIdsFromEntriesJson(merged)
+          val visibleIds = ReaderEntryModel.entryIdsFromEntriesJson(merged)
           val focused = ctx.hook6.value.focusedEntry
           val readTy = ctx.hook3.value
           if readTy == "UNREAD" && focused.exists(f => !visibleIds.contains(f)) then
             ()
           else
             val (nextSelected, nextAnchor) =
-              reconcileSelection(ctx.hook6.value.selectedIds, ctx.hook6.value.rangeAnchor, visibleIds)
+              ReaderEntryModel.reconcileSelection(ctx.hook6.value.selectedIds, ctx.hook6.value.rangeAnchor, visibleIds)
             val nextFocused = focused.filter(visibleIds.contains)
             val nextState = EntrySelection(nextFocused, nextSelected, nextAnchor)
             if nextFocused.isEmpty then ReaderPageSync.focusedListingRow = None
@@ -774,7 +500,7 @@ object ReaderPage:
         val selEntry = ctx.hook6.value.focusedEntry
         val entryJv = ctx.hook7.value
         val entriesForListing =
-          entriesJsonWithPinnedUnreadRow(
+          ReaderEntryModel.entriesJsonWithPinnedUnreadRow(
             entriesJv,
             entryJv,
             ReaderPageSync.focusedListingRow,
@@ -810,18 +536,16 @@ object ReaderPage:
         val feedRefreshInProgress = ctx.hook15.value
         val refreshAllInProgress = ctx.hook16.value
         val viewportWidth = chrome.viewportWidth
-        val layoutMode = layoutModeForWidth(viewportWidth)
-        val effectiveCollapsed = subscriptionCollapsed || layoutMode == LayoutMode.Compact
-        val paneWidths = computePaneWidths(
-          viewportWidth,
-          subscriptionPanePx,
-          listingPanePx,
-          subscriptionCollapsed,
-          layoutMode
-        )
-        val effectiveSubscriptionPanePx = paneWidths.subscriptionPx
-        val effectiveListingPanePx = paneWidths.listingPx
-        val showListingResizer = layoutMode == LayoutMode.Wide
+        val layoutMode = ReaderLayoutModel.layoutModeForWidth(viewportWidth)
+        val effectiveCollapsed = subscriptionCollapsed || layoutMode == ReaderLayoutModel.LayoutMode.Compact
+        val (effectiveSubscriptionPanePx, effectiveListingPanePx) =
+          ReaderLayoutModel.effectivePaneWidthsFor(
+            viewportWidth,
+            subscriptionPanePx,
+            listingPanePx,
+            subscriptionCollapsed
+          )
+        val showListingResizer = layoutMode == ReaderLayoutModel.LayoutMode.Wide
         def setSel(f: Option[Long]): Callback = ctx.hook2.setState.value(f)
         def setRead(t: String): Callback =
           ctx.hook3.setState.value(t) >> Callback {
@@ -876,8 +600,8 @@ object ReaderPage:
                 ApiClient.getJson(path, Some(c)).onComplete:
                   case Success(Right(v)) =>
                     ctx.hook4.setState(Some(v)).runNow()
-                    val pageEntryCount = entryIdsFromEntriesJson(Some(v)).size
-                    ReaderPageSync.hasMoreEntries = hasMoreFromPageSize(pageEntryCount, entriesPageSize)
+                    val pageEntryCount = ReaderEntryModel.entryIdsFromEntriesJson(Some(v)).size
+                    ReaderPageSync.hasMoreEntries = ReaderEntryModel.hasMoreFromPageSize(pageEntryCount, entriesPageSize)
                   case Success(Left(msg)) =>
                     if ApiClient.isHttpUnauthorized(msg) then props.onLogout.runNow()
                     else ctx.hook5.setState(Some(msg)).runNow()
@@ -895,11 +619,11 @@ object ReaderPage:
                   val path = entriesPath(selFeed, readType, order, currentOffset, entriesPageSize, ctx.hook19.value.trim)
                   ApiClient.getJson(path, Some(c)).onComplete:
                     case Success(Right(v)) =>
-                      val fetchedCount = entryIdsFromEntriesJson(Some(v)).size
-                      val merged = appendEntriesDedupById(ctx.hook4.value, v)
+                      val fetchedCount = ReaderEntryModel.entryIdsFromEntriesJson(Some(v)).size
+                      val merged = ReaderEntryModel.appendEntriesDedupById(ctx.hook4.value, v)
                       ctx.hook4.setState(merged).runNow()
                       ctx.hook18.setState.value(currentOffset + fetchedCount).runNow()
-                      ReaderPageSync.hasMoreEntries = hasMoreFromPageSize(fetchedCount, entriesPageSize)
+                      ReaderPageSync.hasMoreEntries = ReaderEntryModel.hasMoreFromPageSize(fetchedCount, entriesPageSize)
                       ReaderPageSync.loadMoreInFlight = false
                     case Success(Left(msg)) =>
                       ReaderPageSync.loadMoreInFlight = false
@@ -908,7 +632,7 @@ object ReaderPage:
                     case Failure(_) =>
                       ReaderPageSync.loadMoreInFlight = false
             }
-        val visibleEntryIds = entryIdsFromEntriesJson(entriesForListing)
+        val visibleEntryIds = ReaderEntryModel.entryIdsFromEntriesJson(entriesForListing)
         def toggleRowSelection(id: String, shiftKey: Boolean, focusAfterToggle: Boolean, focusedRow: Option[Value]): Callback =
           Callback {
             val current = ctx.hook6.value
@@ -918,7 +642,7 @@ object ReaderPage:
             val shouldSelect = !currentlySelected
             val nextSelected =
               if shiftKey then
-                applyRangeSelection(visibleEntryIds, currentSelected, currentAnchor, id, shouldSelect)
+                ReaderEntryModel.applyRangeSelection(visibleEntryIds, currentSelected, currentAnchor, id, shouldSelect)
               else if shouldSelect then currentSelected + id
               else currentSelected - id
             val nextAnchor = if shiftKey then currentAnchor else Some(id)
@@ -935,7 +659,7 @@ object ReaderPage:
                 case None => ()
                 case Some(c) =>
                   val orderedIds = visibleEntryIds.filter(selectedEntryIds.contains)
-                  val payload = buildMarkMultiplePayload(orderedIds, readValue)
+                  val payload = ReaderEntryModel.buildMarkMultiplePayload(orderedIds, readValue)
                   ApiClient.postJson("/rest/entry/markMultiple", payload, Some(c)).onComplete:
                     case Success(Right(_)) =>
                       refreshEntries.runNow()
@@ -1056,12 +780,12 @@ object ReaderPage:
             case ReaderShortcutAction.NextEntry =>
               val ids = ReaderNavigation.entryIdsFromEntriesJson(entriesForListing.getOrElse(Obj()))
               ReaderNavigation.nextEntryId(ids, selEntry).foreach: id =>
-                ReaderPageSync.focusedListingRow = entryRowById(entriesForListing, id).map(v => read(write(v)))
+                ReaderPageSync.focusedListingRow = ReaderEntryModel.entryRowById(entriesForListing, id).map(v => read(write(v)))
                 setSelEntry(Some(id)).runNow()
             case ReaderShortcutAction.PrevEntry =>
               val ids = ReaderNavigation.entryIdsFromEntriesJson(entriesForListing.getOrElse(Obj()))
               ReaderNavigation.prevEntryId(ids, selEntry).foreach: id =>
-                ReaderPageSync.focusedListingRow = entryRowById(entriesForListing, id).map(v => read(write(v)))
+                ReaderPageSync.focusedListingRow = ReaderEntryModel.entryRowById(entriesForListing, id).map(v => read(write(v)))
                 setSelEntry(Some(id)).runNow()
             case ReaderShortcutAction.ToggleRead =>
               (selEntry, entryJv) match
@@ -1074,7 +798,7 @@ object ReaderPage:
             case ReaderShortcutAction.OpenOriginal =>
               entryJv.foreach: jv =>
                 jv.obj.get("url").collect { case Str(u) if u.nonEmpty => u }.foreach: u =>
-                  openArticleUrl(u, entryIdString(jv)).runNow()
+                  openArticleUrl(u, ReaderEntryModel.entryIdString(jv)).runNow()
             case ReaderShortcutAction.MarkAllRead =>
               markAllReadShortcut.runNow()
             case ReaderShortcutAction.ToggleSubscriptionSidebar =>
@@ -1156,16 +880,16 @@ object ReaderPage:
           Callback {
             val startWidth = effectiveSubscriptionPanePx
             val maxWidth =
-              clamp(
-                viewportWidth - effectiveListingPanePx - minPreviewPanePxFor(layoutMode) - 48,
-                minSubscriptionPanePx,
-                maxSubscriptionPanePx
+              ReaderLayoutModel.clamp(
+                viewportWidth - effectiveListingPanePx - ReaderLayoutModel.minPreviewWidthFor(layoutMode) - 48,
+                ReaderLayoutModel.minSubscriptionPaneWidth,
+                ReaderLayoutModel.maxSubscriptionPaneWidth
               )
             val moveHandler: js.Function1[dom.MouseEvent, Unit] =
               (me: dom.MouseEvent) =>
                 val next = startWidth + (me.clientX - startX).toInt
                 ctx.hook13.setState
-                  .value(clamp(next, minSubscriptionPanePx, maxWidth))
+                  .value(ReaderLayoutModel.clamp(next, ReaderLayoutModel.minSubscriptionPaneWidth, maxWidth))
                   .runNow()
             var upHandler: js.Function1[dom.MouseEvent, Unit] = null
             upHandler = (_: dom.MouseEvent) =>
@@ -1178,13 +902,13 @@ object ReaderPage:
           Callback {
             val startWidth = effectiveListingPanePx
             val rightLimitFromViewport =
-              viewportWidth - effectiveSubscriptionPanePx - minPreviewPanePxFor(layoutMode) - 48
-            val maxListingWidth = clamp(rightLimitFromViewport, minListingPanePx, maxListingPanePx)
+              viewportWidth - effectiveSubscriptionPanePx - ReaderLayoutModel.minPreviewWidthFor(layoutMode) - 48
+            val maxListingWidth = ReaderLayoutModel.clamp(rightLimitFromViewport, ReaderLayoutModel.minListingPaneWidth, ReaderLayoutModel.maxListingPaneWidth)
             val moveHandler: js.Function1[dom.MouseEvent, Unit] =
               (me: dom.MouseEvent) =>
                 val next = startWidth + (me.clientX - startX).toInt
                 ctx.hook14.setState
-                  .value(clamp(next, minListingPanePx, maxListingWidth))
+                  .value(ReaderLayoutModel.clamp(next, ReaderLayoutModel.minListingPaneWidth, maxListingWidth))
                   .runNow()
             var upHandler: js.Function1[dom.MouseEvent, Unit] = null
             upHandler = (_: dom.MouseEvent) =>
@@ -1245,7 +969,7 @@ object ReaderPage:
               ^.overflow := "hidden",
               ^.whiteSpace := "nowrap",
               ^.textOverflow := "ellipsis",
-              subscriptionFaviconUrl(fr.feedUrl).fold[TagMod](EmptyVdom): icon =>
+              ReaderEntryModel.subscriptionFaviconUrl(fr.feedUrl).fold[TagMod](EmptyVdom): icon =>
                 <.img(
                   ^.src := icon,
                   ^.width := "14px",
@@ -1428,7 +1152,7 @@ object ReaderPage:
           <.main(
             ^.flexGrow := "1",
             ^.display := "flex",
-            ^.flexDirection := (if layoutMode == LayoutMode.Compact then "column" else "row"),
+            ^.flexDirection := (if layoutMode == ReaderLayoutModel.LayoutMode.Compact then "column" else "row"),
             ^.minWidth := "0",
             ^.minHeight := "0",
             ^.overflow := "hidden",
@@ -1442,15 +1166,15 @@ object ReaderPage:
               )
             else EmptyVdom,
             <.div(
-              ^.width := (if layoutMode == LayoutMode.Compact then "100%" else s"${effectiveListingPanePx}px"),
-              ^.flexShrink := (if layoutMode == LayoutMode.Compact then "1" else "0"),
+              ^.width := (if layoutMode == ReaderLayoutModel.LayoutMode.Compact then "100%" else s"${effectiveListingPanePx}px"),
+              ^.flexShrink := (if layoutMode == ReaderLayoutModel.LayoutMode.Compact then "1" else "0"),
               ^.display := "flex",
               ^.flexDirection := "column",
               ^.minWidth := "0",
               ^.minHeight := "0",
-              ^.height := (if layoutMode == LayoutMode.Compact then "45%" else "auto"),
+              ^.height := (if layoutMode == ReaderLayoutModel.LayoutMode.Compact then "45%" else "auto"),
               ^.borderRight := "1px solid #e0e0e0",
-              ^.borderBottom := (if layoutMode == LayoutMode.Compact then "1px solid #e0e0e0" else "none"),
+              ^.borderBottom := (if layoutMode == ReaderLayoutModel.LayoutMode.Compact then "1px solid #e0e0e0" else "none"),
               ^.paddingRight := "0.75rem",
               err.fold[TagMod](EmptyVdom)(m => <.p(^.color := "crimson", m)),
               <.div(
@@ -1492,7 +1216,7 @@ object ReaderPage:
                   ^.`type` := "text",
                   ^.placeholder := "Search posts (server)",
                   ^.flex := "1 1 12rem",
-                  ^.minWidth := (if layoutMode == LayoutMode.Wide then "12rem" else "9rem"),
+                  ^.minWidth := (if layoutMode == ReaderLayoutModel.LayoutMode.Wide then "12rem" else "9rem"),
                   ^.value := ctx.hook11.value,
                   ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
                     ctx.hook11.setState.value(e.target.value)
@@ -1648,7 +1372,7 @@ object ReaderPage:
               ^.flex := "1",
               ^.minWidth := "0",
               ^.minHeight := "0",
-              ^.height := (if layoutMode == LayoutMode.Compact then "55%" else "auto"),
+              ^.height := (if layoutMode == ReaderLayoutModel.LayoutMode.Compact then "55%" else "auto"),
               ^.paddingLeft := "0.75rem",
               ^.overflowY := "auto",
               entryJv.fold[TagMod](
@@ -1659,18 +1383,18 @@ object ReaderPage:
                 val url = o.get("url").collect { case Str(s) => s }
                 val content = o.get("content").collect { case Str(s) => s }.getOrElse("")
                 val maxChars = if fullArticle then 10_000_000 else settings.previewMaxChars
-                val previewTextOnly = truncateText(stripHtmlToText(content), maxChars)
-                val previewHtml = truncateText(content, maxChars)
+                val previewTextOnly = ReaderEntryModel.truncateText(ReaderEntryModel.stripHtmlToText(content), maxChars)
+                val previewHtml = ReaderEntryModel.truncateText(content, maxChars)
                 val selectedRead = o.get("read").exists(_.bool)
                 val starred = o.get("starred").exists(_.bool)
-                val eid = entryIdString(dj)
+                val eid = ReaderEntryModel.entryIdString(dj)
                 <.div(
                   <.h2(^.fontSize := "1.15rem", ^.marginTop := "0", title),
                   <.div(
                     ^.display := "flex",
                     ^.alignItems := "center",
                     ^.columnGap := "0.35rem",
-                    ^.flexWrap := (if layoutMode == LayoutMode.Wide then "nowrap" else "wrap"),
+                    ^.flexWrap := (if layoutMode == ReaderLayoutModel.LayoutMode.Wide then "nowrap" else "wrap"),
                     <.button(^.marginRight := "0.35rem", ^.onClick --> markSelected(true), "Mark read"),
                     <.button(^.marginRight := "0.35rem", ^.onClick --> markSelected(false), "Mark unread"),
                     <.button(

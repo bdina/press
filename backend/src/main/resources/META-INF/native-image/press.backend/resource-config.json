@@ -72,6 +72,9 @@
             "glob": "db/migration/V008__tree_root_label.sql"
         },
         {
+            "glob": "db/migration/V009__entry_listing_indexes.sql"
+        },
+        {
             "glob": "feed/rss.xml"
         },
         {

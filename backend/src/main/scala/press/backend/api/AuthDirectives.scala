@@ -6,39 +6,37 @@ import org.apache.pekko.http.scaladsl.server.AuthenticationFailedRejection.Crede
 import org.apache.pekko.http.scaladsl.server.AuthenticationFailedRejection.CredentialsRejected
 import org.apache.pekko.http.scaladsl.server.Directive1
 import org.apache.pekko.http.scaladsl.server.Directives.*
-import org.apache.pekko.http.scaladsl.server.directives.BasicDirectives.extractExecutionContext
 import org.apache.pekko.http.scaladsl.server.directives.FutureDirectives.onSuccess
 import org.apache.pekko.http.scaladsl.server.directives.HeaderDirectives.optionalHeaderValueByName
 import press.backend.repository.jdbc.JdbcUserRepository
 import press.backend.security.Passwords
 import javax.sql.DataSource
 import org.slf4j.LoggerFactory
-import scala.concurrent.Future
-import scala.concurrent.blocking
+import scala.concurrent.ExecutionContext
 import scala.util.Using
 
 object AuthDirectives:
   private val log = LoggerFactory.getLogger(getClass.getName.stripSuffix("$"))
 
-  def authenticatePress(ds: DataSource): Directive1[AuthUser] =
-    (extractExecutionContext & optionalHeaderValueByName("X-Press-Api-Key")).tflatMap {
-      case (ec, Some(raw)) =>
+  def authenticatePress(ds: DataSource, blockingEc: ExecutionContext): Directive1[AuthUser] =
+    optionalHeaderValueByName("X-Press-Api-Key").flatMap:
+      case Some(raw) =>
         val k = raw.trim
         if k.isEmpty then
           log.warn("authFailure reason={}", "empty_api_key")
           reject(AuthenticationFailedRejection(CredentialsRejected, HttpChallenges.basic("press")))
         else
-          onSuccess(Future(blocking(apiKeyAuth(ds, k)))(using ec)).flatMap:
+          onSuccess(RouteBlocking.run(apiKeyAuth(ds, k))(using blockingEc)).flatMap:
             case Some(u) =>
               log.info("authSuccess userId={} method={}", java.lang.Long.valueOf(u.userId), "api_key")
               provide(u)
             case None =>
               log.warn("authFailure reason={}", "invalid_api_key")
               reject(AuthenticationFailedRejection(CredentialsRejected, HttpChallenges.basic("press")))
-      case (ec, None) =>
+      case None =>
         extractCredentials.flatMap:
           case Some(BasicHttpCredentials(username, password)) =>
-            onSuccess(Future(blocking(basicAuth(ds, username, password)))(using ec)).flatMap:
+            onSuccess(RouteBlocking.run(basicAuth(ds, username, password))(using blockingEc)).flatMap:
               case Some(u) =>
                 log.info("authSuccess userId={} method={}", java.lang.Long.valueOf(u.userId), "basic")
                 provide(u)
@@ -48,7 +46,6 @@ object AuthDirectives:
           case _ =>
             log.warn("authFailure reason={}", "missing_credentials")
             reject(AuthenticationFailedRejection(CredentialsMissing, HttpChallenges.basic("press")))
-    }
 
   private def apiKeyAuth(ds: DataSource, key: String): Option[AuthUser] =
     Using.resource(ds.getConnection): c =>
