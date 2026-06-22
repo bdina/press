@@ -10,3 +10,11 @@ services:
   press-jvm:
     volumes:
       - ${PRESS_DATA_DIR:-./.press-data}:/app/data
+
+  press-native:
+    volumes:
+      - ${PRESS_DATA_DIR:-./.press-data}:/app/data
+
+  press-native-static:
+    volumes:
+      - ${PRESS_DATA_DIR:-./.press-data}:/app/data

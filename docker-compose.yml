@@ -23,6 +23,7 @@ services:
       - "8082:8082"
     volumes:
       - press-data:/app/data
+    mem_limit: 512m
 
   press-native-static:
     profiles:
@@ -37,6 +38,7 @@ services:
       - "8082:8082"
     volumes:
       - press-data:/app/data
+    mem_limit: 512m
 
 volumes:
   press-data:
