@@ -13,7 +13,8 @@ final case class LoggedInNavProps(
   goSubscriptions: Callback,
   goSettings: Callback,
   goAdminUsers: Callback,
-  onLogout: Callback
+  onLogout: Callback,
+  postSearch: Option[(String, String => Callback)]
 )
 
 object LoggedInNav:
@@ -33,22 +34,33 @@ object LoggedInNav:
         )
       <.div(
         ^.display := "flex",
-        ^.justifyContent := "space-between",
         ^.alignItems := "center",
-        ^.columnGap := "0.5rem",
-        ^.flexWrap := "wrap",
+        ^.columnGap := "0.45rem",
+        ^.flexWrap := "nowrap",
         ^.padding := "0.35rem 0.5rem",
         ^.borderBottom := "1px solid #ddd",
-        <.div(
-          ^.display := "flex",
-          ^.alignItems := "center",
-          ^.columnGap := "0.45rem",
-          ^.flexWrap := "wrap",
-          ^.minWidth := "0",
-          btn("Reader", p.active == View.Reader, p.goReader),
-          btn("Subscriptions", p.active == View.Subscriptions, p.goSubscriptions),
-          btn("Settings", p.active == View.Settings, p.goSettings),
-          if p.showAdminLink then btn("Users", p.active == View.AdminUsers, p.goAdminUsers) else EmptyVdom
-        ),
-        <.button(^.flexShrink := "0", ^.onClick --> p.onLogout, "Logout")
+        ^.minWidth := "0",
+        btn("Reader", p.active == View.Reader, p.goReader),
+        btn("Subscriptions", p.active == View.Subscriptions, p.goSubscriptions),
+        btn("Settings", p.active == View.Settings, p.goSettings),
+        if p.showAdminLink then btn("Users", p.active == View.AdminUsers, p.goAdminUsers) else EmptyVdom,
+        p.postSearch.fold[VdomNode](EmptyVdom):
+          case (value, onChange) =>
+            <.input(
+              ^.`type` := "text",
+              ^.placeholder := "Search posts (server)",
+              ^.flex := "1 1 auto",
+              ^.minWidth := "8rem",
+              ^.value := value,
+              ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                onChange(e.target.value)
+              )
+            )
+        ,
+        <.button(
+          ^.flexShrink := "0",
+          ^.marginLeft := "auto",
+          ^.onClick --> p.onLogout,
+          "Logout"
+        )
       )

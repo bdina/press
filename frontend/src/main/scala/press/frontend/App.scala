@@ -31,6 +31,7 @@ object AppRoot:
       .withHooks[Unit]
       .useState(Router.current())
       .useState(Option.empty[Value])
+      .useState("")
       .useEffectOnMountBy { ctx =>
         Callback {
           ApiClient.getJson("/rest/server/get", None).onComplete:
@@ -86,6 +87,7 @@ object AppRoot:
       .render: ctx =>
         val view = ctx.hook1.value
         val server = ctx.hook2.value
+        val postKeywords = ctx.hook3.value
         val needSetup = server.flatMap(_.obj.get("initialSetupRequired")).exists(_.bool)
         val sessionPresent = Session.load().isDefined
         val effectiveView =
@@ -103,6 +105,7 @@ object AppRoot:
         def goAdminUsers: Callback =
           ctx.hook1.setState(View.AdminUsers) >> Callback(Router.navigate(View.AdminUsers))
         def onLogout: Callback = Callback(Session.clear()) >> goLogin
+        def setPostKeywords(v: String): Callback = ctx.hook3.setState.value(v)
         def afterPasswordChangeOk: Callback =
           Session.load() match
             case None => goLogin
@@ -130,7 +133,10 @@ object AppRoot:
               goSubscriptions = goSubscriptions,
               goSettings = goSettings,
               goAdminUsers = goAdminUsers,
-              onLogout = onLogout
+              onLogout = onLogout,
+              postSearch =
+                if active == View.Reader then Some((postKeywords, setPostKeywords))
+                else None
             )
           )
         <.div(
@@ -170,7 +176,11 @@ object AppRoot:
                       ^.flex := "1",
                       ^.minHeight := "0",
                       ReaderPage.component(
-                        ReaderProps(onLogout = onLogout, treeReloadIntervalMs = treeReloadMs)
+                        ReaderProps(
+                          onLogout = onLogout,
+                          treeReloadIntervalMs = treeReloadMs,
+                          keywords = postKeywords
+                        )
                       )
                     )
                   )
