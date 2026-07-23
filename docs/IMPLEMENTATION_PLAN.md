@@ -65,10 +65,10 @@ install Java or relying on a personal `~/bin/docker-build` copy; document any ne
 
 | Artifact | Version |
 |----------|---------|
-| Scala 3 (`scala3-library_3`) | 3.8.3 |
-| Pekko Core (`pekko-actor-typed_3`, `pekko-stream_3`) | 1.5.0 |
+| Scala 3 (`scala3-library_3`) | 3.8.4 |
+| Pekko Core (`pekko-actor-typed_3`, `pekko-stream_3`) | 1.6.0 |
 | Pekko HTTP (`pekko-http_3`, `pekko-http-spray-json_3`, testkits) | 1.3.0 |
-| ScalaTest (`scalatest_3`) | 3.2.19 |
+| ScalaTest (`scalatest_3`) | 3.2.20 |
 | SLF4J simple | 2.0.17 |
 | H2 (JDBC) | pick current stable 2.x |
 | HikariCP | pick current stable 5.x |

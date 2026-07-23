@@ -3,7 +3,7 @@
 ARG GRAAL_TAG=25
 ARG PRESS_NATIVE_STATIC_MUSL=false
 
-FROM node:20-bookworm-slim AS nodetools
+FROM node:24-bookworm-slim AS nodetools
 
 FROM ghcr.io/graalvm/jdk-community:${GRAAL_TAG} AS build-jvm
 RUN microdnf install -y libatomic \
