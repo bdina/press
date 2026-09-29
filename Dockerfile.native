@@ -45,8 +45,8 @@ ENV TOOLCHAIN_DIR="/opt/musl-${MUSL_VERSION}/x86_64-linux-musl-native"
 ENV GRADLE_HOME="/opt/gradle-${GRADLE_VERSION}"
 ENV JAVA_HOME="/opt/graalvm-community-jdk-${JAVA_VERSION}"
 ENV GRAALVM_HOME="/opt/graalvm-community-jdk-${JAVA_VERSION}"
-ENV PATH="${TOOLCHAIN_DIR}/bin:${JAVA_HOME}/bin:${GRADLE_HOME}/bin:/usr/local/bin:${PATH}"
-ENV CC="${TOOLCHAIN_DIR}/bin/gcc"
+ENV PATH="${JAVA_HOME}/bin:${GRADLE_HOME}/bin:/usr/local/bin:${PATH}:${TOOLCHAIN_DIR}/bin"
+RUN ln -sf "${TOOLCHAIN_DIR}/lib/ld-musl-x86_64.so.1" /lib/ld-musl-x86_64.so.1
 ENV NPM_CONFIG_UPDATE_NOTIFIER=false
 ENV JAVA_TOOL_OPTIONS="--sun-misc-unsafe-memory-access=allow --enable-native-access=ALL-UNNAMED"
 
@@ -54,7 +54,7 @@ WORKDIR ${GRAALVM_WORKDIR}
 
 COPY . ${GRAALVM_WORKDIR}
 RUN if [ "${PRESS_NATIVE_STATIC_MUSL}" = "true" ]; then \
-      ${GRADLE_HOME}/bin/gradle -q --no-daemon :backend:shadowJar :backend:nativeImage -Ppress.native.staticMusl=true; \
+      CC="${TOOLCHAIN_DIR}/bin/gcc" ${GRADLE_HOME}/bin/gradle -q --no-daemon :backend:shadowJar :backend:nativeImage -Ppress.native.staticMusl=true; \
     else \
       ${GRADLE_HOME}/bin/gradle -q --no-daemon :backend:shadowJar :backend:nativeImage; \
     fi
@@ -76,14 +76,14 @@ RUN useradd -u 10001 -s /usr/sbin/nologin press
 ENV APP_HOME=/app
 ENV LD_LIBRARY_PATH=/app
 WORKDIR ${APP_HOME}
-VOLUME ${APP_HOME}/data
-
 COPY --from=build /artifacts/ ${APP_HOME}/
 COPY scripts/native-start /usr/local/bin/native-start
-RUN chown -R press:press ${APP_HOME} \
+RUN mkdir -p ${APP_HOME}/data \
+ && chown -R press:press ${APP_HOME} \
  && chmod +x ${APP_HOME}/press /usr/local/bin/native-start
 
 USER press
+VOLUME ${APP_HOME}/data
 EXPOSE 8082
 HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
   CMD curl -fsS http://127.0.0.1:8082/rest/server/get >/dev/null || exit 1

@@ -50,8 +50,8 @@ ENV TOOLCHAIN_DIR="/opt/musl-${MUSL_VERSION}/x86_64-linux-musl-native"
 ENV GRADLE_HOME="/opt/gradle-${GRADLE_VERSION}"
 ENV JAVA_HOME="/opt/graalvm-community-jdk-${JAVA_VERSION}"
 ENV GRAALVM_HOME="/opt/graalvm-community-jdk-${JAVA_VERSION}"
-ENV PATH="${TOOLCHAIN_DIR}/bin:${JAVA_HOME}/bin:${GRADLE_HOME}/bin:/usr/local/bin:${PATH}"
-ENV CC="${TOOLCHAIN_DIR}/bin/gcc"
+ENV PATH="${JAVA_HOME}/bin:${GRADLE_HOME}/bin:/usr/local/bin:${PATH}:${TOOLCHAIN_DIR}/bin"
+RUN ln -sf "${TOOLCHAIN_DIR}/lib/ld-musl-x86_64.so.1" /lib/ld-musl-x86_64.so.1
 ENV NPM_CONFIG_UPDATE_NOTIFIER=false
 ENV JAVA_TOOL_OPTIONS="--sun-misc-unsafe-memory-access=allow --enable-native-access=ALL-UNNAMED"
 
@@ -91,7 +91,7 @@ ARG PRESS_NATIVE_STATIC_MUSL
 ENV GRADLE_OPTS="-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx8g"
 RUN chmod +x gradlew \
  && if [ "${PRESS_NATIVE_STATIC_MUSL}" = "true" ]; then \
-      ./gradlew :backend:shadowJar :backend:nativeImage -Ppress.native.staticMusl=true --no-daemon --warning-mode all; \
+      CC="${TOOLCHAIN_DIR}/bin/gcc" ./gradlew :backend:shadowJar :backend:nativeImage -Ppress.native.staticMusl=true --no-daemon --warning-mode all; \
     else \
       ./gradlew :backend:shadowJar :backend:nativeImage --no-daemon --warning-mode all; \
     fi
