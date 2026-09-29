@@ -9,7 +9,7 @@ target. Design references: [CommaFeed](https://github.com/Athou/commafeed),
 
 1. [ARCHITECTURE.md](ARCHITECTURE.md) — components, boundaries, streams, and auth.
 2. [DATA_MODEL.md](DATA_MODEL.md) — entities, tables, indexes, repository seams for CrispDb later.
-3. [db/V001__init.sql](db/V001__init.sql) — canonical H2 DDL (copy into backend resources when scaffolding).
+3. [db/](db/) — canonical versioned H2 DDL migrations (V001 through V009, mirrored with backend migration resources).
 4. [MIGRATIONS.md](MIGRATIONS.md) — how schema versions are applied on startup.
 5. [API_CONTRACT.md](API_CONTRACT.md) — REST catalog and behavioral notes vs CommaFeed.
 6. [openapi/press-api.yaml](openapi/press-api.yaml) — **source of truth** for request/response shapes (OpenAPI 3.1).

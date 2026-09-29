@@ -2,20 +2,34 @@
 
 ## Principles
 
-- **Ordered, idempotent** schema setup on application startup (CommaFeed uses Liquibase; PRESS uses a small custom runner
-  or Flyway-style scripts—pick one in implementation and record here).
-- **Version table** `press_schema_version(version INT PRIMARY KEY)` stores a single row or one row per applied script;
-  simplest: single row `current_version`.
-- All DDL lives under `backend/src/main/resources/db/migration/` as `V001__init.sql`, `V002__....sql`, etc.
-- **`docs/db/` mirror**: the same `V00N__*.sql` filenames are kept under [docs/db/](db/) (V001 through V008 as of this
+- **Ordered, idempotent** schema setup on application startup implemented via `SchemaMigrationRunner` using versioned SQL scripts.
+- **Version table** `press_schema_version(version INT PRIMARY KEY)` records each successfully applied migration version.
+- All DDL lives under `backend/src/main/resources/db/migration/` as `V001__init.sql`, `V002__subscription_filter.sql`, etc.
+- **`docs/db/` mirror**: the same `V00N__*.sql` filenames are kept under [docs/db/](db/) (V001 through V009 as of this
   writing) so documentation and code stay aligned; update both places when adding a migration.
 
 ## Startup sequence
 
 1. Open JDBC connection; create `press_schema_version` if missing.
-2. Read `current_version` (default 0).
-3. Apply all scripts where `script_id > current_version` in order inside a transaction each.
-4. Update version row.
+2. Read applied migration versions from `press_schema_version`.
+3. Check and apply unapplied scripts in sequence inside a single transaction:
+   - Run DDL script via `org.h2.tools.RunScript`.
+   - Record applied version in `press_schema_version`.
+4. Commit transaction upon success, or roll back and log error on failure.
+
+## Migration catalog
+
+| Version | Migration Script | Description & Schema Changes |
+|---------|------------------|------------------------------|
+| 1 | `V001__init.sql` | Initial schema setup: `press_schema_version`, `press_user`, `user_role`, `user_settings`, `feed_category`, `feed`, `feed_subscription`, `feed_entry`, `feed_entry_content`, `feed_entry_status`, and `feed_entry_tag`. |
+| 2 | `V002__subscription_filter.sql` | Adds `filter VARCHAR(1024)` column to `feed_subscription` for user-defined per-subscription entry keyword filtering. |
+| 3 | `V003__user_settings_preview_options.sql` | Adds entry preview preferences to `user_settings`: `preview_auto_read_delay_seconds` (default 3), `preview_max_chars` (default 2000), and `preview_include_images` (default true). |
+| 4 | `V004_press_user_profile_expiry.sql` | Adds user profile and auth management columns to `press_user`: `full_name VARCHAR(512)` and `password_change_required BOOLEAN NOT NULL DEFAULT FALSE`. |
+| 5 | `V005__reader_api_password.sql` | Adds dedicated Google Reader API credentials to `press_user`: `reader_api_password_hash VARBINARY(1024)` and `reader_api_salt VARBINARY(256)`. |
+| 6 | `V006__preview_auto_read_default.sql` | Updates default value of `user_settings.preview_auto_read_delay_seconds` from 3 to 2 seconds. |
+| 7 | `V007__greader_session.sql` | Creates `greader_session` table (`auth_key`, `user_id`, `created_at`, `action_token`) and index `idx_greader_session_user` for Google Reader API session authentication. |
+| 8 | `V008__tree_root_label.sql` | Adds `tree_root_label VARCHAR(512)` column to `user_settings` to allow customizing the label of the synthetic root category. |
+| 9 | `V009__entry_listing_indexes.sql` | Adds performance indexes: `idx_feed_entry_feed_inserted_at` on `feed_entry(feed_id, inserted_at)`, `idx_fes_user_entry` on `feed_entry_status(user_id, entry_id)`, and `idx_fes_user_starred` on `feed_entry_status(user_id, starred)`. |
 
 ## H2 specifics
 
@@ -47,3 +61,4 @@ When moving to CrispDb CDB:
 - Freeze JDBC migration chain at version **N**.
 - Introduce `cdb` repository package implementing the same traits.
 - Run one-off **export/import** or dual-write phase (out of MVP scope); document in a future ADR.
+
