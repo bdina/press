@@ -88,6 +88,7 @@ object UserProfileService:
                   JdbcUserRepository.setReaderApiPassword(c, auth.userId, h, s)
                   generatedPlain = Some(plain)
                 c.commit()
+                press.backend.cache.PressCache.current.invalidateUserAuth(auth.userId)
                 Right(ProfileSaveResponse(generatedPlain))
         catch
           case e: Exception =>
@@ -105,5 +106,7 @@ object UserProfileService:
             case _ =>
               if JdbcUserRepository.isAdmin(c, auth.userId) && JdbcUserRepository.countAdminUsers(c) <= 1 then
                 Left(ApiError("cannot delete the last admin", Some("FORBIDDEN")))
-              else if JdbcUserRepository.deletePressUser(c, auth.userId) then Right(())
+              else if JdbcUserRepository.deletePressUser(c, auth.userId) then
+                press.backend.cache.PressCache.current.invalidateUser(auth.userId)
+                Right(())
               else Left(ApiError("user not found", Some("NOT_FOUND")))

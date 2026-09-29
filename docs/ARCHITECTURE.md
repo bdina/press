@@ -82,6 +82,14 @@ press {
   image-proxy-enabled = false
   demo-account-enabled = false
   # demo-account-name = "demo"   # optional; blocks self-delete for that user when demo mode is on
+  cache {
+    entry-content-max = 2000
+    entry-guid-max = 10000
+    user-settings-max = 500
+    category-tree-max = 500
+    auth-cache-max = 500
+    auth-cache-ttl = 5m
+  }
 }
 # Override examples:
 # -Dpress.http.port=9090
@@ -186,6 +194,28 @@ path("rest" / "feed" / "subscribe"):
       entity(as[SubscribeRequest]): req =>
         complete(subscriptionService.subscribe(userId, req).map(id => HttpEntity(`application/json`, id.toString)))
 ```
+
+## In-memory caching architecture
+
+To optimize read latencies and bypass expensive operations (such as repeated PBKDF2 hashing or recursive category tree aggregation), Press provides a native-image-friendly in-memory caching subsystem in `press.backend.cache`.
+
+### Design principles
+
+- **Zero-reflection & Native-Image Compatible**: Built on top of `java.util.LinkedHashMap` with `accessOrder = true` inside a thread-safe wrapper (`LruCache[K, V]`). Avoids heavy caching frameworks (e.g., Caffeine) that require runtime bytecode generation or reflection.
+- **Configurable capacities & TTL**: All cache sizes and time-to-live expiration are tuned via `press.cache` in `application.conf`.
+- **Targeted invalidation**: Mutations in services immediately invalidate corresponding cache entries or matching subsets via predicate (`invalidateIf`).
+
+### Cached tiers
+
+#### 1. Immutable Data (Never Changes)
+- **`entryContent`**: Caches parsed article content and title keyed by `entryId: Long`. Once an entry is written, its body and title are static.
+- **`entryGuid`**: Caches `(feedId: Long, guid: String) -> entryId: Long` lookups. High-frequency feed refresh polling checks existing GUIDs against this cache to avoid duplicate inserts.
+
+#### 2. Slow-Moving Data (Rarely Changes)
+- **`userSettings`**: Caches decoded `UserSettings` keyed by `userId: Long`. Read on almost every UI page load; invalidated immediately when the user saves preferences in `UserSettingsService`.
+- **`categoryTree`**: Caches `CategoryTree` structures keyed by `userId: Long`. Invalidated on any category creation, rename, move, deletion, collapse toggle, or subscription feed assignment.
+- **`userAuthBasic`**: Caches authenticated `AuthUser` tuples keyed by `(username, rawPassword)` with a bounded 5-minute TTL. Shields the server from repeated 310,000-iteration PBKDF2 computations on high-frequency API polling while invalidating immediately upon password changes, profile edits, or user deletions.
+- **`userAuthApiKey`**: Caches `AuthUser` keyed by API key string; invalidated on user edits, API key regeneration, or account deletion.
 
 ## Concurrency and transactions
 

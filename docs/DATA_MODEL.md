@@ -214,6 +214,48 @@ Domain repository boundaries are decoupled from the persistence engine:
 
 Implementations live in `backend/src/main/scala/press/backend/repository/jdbc` and `press.backend.greader`. Swapping to CrispDb replaces these repository classes and the migration bootloader without impacting the service or routing layers.
 
+## Data volatility and change frequency profiles
+
+To guide caching strategies, indexing, and future storage engine optimization (e.g. CrispDb), stored state is classified into three volatility tiers (implemented via the in-memory LRU cache documented in [ARCHITECTURE.md](ARCHITECTURE.md#in-memory-caching-architecture)):
+
+### 1. Data that never changes (write-once / immutable)
+
+Once written, these entities or attributes are effectively static:
+
+| Table / Entity | Attributes | Characteristics |
+|----------------|------------|-----------------|
+| `press_schema_version` | `version` | Monotonically recorded on migration; never altered. |
+| `feed_entry` | `id`, `feed_id`, `guid`, `inserted_at` | Immutable entry identity and ingestion timestamp. |
+| `feed_entry_content` | `entry_id` | Foreign key relationship anchor. Content body is generally static post-ingestion (rare exception: teaser upgraded to full content on subsequent fetch). |
+| `press_user` | `id`, `name`, `created` | System user ID, unique login username, and account creation timestamp. |
+
+### 2. Data that rarely changes (slow-moving / configuration & structure)
+
+Updated only on user administrative action, settings reconfiguration, or feed structural reorganization:
+
+| Table / Entity | Attributes | Update Triggers |
+|----------------|------------|-----------------|
+| `press_user` | `email`, `full_name`, `password_hash`, `salt`, `reader_api_password_hash`, `reader_api_salt`, `api_key`, `disabled` | Profile changes, password resets, API key regeneration, account activation toggles. |
+| `user_role` | `(user_id, role)` | Admin role grants or revocations. |
+| `user_settings` | All settings (`reading_mode`, `reading_order`, `show_read`, `preview_*`, `custom_css`, `custom_js`, `tree_root_label`, etc.) | User saves updated preferences via settings UI. |
+| `feed_category` | `name`, `parent_id`, `position` | User adds, renames, reorders, or moves folders in the tree. |
+| `feed` | `rss_url`, `link`, `title` | Feed metadata established upon subscribe or site link updates. |
+| `feed_subscription` | `category_id`, `title`, `position`, `filter` | User customizes feed title, organizes into categories, or sets keyword filter. |
+
+### 3. Data that frequently changes (high-churn / operational & interaction state)
+
+High-throughput read/write paths, active polling cycles, and user reading workflows:
+
+| Table / Entity | Attributes | Volatility & Rationale |
+|----------------|------------|------------------------|
+| `feed_entry_status` | `is_read`, `starred`, `(user_id, subscription_id, entry_id, inserted_at)` | **Highest write throughput**: flipped continuously as user scrolls, marks entries read, or marks all read. New rows batch-inserted on every incoming feed refresh. |
+| `feed_entry_tag` | `tag` | Added, modified, or removed dynamically as users tag/untag articles. |
+| `feed` | `last_refresh`, `message`, `error_count` | Polled periodically by `FeedRefreshScheduler`; timestamps and error diagnostics updated on every fetch tick. |
+| `feed_subscription` | `last_force_refresh` | Updated whenever a user clicks force refresh on a subscription. |
+| `press_user` | `last_login`, `last_force_refresh`, `password_change_required` | Session login tracking, global feed refresh throttling, and password reset challenge flags. |
+| `greader_session` | `auth_key`, `created_at`, `action_token` | Ephemeral Google Reader client sessions; continuously created and purged by TTL checks. |
+| `feed_category` | `collapsed` | UI toggle state flipped as users expand or collapse folders in the sidebar. |
+
 ## Listing queries (requirements)
 
 - **Feed entries**: filter by subscription, `is_read` / `readType` in API, optional keyword search on title/content, sort by
@@ -225,4 +267,5 @@ Implementations live in `backend/src/main/scala/press/backend/repository/jdbc` a
 
 Optional: H2 fulltext or LIKE-based search; document choice in migration notes. MVP uses **SQL LIKE** per keyword token
 (CommaFeed-style behavior approximation).
+
 

@@ -64,6 +64,7 @@ object PressRoutes:
       Materializer
   ): Route =
     import JsonFormats.given
+    press.backend.cache.PressCache.init(cfg.cache)
     def rb[A](body: => A) = RouteBlocking.run(body)(using blockingEc)
     val greaderSessions = GReaderSessionStore.create(ds)
     val authRejectionHandler =

@@ -87,6 +87,7 @@ object FeedService:
                       val subId =
                         JdbcFeedSubscriptionRepository.insert(c, auth.userId, feedId, catOpt, title, pos)
                       c.commit()
+                      press.backend.cache.PressCache.current.invalidateCategoryTree(auth.userId)
                       UiUpdateNotifier.publishTreeAndEntries(auth.userId, "feed.subscribe")
                       Right(subId)
                 catch
@@ -97,6 +98,7 @@ object FeedService:
   def unsubscribe(ds: DataSource, auth: AuthUser, subscriptionId: Long): Either[ApiError, Unit] =
     Using.resource(ds.getConnection): c =>
       if JdbcFeedSubscriptionRepository.delete(c, auth.userId, subscriptionId) then
+        press.backend.cache.PressCache.current.invalidateCategoryTree(auth.userId)
         UiUpdateNotifier.publishTreeAndEntries(auth.userId, "feed.unsubscribe")
         Right(())
       else Left(ApiError("subscription not found", Some("NOT_FOUND")))
@@ -385,6 +387,7 @@ object FeedService:
                                 Left(e)
                               case Right(()) =>
                                 c.commit()
+                                press.backend.cache.PressCache.current.invalidateCategoryTree(auth.userId)
                                 if urlOp.isDefined then
                                   UiUpdateNotifier.publishTreeAndEntries(auth.userId, "feed.modify")
                                 else UiUpdateNotifier.publishTree(auth.userId, "feed.modify")

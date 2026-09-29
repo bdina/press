@@ -14,8 +14,13 @@ object UserSettingsService:
   private val MaxPreviewMaxChars = 100000
 
   def get(ds: DataSource, auth: AuthUser): Settings =
-    Using.resource(ds.getConnection): c =>
-      JdbcUserSettingsRepository.load(c, auth.userId).getOrElse(Settings.defaultStored)
+    press.backend.cache.PressCache.current.userSettings.get(auth.userId) match
+      case Some(s) => s
+      case None =>
+        val s = Using.resource(ds.getConnection): c =>
+          JdbcUserSettingsRepository.load(c, auth.userId).getOrElse(Settings.defaultStored)
+        press.backend.cache.PressCache.current.userSettings.put(auth.userId, s)
+        s
 
   def save(ds: DataSource, auth: AuthUser, body: Settings): Either[ApiError, Unit] =
     if body.previewAutoReadDelaySeconds < MinPreviewAutoReadDelaySeconds ||
@@ -42,4 +47,6 @@ object UserSettingsService:
         Left(ApiError("user settings not found", Some("SETTINGS")))
       else
         JdbcUserSettingsRepository.save(c, body, auth.userId)
+        press.backend.cache.PressCache.current.invalidateUserSettings(auth.userId)
+        press.backend.cache.PressCache.current.invalidateCategoryTree(auth.userId)
         Right(())

@@ -95,3 +95,13 @@ final class DataModelDocSpec extends AnyFunSuite, Matchers:
     for i <- 1 to 9 do
       val prefix = f"V$i%03d"
       assert(content.contains(prefix), s"MIGRATIONS.md should catalog migration $prefix")
+
+  test("DATA_MODEL.md documents data volatility and change frequency profiles"):
+    val dataModelPath = resolveUnderRepo("docs", "DATA_MODEL.md")
+    val content = Files.readString(dataModelPath, StandardCharsets.UTF_8).toLowerCase
+
+    assert(content.contains("data volatility and change frequency profiles"))
+    assert(content.contains("data that never changes"))
+    assert(content.contains("data that rarely changes"))
+    assert(content.contains("data that frequently changes"))
+

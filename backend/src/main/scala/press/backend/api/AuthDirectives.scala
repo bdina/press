@@ -48,27 +48,39 @@ object AuthDirectives:
             reject(AuthenticationFailedRejection(CredentialsMissing, HttpChallenges.basic("press")))
 
   private def apiKeyAuth(ds: DataSource, key: String): Option[AuthUser] =
-    Using.resource(ds.getConnection): c =>
-      JdbcUserRepository.findByApiKey(c, key).filter(!_.disabled).map: row =>
-        AuthUser(
-          row.id,
-          row.name,
-          JdbcUserRepository.isAdmin(c, row.id),
-          row.passwordChangeRequired
-        )
+    press.backend.cache.PressCache.current.userAuthApiKey.get(key) match
+      case Some(u) => Some(u)
+      case None =>
+        val resolved = Using.resource(ds.getConnection): c =>
+          JdbcUserRepository.findByApiKey(c, key).filter(!_.disabled).map: row =>
+            AuthUser(
+              row.id,
+              row.name,
+              JdbcUserRepository.isAdmin(c, row.id),
+              row.passwordChangeRequired
+            )
+        resolved.foreach(u => press.backend.cache.PressCache.current.userAuthApiKey.put(key, u))
+        resolved
 
   private def basicAuth(ds: DataSource, username: String, password: String): Option[AuthUser] =
-    if username.trim.isEmpty then None
+    val uTrim = username.trim
+    if uTrim.isEmpty then None
     else
-      Using.resource(ds.getConnection): c =>
-        JdbcUserRepository.findByName(c, username).filter(!_.disabled).flatMap: row =>
-          if Passwords.verify(password, row.passwordHash, row.salt) then
-            Some(
-              AuthUser(
-                row.id,
-                row.name,
-                JdbcUserRepository.isAdmin(c, row.id),
-                row.passwordChangeRequired
-              )
-            )
-          else None
+      val cacheKey = (uTrim, password)
+      press.backend.cache.PressCache.current.userAuthBasic.get(cacheKey) match
+        case Some(u) => Some(u)
+        case None =>
+          val resolved = Using.resource(ds.getConnection): c =>
+            JdbcUserRepository.findByName(c, uTrim).filter(!_.disabled).flatMap: row =>
+              if Passwords.verify(password, row.passwordHash, row.salt) then
+                Some(
+                  AuthUser(
+                    row.id,
+                    row.name,
+                    JdbcUserRepository.isAdmin(c, row.id),
+                    row.passwordChangeRequired
+                  )
+                )
+              else None
+          resolved.foreach(u => press.backend.cache.PressCache.current.userAuthBasic.put(cacheKey, u))
+          resolved

@@ -42,6 +42,45 @@ object RefreshConfig:
         if c.hasPath("max-backoff-exponent") then c.getInt("max-backoff-exponent") else 8
     )
 
+final class CacheConfig(
+  val enabled: Boolean,
+  val entryContentMax: Int,
+  val entryGuidMax: Int,
+  val userSettingsMax: Int,
+  val categoryTreeMax: Int,
+  val authCacheMax: Int,
+  val authCacheTtl: FiniteDuration
+)
+
+object CacheConfig:
+  private def finiteMs(c: Config, path: String, defaultMs: Long): FiniteDuration =
+    val ms =
+      if c.hasPath(path) then c.getDuration(path).toMillis
+      else defaultMs
+    FiniteDuration(ms, TimeUnit.MILLISECONDS)
+
+  val disabled: CacheConfig =
+    new CacheConfig(
+      enabled = false,
+      entryContentMax = 0,
+      entryGuidMax = 0,
+      userSettingsMax = 0,
+      categoryTreeMax = 0,
+      authCacheMax = 0,
+      authCacheTtl = FiniteDuration(0, TimeUnit.MILLISECONDS)
+    )
+
+  def fromSubConfig(c: Config): CacheConfig =
+    new CacheConfig(
+      enabled = if c.hasPath("enabled") then c.getBoolean("enabled") else true,
+      entryContentMax = if c.hasPath("entry-content-max") then c.getInt("entry-content-max") else 5000,
+      entryGuidMax = if c.hasPath("entry-guid-max") then c.getInt("entry-guid-max") else 20000,
+      userSettingsMax = if c.hasPath("user-settings-max") then c.getInt("user-settings-max") else 1000,
+      categoryTreeMax = if c.hasPath("category-tree-max") then c.getInt("category-tree-max") else 1000,
+      authCacheMax = if c.hasPath("auth-cache-max") then c.getInt("auth-cache-max") else 1000,
+      authCacheTtl = finiteMs(c, "auth-cache-ttl", 300000L)
+    )
+
 final class AppConfig(val raw: Config):
   def this() = this(com.typesafe.config.ConfigFactory.load())
 
@@ -69,6 +108,10 @@ final class AppConfig(val raw: Config):
     if raw.hasPath("press.refresh") then RefreshConfig.fromSubConfig(raw.getConfig("press.refresh"))
     else RefreshConfig.disabled
 
+  val cache: CacheConfig =
+    if raw.hasPath("press.cache") then CacheConfig.fromSubConfig(raw.getConfig("press.cache"))
+    else CacheConfig.fromSubConfig(com.typesafe.config.ConfigFactory.empty())
+
   val treeReloadIntervalMs: Long =
     if raw.hasPath("press.ui.tree-reload-interval-ms") then raw.getLong("press.ui.tree-reload-interval-ms")
     else 60000L
@@ -81,3 +124,4 @@ final class AppConfig(val raw: Config):
     if raw.hasPath("press.logging.request.log-client-errors") then
       raw.getBoolean("press.logging.request.log-client-errors")
     else false
+

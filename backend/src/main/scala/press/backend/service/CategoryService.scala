@@ -18,17 +18,27 @@ object CategoryService:
   private val MaxLimit = 1000
 
   private def resolvedTreeRootLabel(c: Connection, userId: Long): String =
-    JdbcUserSettingsRepository
-      .load(c, userId)
-      .flatMap(_.treeRootLabel)
-      .map(_.trim)
-      .filter(_.nonEmpty)
-      .getOrElse("Press")
+    press.backend.cache.PressCache.current.userSettings.get(userId) match
+      case Some(s) =>
+        s.treeRootLabel.map(_.trim).filter(_.nonEmpty).getOrElse("Press")
+      case None =>
+        val sOpt = JdbcUserSettingsRepository.load(c, userId)
+        sOpt.foreach(s => press.backend.cache.PressCache.current.userSettings.put(userId, s))
+        sOpt
+          .flatMap(_.treeRootLabel)
+          .map(_.trim)
+          .filter(_.nonEmpty)
+          .getOrElse("Press")
 
   def getTree(ds: DataSource, auth: AuthUser): Category =
     Using.resource(ds.getConnection): c =>
       val rootLabel = resolvedTreeRootLabel(c, auth.userId)
-      val cats = JdbcFeedCategoryRepository.listByUser(c, auth.userId)
+      val cats = press.backend.cache.PressCache.current.categoryTree.get(auth.userId) match
+        case Some(cs) => cs
+        case None =>
+          val cs = JdbcFeedCategoryRepository.listByUser(c, auth.userId)
+          press.backend.cache.PressCache.current.categoryTree.put(auth.userId, cs)
+          cs
       val subs = JdbcFeedSubscriptionRepository.listByUser(c, auth.userId)
       val unread = JdbcFeedSubscriptionRepository.unreadCountBySubscription(c, auth.userId)
       val catById = cats.map(x => x.id -> x).toMap
@@ -233,12 +243,14 @@ object CategoryService:
             if !parentOk then Left(ApiError("parent category not found", Some("NOT_FOUND")))
             else
               val id = JdbcFeedCategoryRepository.insert(c, auth.userId, body.name.trim, pOpt)
+              press.backend.cache.PressCache.current.invalidateCategoryTree(auth.userId)
               UiUpdateNotifier.publishTree(auth.userId, "category.add")
               Right(id)
 
   def deleteCategory(ds: DataSource, auth: AuthUser, id: Long): Either[ApiError, Unit] =
     Using.resource(ds.getConnection): c =>
       if JdbcFeedCategoryRepository.delete(c, auth.userId, id) then
+        press.backend.cache.PressCache.current.invalidateCategoryTree(auth.userId)
         UiUpdateNotifier.publishTreeAndEntries(auth.userId, "category.delete")
         Right(())
       else Left(ApiError("category not found", Some("NOT_FOUND")))
@@ -276,12 +288,14 @@ object CategoryService:
               )
             then Left(ApiError("category not found", Some("NOT_FOUND")))
             else
+              press.backend.cache.PressCache.current.invalidateCategoryTree(auth.userId)
               UiUpdateNotifier.publishTreeAndEntries(auth.userId, "category.modify")
               Right(())
 
   def collapseCategory(ds: DataSource, auth: AuthUser, body: CollapseRequest): Either[ApiError, Unit] =
     Using.resource(ds.getConnection): c =>
       if JdbcFeedCategoryRepository.setCollapsed(c, auth.userId, body.id, body.collapse) then
+        press.backend.cache.PressCache.current.invalidateCategoryTree(auth.userId)
         UiUpdateNotifier.publishTree(auth.userId, "category.collapse")
         Right(())
       else Left(ApiError("category not found", Some("NOT_FOUND")))

@@ -121,6 +121,7 @@ object AdminUserService:
                 Left(e)
               case Right(id) =>
                 c.commit()
+                press.backend.cache.PressCache.current.invalidateUser(id)
                 val action = if req.id.isEmpty then "user.create" else "user.update"
                 log.info(
                   "audit admin action={} actorUserId={} targetUserId={}",
@@ -147,6 +148,7 @@ object AdminUserService:
     else
       Using.resource(ds.getConnection): c =>
         if JdbcUserRepository.deletePressUser(c, userId) then
+          press.backend.cache.PressCache.current.invalidateUser(userId)
           log.info(
             "audit admin action={} actorUserId={} targetUserId={}",
             "user.delete",

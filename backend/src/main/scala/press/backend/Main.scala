@@ -24,6 +24,7 @@ object Main:
     val cfg = AppConfig(rawConfig)
     val ds = DataSourceBuilder.build(cfg)
     SchemaMigrationRunner.run(ds)
+    press.backend.cache.PressCache.init(cfg.cache)
     given system: ActorSystem = ActorSystem("press", rawConfig)
     given ExecutionContextExecutor = system.dispatcher
     given Materializer = Materializer(system)

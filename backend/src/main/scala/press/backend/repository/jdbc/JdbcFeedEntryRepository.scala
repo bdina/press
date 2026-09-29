@@ -29,13 +29,18 @@ object JdbcFeedEntryRepository:
     items.foreach(upsertOneFeedItem(c, feedId, _))
 
   private def upsertOneFeedItem(c: Connection, feedId: Long, it: FeedItemUpsert): Unit =
-    val existingId = Using.resource(
-      c.prepareStatement("SELECT id FROM feed_entry WHERE feed_id = ? AND guid = ?")
-    ): st =>
-      st.setLong(1, feedId)
-      st.setString(2, it.guid)
-      Using.resource(st.executeQuery()): rs =>
-        if rs.next() then Some(rs.getLong(1)) else None
+    val cache = press.backend.cache.PressCache.current
+    val existingId =
+      cache.entryGuid.get((feedId, it.guid)).orElse:
+        val fromDb = Using.resource(
+          c.prepareStatement("SELECT id FROM feed_entry WHERE feed_id = ? AND guid = ?")
+        ): st =>
+          st.setLong(1, feedId)
+          st.setString(2, it.guid)
+          Using.resource(st.executeQuery()): rs =>
+            if rs.next() then Some(rs.getLong(1)) else None
+        fromDb.foreach(id => cache.entryGuid.put((feedId, it.guid), id))
+        fromDb
     existingId match
       case Some(entryId) =>
         Using.resource(
@@ -75,6 +80,10 @@ object JdbcFeedEntryRepository:
             st.setString(4, it.contentMime.orNull)
             val _ = st.executeUpdate()
             ()
+        cache.entryContent.put(
+          entryId,
+          press.backend.cache.EntryContentPayload(it.title, it.content, it.contentMime)
+        )
       case None =>
         val entryId = Using.resource(
           c.prepareStatement(
@@ -106,6 +115,11 @@ object JdbcFeedEntryRepository:
           st.setString(4, it.contentMime.orNull)
           val _ = st.executeUpdate()
           ()
+        cache.entryGuid.put((feedId, it.guid), entryId)
+        cache.entryContent.put(
+          entryId,
+          press.backend.cache.EntryContentPayload(it.title, it.content, it.contentMime)
+        )
 
   def markEntryByStatusId(c: Connection, userId: Long, statusId: Long, read: Boolean): Boolean =
     Using.resource(
