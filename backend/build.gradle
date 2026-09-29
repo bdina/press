@@ -295,6 +295,7 @@ tasks.register('nativeAgentTest', Test) {
     includeTestsMatching 'press.backend.*RoutesSpec'
     includeTestsMatching 'press.backend.MigrationSpec'
     includeTestsMatching 'press.backend.PressHttpSystemSpec'
+    includeTestsMatching 'press.backend.*Rss*'
   }
   ignoreFailures = false
   shouldRunAfter test
@@ -303,6 +304,8 @@ tasks.register('nativeAgentTest', Test) {
     "access-filter-file=${agentFilterFile.absolutePath}," +
     "experimental-class-define-support"
   jvmArgs nativeAgentJvmArgs
+  systemProperty 'pekko.test.timefactor', '5'
+  systemProperty 'pekko.http.testkit.test-timeout', '10s'
 }
 
 tasks.register('nativeAgentRuntimeExercise', JavaExec) {
@@ -438,7 +441,7 @@ tasks.withType(org.gradle.api.tasks.scala.ScalaCompile).configureEach {
     scalaCompileOptions.deprecation = true
     if (task.name == 'compileTestScala')
       scalaCompileOptions.additionalParameters = scalaCompilerParamsBase + [
-        '-Wconf:cat=unused:s',
+        '-Wconf:msg=unused:s',
         '-Wconf:msg=discarded non-Unit value of type org.apache.pekko.Done:s'
       ]
     else

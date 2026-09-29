@@ -61,7 +61,136 @@ object NativeAgentExercise:
       s"T=${urlEnc(token)}&output=json&i=${urlEnc("tag:google.com,2005:reader/item/deadbeef")}"
     val _ = postForm("/api/greader.php/reader/api/0/stream/items/contents", formBody, authHeader)
     exercisePressRoutes()
+    exerciseRome()
     System.exit(0)
+
+  private def exerciseRome(): Unit =
+    val rss2Xml =
+      """<?xml version="1.0" encoding="UTF-8"?>
+        |<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+        |<channel>
+        |  <title>Sample Feed</title>
+        |  <link>https://example.com/</link>
+        |  <description>Sample RSS 2.0</description>
+        |  <item>
+        |    <title>Sample Entry</title>
+        |    <link>https://example.com/entry/1</link>
+        |    <description>Entry description</description>
+        |    <content:encoded><![CDATA[<p>Full content</p>]]></content:encoded>
+        |    <category>Category1</category>
+        |    <category domain="https://example.com/tags">Category2</category>
+        |    <dc:creator>Author Name</dc:creator>
+        |    <dc:date>2024-01-01T12:00:00Z</dc:date>
+        |    <enclosure url="https://example.com/audio.mp3" length="12345" type="audio/mpeg"/>
+        |    <guid isPermaLink="false">guid-1234</guid>
+        |    <pubDate>Mon, 01 Jan 2024 12:00:00 GMT</pubDate>
+        |  </item>
+        |</channel>
+        |</rss>""".stripMargin
+
+    val rss092Xml =
+      """<?xml version="1.0" encoding="UTF-8"?>
+        |<rss version="0.92">
+        |<channel>
+        |  <title>Reason 092</title>
+        |  <link>https://reason.com/</link>
+        |  <item>
+        |    <title>Test 092</title>
+        |    <link>https://reason.com/t/</link>
+        |    <category>News</category>
+        |  </item>
+        |</channel>
+        |</rss>""".stripMargin
+
+    val rss091Xml =
+      """<?xml version="1.0" encoding="ISO-8859-1"?>
+        |<rss version="0.91">
+        |<channel>
+        |  <title>WriteTheWeb</title>
+        |  <link>http://writetheweb.com</link>
+        |  <description>News for web writers</description>
+        |  <language>en-us</language>
+        |  <item>
+        |    <title>Giving the world a piece of your mind</title>
+        |    <link>http://writetheweb.com/read.php?item=24</link>
+        |    <description>The web is a great medium for self-expression.</description>
+        |  </item>
+        |</channel>
+        |</rss>""".stripMargin
+
+    val rss10Xml =
+      """<?xml version="1.0" encoding="UTF-8"?>
+        |<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+        |         xmlns="http://purl.org/rss/1.0/"
+        |         xmlns:dc="http://purl.org/dc/elements/1.1/">
+        |  <channel rdf:about="https://example.com/rss10">
+        |    <title>RSS 1.0 Feed</title>
+        |    <link>https://example.com/</link>
+        |    <description>Sample RSS 1.0</description>
+        |    <items>
+        |      <rdf:Seq>
+        |        <rdf:li rdf:resource="https://example.com/entry/1"/>
+        |      </rdf:Seq>
+        |    </items>
+        |  </channel>
+        |  <item rdf:about="https://example.com/entry/1">
+        |    <title>RSS 1.0 Item</title>
+        |    <link>https://example.com/entry/1</link>
+        |    <description>Item description</description>
+        |    <dc:date>2024-01-01T12:00:00Z</dc:date>
+        |  </item>
+        |</rdf:RDF>""".stripMargin
+
+    val atomXml =
+      """<?xml version="1.0" encoding="utf-8"?>
+        |<feed xmlns="http://www.w3.org/2005/Atom">
+        |  <title>Sample Atom</title>
+        |  <link href="https://example.com/"/>
+        |  <updated>2024-01-01T12:00:00Z</updated>
+        |  <id>urn:uuid:60a76c80-d399-11d9-b93C-0003939e0af6</id>
+        |  <entry>
+        |    <title>Atom Entry</title>
+        |    <link href="https://example.com/entry/atom1"/>
+        |    <id>urn:uuid:1225c695-cfb8-4ebb-aaaa-80da344efa6a</id>
+        |    <updated>2024-01-01T12:00:00Z</updated>
+        |    <summary>Atom summary</summary>
+        |    <category term="Tech" label="Technology"/>
+        |    <author><name>John Doe</name><email>john@example.com</email></author>
+        |  </entry>
+        |</feed>""".stripMargin
+
+    for xml <- List(rss2Xml, rss092Xml, rss091Xml, rss10Xml, atomXml) do
+      val bytes = xml.getBytes(StandardCharsets.UTF_8)
+      val parsed = press.backend.feed.RssParser.parse(bytes)
+      if parsed.isLeft then throw RuntimeException(s"RssParser failed in NativeAgentExercise: $parsed")
+      val input = com.rometools.rome.io.SyndFeedInput()
+      val feed = input.build(com.rometools.rome.io.XmlReader(java.io.ByteArrayInputStream(bytes)))
+      val _ = feed.toString
+      val _ = feed.hashCode()
+      val _ = feed.equals(feed)
+      import scala.jdk.CollectionConverters.*
+      for entry <- feed.getEntries.asScala do
+        val _ = entry.toString
+        val _ = entry.hashCode()
+        val _ = entry.equals(entry)
+        val _ = entry.getTitle
+        val _ = entry.getLink
+        val _ = entry.getAuthor
+        val _ = entry.getPublishedDate
+        val _ = entry.getUpdatedDate
+        val _ = entry.getContents
+        val _ = entry.getDescription
+        val _ = entry.getEnclosures
+        if entry.isInstanceOf[com.rometools.rome.feed.CopyFrom] then
+          val _ = entry.asInstanceOf[com.rometools.rome.feed.CopyFrom].getInterface
+        for cat <- entry.getCategories.asScala do
+          val _ = cat.toString
+          val _ = cat.hashCode()
+          val _ = cat.equals(cat)
+          val _ = cat.getName
+          val _ = cat.getTaxonomyUri
+          if cat.isInstanceOf[com.rometools.rome.feed.CopyFrom] then
+            val _ = cat.asInstanceOf[com.rometools.rome.feed.CopyFrom].getInterface
 
   private def exercisePressRoutes(): Unit =
     val adminAuth = Map("Authorization" -> basicAuth("admin", "secret12"))
@@ -144,7 +273,7 @@ object NativeAgentExercise:
     while !ready && attempt < maxAttempts do
       attempt += 1
       try
-        get("/rest/server/get", Map.empty)
+        val _ = get("/rest/server/get", Map.empty)
         ready = true
       catch
         case _: Throwable =>
