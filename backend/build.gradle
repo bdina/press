@@ -6,6 +6,10 @@ import groovy.json.JsonSlurper
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
+import org.gradle.api.tasks.testing.TestDescriptor
+import org.gradle.api.tasks.testing.TestListener
+import org.gradle.api.tasks.testing.TestResult
+
 plugins {
   id 'com.gradleup.shadow' version '9.6.1'
   id 'compiler.native-image'
@@ -18,16 +22,16 @@ dependencies {
   implementation project(':shared')
   implementation "org.scala-lang:scala3-library_${scalaMaj}:${scalaVer}"
   implementation "org.scala-lang:scala3-compiler_${scalaMaj}:${scalaVer}"
-  implementation 'ch.qos.logback:logback-classic:1.5.38'
+  implementation 'ch.qos.logback:logback-classic:1.6.4'
   implementation "org.apache.pekko:pekko-actor_${scalaMaj}:${pekkoCore}"
   implementation "org.apache.pekko:pekko-stream_${scalaMaj}:${pekkoCore}"
   implementation "org.apache.pekko:pekko-http_${scalaMaj}:${pekkoHttp}"
   implementation "org.apache.pekko:pekko-http-spray-json_${scalaMaj}:${pekkoHttp}"
   implementation 'com.typesafe:config:1.4.9'
-  implementation 'com.zaxxer:HikariCP:5.1.0'
-  implementation 'com.h2database:h2:2.2.224'
+  implementation 'com.zaxxer:HikariCP:7.1.0'
+  implementation 'com.h2database:h2:2.5.252'
   implementation 'com.rometools:rome:2.1.0'
-  implementation "org.scala-lang.modules:scala-xml_${scalaMaj}:2.4.0"
+  implementation "org.scala-lang.modules:scala-xml_${scalaMaj}:2.5.0"
 
   testImplementation "org.scalatest:scalatest_${scalaMaj}:${scalaTestVer}"
   testImplementation "org.scalactic:scalactic_${scalaMaj}:${scalaTestVer}"
@@ -398,12 +402,17 @@ test {
     showStandardStreams = false
     exceptionFormat = 'full'
   }
-  afterSuite { desc, result ->
-    if (desc.parent == null) {
-      println "\nTest result: ${result.resultType}"
-      println "Tests: ${result.testCount}, succeeded: ${result.successfulTestCount}, failed: ${result.failedTestCount}"
+  addTestListener(new TestListener() {
+    void beforeSuite(TestDescriptor suite) {}
+    void afterSuite(TestDescriptor suite, TestResult result) {
+      if (suite.parent == null) {
+        println "\nTest result: ${result.resultType}"
+        println "Tests: ${result.testCount}, succeeded: ${result.successfulTestCount}, failed: ${result.failedTestCount}"
+      }
     }
-  }
+    void beforeTest(TestDescriptor testDescriptor) {}
+    void afterTest(TestDescriptor testDescriptor, TestResult result) {}
+  })
 }
 
 def javaMajor = Integer.parseInt("${JavaVersion.current().majorVersion}")

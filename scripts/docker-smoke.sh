@@ -12,7 +12,8 @@ GRADLE_PROJECT_CACHE_IN_CONTAINER="${GRADLE_PROJECT_CACHE_IN_CONTAINER:-/git/${G
 DOCKER_GRADLE_OPTS="-Dorg.gradle.projectcachedir=${GRADLE_PROJECT_CACHE_IN_CONTAINER}"
 
 docker run \
-  -e JAVA_TOOL_OPTIONS="--sun-misc-unsafe-memory-access=allow" \
+  -e JAVA_TOOL_OPTIONS="--sun-misc-unsafe-memory-access=allow --enable-native-access=ALL-UNNAMED" \
+  -e NPM_CONFIG_UPDATE_NOTIFIER=false \
   -e GRADLE_USER_HOME="${GRADLE_USER_HOME_IN_CONTAINER}" \
   -e GRADLE_OPTS="${DOCKER_GRADLE_OPTS}" \
   -p "127.0.0.1:${PRESS_HTTP_PORT}:8082" \

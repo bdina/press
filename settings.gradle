@@ -4,7 +4,7 @@ pluginManagement {
     gradlePluginPortal()
   }
   plugins {
-    id 'org.podval.tools.scalajs' version '1.0.3'
+    id 'org.podval.tools.scalajs' version '1.0.4'
   }
 }
 

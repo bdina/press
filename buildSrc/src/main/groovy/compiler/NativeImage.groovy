@@ -92,6 +92,7 @@ class NativeImageTask extends DefaultTask {
     def jarPath = shadowJarArchive.get().asFile.absolutePath
     def metadataRoot = 'META-INF/native-image/press.backend'
     def metadataArgs = [
+      '-H:+UnlockExperimentalVMOptions',
       "-H:ReflectionConfigurationResources=${metadataRoot}/reflect-config.json",
       "-H:ResourceConfigurationResources=${metadataRoot}/resource-config.json",
       "-H:SerializationConfigurationResources=${metadataRoot}/serialization-config.json"

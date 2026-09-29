@@ -32,6 +32,7 @@ object AppRoot:
       .useState(Router.current())
       .useState(Option.empty[Value])
       .useState("")
+      .useState(false)
       .useEffectOnMountBy { ctx =>
         Callback {
           ApiClient.getJson("/rest/server/get", None).onComplete:
@@ -88,6 +89,7 @@ object AppRoot:
         val view = ctx.hook1.value
         val server = ctx.hook2.value
         val postKeywords = ctx.hook3.value
+        val shortcutsHelpOpen = ctx.hook4.value
         val needSetup = server.flatMap(_.obj.get("initialSetupRequired")).exists(_.bool)
         val sessionPresent = Session.load().isDefined
         val effectiveView =
@@ -106,6 +108,10 @@ object AppRoot:
           ctx.hook1.setState(View.AdminUsers) >> Callback(Router.navigate(View.AdminUsers))
         def onLogout: Callback = Callback(Session.clear()) >> goLogin
         def setPostKeywords(v: String): Callback = ctx.hook3.setState.value(v)
+        def toggleShortcutsHelp: Callback =
+          Callback {
+            ctx.hook4.setState.value(!ctx.hook4.value).runNow()
+          }
         def afterPasswordChangeOk: Callback =
           Session.load() match
             case None => goLogin
@@ -136,6 +142,9 @@ object AppRoot:
               onLogout = onLogout,
               postSearch =
                 if active == View.Reader then Some((postKeywords, setPostKeywords))
+                else None,
+              onShortcutsHelp =
+                if active == View.Reader then Some(toggleShortcutsHelp)
                 else None
             )
           )
@@ -179,7 +188,9 @@ object AppRoot:
                         ReaderProps(
                           onLogout = onLogout,
                           treeReloadIntervalMs = treeReloadMs,
-                          keywords = postKeywords
+                          keywords = postKeywords,
+                          shortcutsHelpOpen = shortcutsHelpOpen,
+                          onToggleShortcutsHelp = toggleShortcutsHelp
                         )
                       )
                     )

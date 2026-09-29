@@ -25,7 +25,13 @@ import scala.util.Failure
 import scala.util.Success
 import ujson.*
 
-final case class ReaderProps(onLogout: Callback, treeReloadIntervalMs: Long, keywords: String)
+final case class ReaderProps(
+  onLogout: Callback,
+  treeReloadIntervalMs: Long,
+  keywords: String,
+  shortcutsHelpOpen: Boolean,
+  onToggleShortcutsHelp: Callback
+)
 
 object ReaderPage:
   given Reusability[ReaderProps] = Reusability.always
@@ -34,7 +40,6 @@ object ReaderPage:
       subscriptionCollapsed: Boolean,
       fullArticle: Boolean,
       showSiteIframe: Boolean,
-      shortcutsHelpOpen: Boolean,
       viewportWidth: Int
   )
 
@@ -164,7 +169,7 @@ object ReaderPage:
       .useState(Option.empty[Value])
       .useState(entriesPageSize)
       .useState("")
-      .useState(ReaderChrome(false, false, false, false, dom.window.innerWidth.toInt))
+      .useState(ReaderChrome(false, false, false, dom.window.innerWidth.toInt))
       .useEffectOnMountBy { ctx =>
         Callback {
           creds match
@@ -207,7 +212,7 @@ object ReaderPage:
               Option(ls.getItem(fullArticleStorageKey)).exists(r => r == "1" || r.equalsIgnoreCase("true"))
             ctx.hook19
               .setState
-              .value(ReaderChrome(collapsed, full, false, false, dom.window.innerWidth.toInt))
+              .value(ReaderChrome(collapsed, full, false, dom.window.innerWidth.toInt))
               .runNow()
         }
       }
@@ -518,7 +523,7 @@ object ReaderPage:
         val subscriptionCollapsed = chrome.subscriptionCollapsed
         val fullArticle = chrome.fullArticle
         val showSiteIframe = chrome.showSiteIframe
-        val shortcutsHelpOpen = chrome.shortcutsHelpOpen
+        val shortcutsHelpOpen = ctx.props.shortcutsHelpOpen
         ReaderPageSync.updateKeys(
           selFeed,
           selEntry,
@@ -767,11 +772,7 @@ object ReaderPage:
             ctx.hook19.setState.value(c.copy(subscriptionCollapsed = next)).runNow()
             persistCollapsed(next).runNow()
           }
-        def toggleShortcutsHelp: Callback =
-          Callback {
-            val c = ctx.hook19.value
-            ctx.hook19.setState.value(c.copy(shortcutsHelpOpen = !c.shortcutsHelpOpen)).runNow()
-          }
+        def toggleShortcutsHelp: Callback = ctx.props.onToggleShortcutsHelp
         def toggleSiteIframe: Callback =
           Callback {
             val c = ctx.hook19.value
@@ -1214,29 +1215,6 @@ object ReaderPage:
                   ^.flexShrink := "0",
                   ^.onClick --> setOrder("ASC"),
                   if order == "ASC" then <.strong("Oldest") else "Oldest"
-                ),
-                <.button(
-                  ^.flexShrink := "0",
-                  ^.fontSize := "0.8rem",
-                  ^.onClick --> toggleShortcutsHelp,
-                  "Shortcuts (?)"
-                ),
-                <.span(
-                  ^.flexShrink := "0",
-                  ^.fontSize := "0.85rem",
-                  s"Selected: ${selectedEntryIds.size}"
-                ),
-                <.button(
-                  ^.flex := "0 1 auto",
-                  ^.disabled := selectedEntryIds.isEmpty,
-                  ^.onClick --> markMultiple(true),
-                  "Mark selected read"
-                ),
-                <.button(
-                  ^.flex := "0 1 auto",
-                  ^.disabled := selectedEntryIds.isEmpty,
-                  ^.onClick --> markMultiple(false),
-                  "Mark selected unread"
                 )
               ),
               if shortcutsHelpOpen then
@@ -1346,6 +1324,32 @@ object ReaderPage:
                       ),
                       EmptyVdom
                     )
+              ),
+              <.div(
+                ^.flexShrink := "0",
+                ^.marginTop := "0.5rem",
+                ^.display := "flex",
+                ^.alignItems := "center",
+                ^.columnGap := "0.35rem",
+                ^.minWidth := "0",
+                ^.flexWrap := "wrap",
+                <.span(
+                  ^.flexShrink := "0",
+                  ^.fontSize := "0.85rem",
+                  s"Selected: ${selectedEntryIds.size}"
+                ),
+                <.button(
+                  ^.flex := "0 1 auto",
+                  ^.disabled := selectedEntryIds.isEmpty,
+                  ^.onClick --> markMultiple(true),
+                  "Mark Read"
+                ),
+                <.button(
+                  ^.flex := "0 1 auto",
+                  ^.disabled := selectedEntryIds.isEmpty,
+                  ^.onClick --> markMultiple(false),
+                  "Mark Unread"
+                )
               )
             ),
             if showListingResizer then

@@ -45,6 +45,12 @@
             "glob": "application.properties"
         },
         {
+            "glob": "ch/qos/logback/classic/logback-classic-version.properties"
+        },
+        {
+            "glob": "ch/qos/logback/core/logback-core-version.properties"
+        },
+        {
             "glob": "com/rometools/rome/rome.properties"
         },
         {

@@ -88,12 +88,13 @@ docker compose --profile native build
 docker compose --profile native up
 ```
 
-The native stage runs `./gradlew :backend:nativeImage` inside `ghcr.io/graalvm/native-image-community:25` (see root
-[`Dockerfile`](Dockerfile); the wrapper is copied into that build context) and needs substantial RAM (for example 8GB+
-Docker memory limit). The runtime image is `debian:bookworm-slim` plus the binary and any `lib*.so` files from the build.
-For day-to-day development, prefer `./scripts/docker-build gradle :backend:nativeImage` with the `graalvm-dev` toolchain
-image (see [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for how CI builds `docker/press-ci-toolchain.Dockerfile`
-as `graalvm-dev:latest`).
+The native stage builds with GraalVM Community Edition (CE) 25.3.4.1 (`25i3-25.0.4.1`) on Ubuntu 24.04 (see root
+[`Dockerfile`](Dockerfile) modeled after `tablo2hdhomerun`, plus [`Dockerfile.native`](Dockerfile.native) and
+[`Dockerfile.jvm`](Dockerfile.jvm); the wrapper and musl toolchain are set up in that build context) and needs
+substantial RAM (for example 8GB+ Docker memory limit). The runtime image is `debian:bookworm-slim` plus the binary
+and any `lib*.so` files from the build. For day-to-day development, prefer `./scripts/docker-build gradle :backend:nativeImage`
+with the `graalvm-dev` toolchain image (see [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for how CI builds
+`docker/press-ci-toolchain.Dockerfile` as `graalvm-dev:latest`).
 
 **Runtime switching (same H2 DB, one runtime at a time):**
 
@@ -146,8 +147,11 @@ writable by that user (for example `sudo chown -R 10001:10001 ./my-data` before 
 named volume above. For JVM Compose, prefer **`docker-compose.bind-data.yml`** and `PRESS_DATA_DIR` instead of ad hoc
 `-v` flags.
 
-**Direct `docker build` targets:** `press-jvm` and `press-native` (see [`Dockerfile`](Dockerfile)). Optional base tag:
-`docker build --build-arg GRAAL_TAG=25 --target press-jvm -t press:jvm .`
+**Direct `docker build` targets:** `press-jvm` and `press-native` (see [`Dockerfile`](Dockerfile)). Or standalone:
+```bash
+docker build -f Dockerfile.jvm -t press:jvm .
+docker build -f Dockerfile.native -t press:native .
+```
 
 ## Implemented (MVP)
 

@@ -5,7 +5,7 @@ take **one phase** or a **single work item** within a phase.
 
 ## JDK and build toolchain
 
-- **Java / JDK: 25** (`JAVA_HOME` and Gradle must run on JDK 25; matches Oracle GraalVM JDK 25 in the local
+- **Java / JDK: 25** (`JAVA_HOME` and Gradle must run on JDK 25; matches GraalVM Community Edition 25.3 / 25i3 in the local
   `graalvm-dev` image described in the repo `README.md`).
 - **Gradle**: version pinned via wrapper (8.x); if the wrapper fails on a newer JDK, bump Gradle per
   [compatibility matrix](https://docs.gradle.org/current/userguide/compatibility.html) so JDK 25 is supported.
@@ -65,15 +65,15 @@ install Java or relying on a personal `~/bin/docker-build` copy; document any ne
 
 | Artifact | Version |
 |----------|---------|
-| Scala 3 (`scala3-library_3`) | 3.8.4 |
-| Pekko Core (`pekko-actor-typed_3`, `pekko-stream_3`) | 1.6.0 |
-| Pekko HTTP (`pekko-http_3`, `pekko-http-spray-json_3`, testkits) | 1.3.0 |
+| Scala 3 (`scala3-library_3`) | 3.9.0 |
+| Pekko Core (`pekko-actor-typed_3`, `pekko-stream_3`) | 1.7.0 |
+| Pekko HTTP (`pekko-http_3`, `pekko-http-spray-json_3`, testkits) | 1.4.0 |
 | ScalaTest (`scalatest_3`) | 3.2.20 |
-| SLF4J simple | 2.0.17 |
-| H2 (JDBC) | pick current stable 2.x |
-| HikariCP | pick current stable 5.x |
-| ROME (`com.rometools:rome` + `rome-modules` as needed) | pick current stable aligned with CommaFeed major |
-| scala-xml | 2.4.0 (Scala 3) |
+| Logback classic | 1.6.4 |
+| H2 (JDBC) | 2.5.252 |
+| HikariCP | 7.1.0 |
+| ROME (`com.rometools:rome` + `rome-modules` as needed) | 2.1.0 |
+| scala-xml | 2.5.0 (Scala 3) |
 
 **Exit**: `./gradlew test` runs on **JDK 25** (empty or smoke), `backend` starts with health stub.
 

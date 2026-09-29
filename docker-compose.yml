@@ -12,6 +12,7 @@ services:
     volumes:
       - press-data:/app/data
     mem_limit: 1024m
+    restart: unless-stopped
 
   press-native:
     container_name: press-native
@@ -26,6 +27,7 @@ services:
     volumes:
       - press-data:/app/data
     mem_limit: 512m
+    restart: unless-stopped
 
   press-native-static:
     container_name: press-native-static
@@ -42,6 +44,7 @@ services:
     volumes:
       - press-data:/app/data
     mem_limit: 512m
+    restart: unless-stopped
 
 volumes:
   press-data:

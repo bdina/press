@@ -1,0 +1,91 @@
+# To build image run `docker build -f Dockerfile.native --tag press:native .`
+
+FROM node:24-bookworm-slim AS nodetools
+
+FROM ubuntu:24.04 AS build
+
+ARG GRAAL_VERSION=25.3.4.1
+ARG JAVA_VERSION=25i3-25.0.4.1
+ARG GRAALVM_WORKDIR=/graalvm/src/project
+ARG GRADLE_VERSION=9.3.1
+ARG MUSL_VERSION=11.2.1
+ARG ZLIB_VERSION=1.3.2
+ARG PRESS_NATIVE_STATIC_MUSL=false
+
+RUN apt-get update -y \
+ && apt-get upgrade -y \
+ && apt-get install -y --no-install-recommends \
+      wget curl unzip build-essential zlib1g-dev ca-certificates \
+ && apt-get autoremove --purge -y \
+ && rm -rf /var/lib/apt/lists/* \
+ && wget -q "https://github.com/graalvm/graalvm-ce-builds/releases/download/graal-${GRAAL_VERSION}/graalvm-community-jdk-${JAVA_VERSION}_linux-x64_bin.tar.gz" -P /tmp \
+ && mkdir -p "/opt/graalvm-community-jdk-${JAVA_VERSION}" \
+ && tar zxvf "/tmp/graalvm-community-jdk-${JAVA_VERSION}_linux-x64_bin.tar.gz" -C "/opt/graalvm-community-jdk-${JAVA_VERSION}" --strip-components 1 \
+ && rm "/tmp/graalvm-community-jdk-${JAVA_VERSION}_linux-x64_bin.tar.gz" \
+ && wget -q "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip" -P /tmp \
+ && unzip -q -d /opt "/tmp/gradle-${GRADLE_VERSION}-bin.zip" \
+ && rm "/tmp/gradle-${GRADLE_VERSION}-bin.zip"
+
+RUN wget -q "http://more.musl.cc/${MUSL_VERSION}/x86_64-linux-musl/x86_64-linux-musl-native.tgz" -P /tmp \
+ && mkdir -p "/opt/musl-${MUSL_VERSION}" \
+ && tar -zxvf "/tmp/x86_64-linux-musl-native.tgz" -C "/opt/musl-${MUSL_VERSION}/" \
+ && rm "/tmp/x86_64-linux-musl-native.tgz" \
+ && wget -q "https://zlib.net/zlib-${ZLIB_VERSION}.tar.gz" -P /tmp \
+ && tar -zxvf "/tmp/zlib-${ZLIB_VERSION}.tar.gz" -C /tmp \
+ && rm "/tmp/zlib-${ZLIB_VERSION}.tar.gz" \
+ && cd "/tmp/zlib-${ZLIB_VERSION}" \
+ && CC="/opt/musl-${MUSL_VERSION}/x86_64-linux-musl-native/bin/gcc" ./configure --prefix="/opt/musl-${MUSL_VERSION}/x86_64-linux-musl-native" --static \
+ && make \
+ && make install \
+ && rm -rf "/tmp/zlib-${ZLIB_VERSION}"
+
+COPY --from=nodetools /usr/local /usr/local
+
+ENV TOOLCHAIN_DIR="/opt/musl-${MUSL_VERSION}/x86_64-linux-musl-native"
+ENV GRADLE_HOME="/opt/gradle-${GRADLE_VERSION}"
+ENV JAVA_HOME="/opt/graalvm-community-jdk-${JAVA_VERSION}"
+ENV GRAALVM_HOME="/opt/graalvm-community-jdk-${JAVA_VERSION}"
+ENV PATH="${TOOLCHAIN_DIR}/bin:${JAVA_HOME}/bin:${GRADLE_HOME}/bin:/usr/local/bin:${PATH}"
+ENV CC="${TOOLCHAIN_DIR}/bin/gcc"
+ENV NPM_CONFIG_UPDATE_NOTIFIER=false
+ENV JAVA_TOOL_OPTIONS="--sun-misc-unsafe-memory-access=allow --enable-native-access=ALL-UNNAMED"
+
+WORKDIR ${GRAALVM_WORKDIR}
+
+COPY . ${GRAALVM_WORKDIR}
+RUN if [ "${PRESS_NATIVE_STATIC_MUSL}" = "true" ]; then \
+      ${GRADLE_HOME}/bin/gradle -q --no-daemon :backend:shadowJar :backend:nativeImage -Ppress.native.staticMusl=true; \
+    else \
+      ${GRADLE_HOME}/bin/gradle -q --no-daemon :backend:shadowJar :backend:nativeImage; \
+    fi
+
+RUN mkdir -p /artifacts \
+ && cp backend/build/backend /artifacts/press \
+ && cd backend/build \
+ && for f in lib*.so; do \
+      if [ -f "$f" ]; then cp "$f" /artifacts/; fi; \
+    done
+
+FROM debian:bookworm-slim AS app
+
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+RUN useradd -u 10001 -s /usr/sbin/nologin press
+
+ENV APP_HOME=/app
+ENV LD_LIBRARY_PATH=/app
+WORKDIR ${APP_HOME}
+VOLUME ${APP_HOME}/data
+
+COPY --from=build /artifacts/ ${APP_HOME}/
+COPY scripts/native-start /usr/local/bin/native-start
+RUN chown -R press:press ${APP_HOME} \
+ && chmod +x ${APP_HOME}/press /usr/local/bin/native-start
+
+USER press
+EXPOSE 8082
+HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
+  CMD curl -fsS http://127.0.0.1:8082/rest/server/get >/dev/null || exit 1
+ENTRYPOINT ["/usr/local/bin/native-start"]
+CMD []

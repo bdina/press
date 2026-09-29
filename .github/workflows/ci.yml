@@ -14,6 +14,8 @@ jobs:
       - name: Shellcheck script syntax
         run: bash -n scripts/docker-build && bash -n scripts/native-smoke.sh && bash -n scripts/cross-runtime-smoke.sh
       - name: Build toolchain image (GraalVM native-image + Gradle + Node)
+        env:
+          DOCKER_BUILDKIT: "1"
         run: docker build -t graalvm-dev:latest -f docker/press-ci-toolchain.Dockerfile .
       - name: Test
         env:
@@ -28,6 +30,8 @@ jobs:
       - name: Shellcheck script syntax
         run: bash -n scripts/docker-build && bash -n scripts/native-smoke.sh && bash -n scripts/cross-runtime-smoke.sh
       - name: Build toolchain image (GraalVM native-image + Gradle + Node)
+        env:
+          DOCKER_BUILDKIT: "1"
         run: docker build -t graalvm-dev:latest -f docker/press-ci-toolchain.Dockerfile .
       - name: Native image
         env:

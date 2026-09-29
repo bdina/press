@@ -14,7 +14,8 @@ final case class LoggedInNavProps(
   goSettings: Callback,
   goAdminUsers: Callback,
   onLogout: Callback,
-  postSearch: Option[(String, String => Callback)]
+  postSearch: Option[(String, String => Callback)],
+  onShortcutsHelp: Option[Callback]
 )
 
 object LoggedInNav:
@@ -57,9 +58,18 @@ object LoggedInNav:
               )
             )
         ,
+        p.onShortcutsHelp.fold[VdomNode](EmptyVdom): onToggle =>
+          <.button(
+            ^.flexShrink := "0",
+            ^.marginLeft := "auto",
+            ^.fontSize := "0.8rem",
+            ^.onClick --> onToggle,
+            "Shortcuts (?)"
+          )
+        ,
         <.button(
           ^.flexShrink := "0",
-          ^.marginLeft := "auto",
+          ^.marginLeft := (if p.onShortcutsHelp.isDefined then "0" else "auto"),
           ^.onClick --> p.onLogout,
           "Logout"
         )

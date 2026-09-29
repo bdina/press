@@ -1,0 +1,53 @@
+# To build image run `docker build -f Dockerfile.jvm --tag press:jvm .`
+
+ARG OPENJDK_VERSION=25
+ARG OPENJDK_WORKDIR=/openjdk/src/project
+ARG GRADLE_VERSION=9.3.1
+
+FROM eclipse-temurin:${OPENJDK_VERSION}-jdk-alpine AS build
+
+ARG GRADLE_VERSION
+ARG OPENJDK_WORKDIR
+
+RUN apk update \
+ && apk add --no-cache wget unzip bash nodejs npm \
+ && wget -q https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip -P /tmp \
+ && unzip -q -d /opt /tmp/gradle-${GRADLE_VERSION}-bin.zip \
+ && rm /tmp/gradle-${GRADLE_VERSION}-bin.zip
+
+ENV GRADLE_HOME=/opt/gradle-${GRADLE_VERSION}
+ENV PATH=${GRADLE_HOME}/bin:${PATH}
+ENV JAVA_TOOL_OPTIONS="--sun-misc-unsafe-memory-access=allow --enable-native-access=ALL-UNNAMED"
+ENV NPM_CONFIG_UPDATE_NOTIFIER=false
+
+WORKDIR ${OPENJDK_WORKDIR}
+
+COPY . ${OPENJDK_WORKDIR}
+RUN ${GRADLE_HOME}/bin/gradle -q --no-daemon :backend:shadowJar
+
+FROM eclipse-temurin:${OPENJDK_VERSION}-jre-alpine AS press-base
+
+RUN apk add --no-cache curl \
+ && adduser -u 10001 -D -s /sbin/nologin press
+
+ENV PRESS_HOME=/opt/press
+ENV PATH=${PRESS_HOME}/bin:${PATH}
+
+WORKDIR ${PRESS_HOME}
+
+COPY --from=build /openjdk/src/project/backend/build/libs/press.jar ${PRESS_HOME}/press.jar
+RUN mkdir -p ${PRESS_HOME}/data && chown -R press:press ${PRESS_HOME}
+
+USER press
+VOLUME ${PRESS_HOME}/data
+EXPOSE 8082
+ENV JAVA_TOOL_OPTIONS="--sun-misc-unsafe-memory-access=allow --enable-native-access=ALL-UNNAMED"
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
+  CMD curl -fsS http://127.0.0.1:8082/rest/server/get >/dev/null || exit 1
+
+ENTRYPOINT [ "java" ]
+CMD [ \
+  "-Dpress.jdbc.url=jdbc:h2:/opt/press/data/press", \
+  "-Dpress.http.port=8082", \
+  "-jar", "/opt/press/press.jar" ]

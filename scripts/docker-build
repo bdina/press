@@ -21,7 +21,8 @@ run_docker() {
     publish_flags=(-p "$HOST_MAP")
   fi
   docker run --name "${GIT_PROJECT}-build-$(date +%s)" \
-    -e JAVA_TOOL_OPTIONS="--sun-misc-unsafe-memory-access=allow" \
+    -e JAVA_TOOL_OPTIONS="--sun-misc-unsafe-memory-access=allow --enable-native-access=ALL-UNNAMED" \
+    -e NPM_CONFIG_UPDATE_NOTIFIER=false \
     -e GRADLE_USER_HOME="/git/${GIT_PROJECT}/.gradle-docker" \
     -e GRADLE_OPTS="-Dorg.gradle.projectcachedir=/git/${GIT_PROJECT}/.gradle-project-docker" \
     ${it_flags} \
