@@ -45,7 +45,9 @@ object AddFeedForm:
                         val typed = title.trim
                         if typed.nonEmpty then typed
                         else discovered.getOrElse(urlTrim)
-                      val subPayload = Obj("title" -> subscribeTitle, "url" -> urlTrim)
+                      val resolvedUrl =
+                        info.obj.get("url").collect { case Str(s) if s.trim.nonEmpty => s.trim }.getOrElse(urlTrim)
+                      val subPayload = Obj("title" -> subscribeTitle, "url" -> resolvedUrl)
                       ApiClient.postJson("/rest/feed/subscribe", subPayload, Some(c)).foreach:
                         case Right(_) =>
                           ctx.hook1.setState.value("").runNow()

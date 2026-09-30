@@ -135,3 +135,87 @@ final class RssParserSpec extends AnyFunSuite, Matchers:
         val one = items.head
         one.content shouldBe Some("plain text body")
         one.contentMime shouldBe Some("html")
+
+  test("extracts author from Dublin Core dc:creator tag"):
+    val xml =
+      """<?xml version="1.0" encoding="UTF-8"?>
+        |<rss xmlns:dc="http://purl.org/dc/elements/1.1/" version="2.0">
+        |<channel>
+        |  <title>NHPR Test</title>
+        |  <link>https://www.nhpr.org</link>
+        |  <item>
+        |    <title>News Story</title>
+        |    <link>https://www.nhpr.org/story</link>
+        |    <dc:creator>Todd Bookman</dc:creator>
+        |  </item>
+        |</channel>
+        |</rss>""".stripMargin
+    RssParser.parse(xml.getBytes(StandardCharsets.UTF_8)) match
+      case Left(msg) => fail(msg)
+      case Right((_, _, items)) =>
+        items should have size 1
+        items.head.author shouldBe Some("Todd Bookman")
+
+  test("handles empty description tag gracefully"):
+    val xml =
+      """<?xml version="1.0" encoding="UTF-8"?>
+        |<rss version="2.0">
+        |<channel>
+        |  <title>NHPR Newscast</title>
+        |  <link>https://www.nhpr.org</link>
+        |  <item>
+        |    <title>Newscast</title>
+        |    <link>https://www.nhpr.org/newscast</link>
+        |    <description />
+        |  </item>
+        |</channel>
+        |</rss>""".stripMargin
+    RssParser.parse(xml.getBytes(StandardCharsets.UTF_8)) match
+      case Left(msg) => fail(msg)
+      case Right((_, _, items)) =>
+        items should have size 1
+        items.head.content shouldBe None
+        items.head.contentMime shouldBe None
+
+  test("parses full NHPR RSS feed fixture successfully"):
+    val xml =
+      """<?xml version="1.0" encoding="UTF-8"?>
+        |<rss xmlns:atom="http://www.w3.org/2005/Atom" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:media="http://search.yahoo.com/mrss/" version="2.0">
+        |  <channel>
+        |    <title>Latest from NHPR RSS</title>
+        |    <link>https://www.nhpr.org/latest-from-nhpr-rss</link>
+        |    <description>Latest from NHPR RSS</description>
+        |    <language>en-US</language>
+        |    <copyright>Copyright</copyright>
+        |    <lastBuildDate>Wed, 30 Sep 2026 17:41:29 GMT</lastBuildDate>
+        |    <atom:link href="https://www.nhpr.org/latest-from-nhpr-rss.rss" type="application/rss+xml" rel="self" />
+        |    <item>
+        |      <title>Infracciones de tráfico en otros estados pueden afectar conductores en NH</title>
+        |      <link>https://www.nhpr.org/noticias/infracciones</link>
+        |      <description>Las infracciones de tráfico cometidas fuera del estado pueden afectar.</description>
+        |      <pubDate>Wed, 30 Sep 2026 17:41:29 GMT</pubDate>
+        |      <guid>https://www.nhpr.org/noticias/infracciones</guid>
+        |      <dc:creator>NHPR Staff, María Aguirre</dc:creator>
+        |      <media:thumbnail url="https://example.com/thumb.jpg" />
+        |      <media:content type="image/jpeg" url="https://example.com/image.jpg" />
+        |    </item>
+        |    <item>
+        |      <title>NHPR Midday Newscast</title>
+        |      <link>https://www.nhpr.org/podcast/midday</link>
+        |      <description />
+        |      <pubDate>Wed, 30 Sep 2026 16:14:42 GMT</pubDate>
+        |      <guid>https://www.nhpr.org/podcast/midday</guid>
+        |      <dc:creator>Joe Boehnlein</dc:creator>
+        |    </item>
+        |  </channel>
+        |</rss>""".stripMargin
+    RssParser.parse(xml.getBytes(StandardCharsets.UTF_8)) match
+      case Left(msg) => fail(msg)
+      case Right((title, link, items)) =>
+        title shouldBe Some("Latest from NHPR RSS")
+        link shouldBe Some("https://www.nhpr.org/latest-from-nhpr-rss")
+        items should have size 2
+        items.head.author shouldBe Some("NHPR Staff, María Aguirre")
+        items.head.content shouldBe Some("Las infracciones de tráfico cometidas fuera del estado pueden afectar.")
+        items(1).author shouldBe Some("Joe Boehnlein")
+        items(1).content shouldBe None

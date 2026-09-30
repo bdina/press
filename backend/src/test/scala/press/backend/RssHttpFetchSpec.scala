@@ -126,3 +126,84 @@ final class RssHttpFetchSpec extends AnyFunSuite, Matchers:
         "response too large (max 100 bytes)"
       )
     finally server.shutdown()
+
+  test("fetchOrDiscover discovers feed from HTML with alternate link"):
+    val server = MockWebServer()
+    val feedXml = rssFixture
+    server.start()
+    try
+      val feedUrl = server.url("/feed.xml").toString
+      val html = s"""<html><head><link rel="alternate" type="application/rss+xml" href="$feedUrl" /></head></html>"""
+      server.enqueue(
+        MockResponse()
+          .setBody(html)
+          .addHeader("Content-Type", "text/html; charset=utf-8")
+      )
+      server.enqueue(
+        MockResponse()
+          .setBody(feedXml)
+          .addHeader("Content-Type", "application/rss+xml; charset=utf-8")
+      )
+      val pageUrl = server.url("/page").toString
+      RssHttpFetch.fetchOrDiscover(pageUrl) match
+        case Left(msg) => fail(s"fetchOrDiscover failed: $msg")
+        case Right(fetched) =>
+          fetched.resolvedUrl shouldBe feedUrl
+          fetched.bytes.length should be > 0
+    finally server.shutdown()
+
+  test("fetchOrDiscover resolves relative feed URL in HTML"):
+    val server = MockWebServer()
+    server.start()
+    try
+      val html = """<html><head><link rel="alternate" type="application/rss+xml" href="/rss.xml" /></head></html>"""
+      server.enqueue(
+        MockResponse()
+          .setBody(html)
+          .addHeader("Content-Type", "text/html; charset=utf-8")
+      )
+      server.enqueue(
+        MockResponse()
+          .setBody(rssFixture)
+          .addHeader("Content-Type", "application/rss+xml; charset=utf-8")
+      )
+      val pageUrl = server.url("/article/1").toString
+      val expectedFeedUrl = server.url("/rss.xml").toString
+      RssHttpFetch.fetchOrDiscover(pageUrl) match
+        case Left(msg) => fail(s"fetchOrDiscover failed: $msg")
+        case Right(fetched) =>
+          fetched.resolvedUrl shouldBe expectedFeedUrl
+          fetched.bytes.length should be > 0
+    finally server.shutdown()
+
+  test("fetchOrDiscover discovers feed from NHPR-style HTML"):
+    val server = MockWebServer()
+    server.start()
+    try
+      val feedUrl = server.url("/latest-from-nhpr-rss.rss").toString
+      val html =
+        s"""<!DOCTYPE html>
+           |<html lang="en">
+           |<head>
+           |  <title>Latest from NHPR RSS | New Hampshire Public Radio</title>
+           |  <link type="application/rss+xml" rel="alternate" title="Latest from NHPR RSS" href="$feedUrl">
+           |</head>
+           |<body>NHPR Content</body>
+           |</html>""".stripMargin
+      server.enqueue(
+        MockResponse()
+          .setBody(html)
+          .addHeader("Content-Type", "text/html; charset=utf-8")
+      )
+      server.enqueue(
+        MockResponse()
+          .setBody(rssFixture)
+          .addHeader("Content-Type", "application/xml; charset=utf-8")
+      )
+      val pageUrl = server.url("/latest-from-nhpr-rss").toString
+      RssHttpFetch.fetchOrDiscover(pageUrl) match
+        case Left(msg) => fail(s"fetchOrDiscover failed: $msg")
+        case Right(fetched) =>
+          fetched.resolvedUrl shouldBe feedUrl
+          fetched.bytes.length should be > 0
+    finally server.shutdown()

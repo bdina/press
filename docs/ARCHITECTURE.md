@@ -135,8 +135,8 @@ MVP behavior matches CommaFeed: **`POST /rest/feed/subscribe` performs an initia
 the UI can list entries immediately afterward (tests assume this).
 
 1. Authenticate user; validate body (`SubscribeRequest`).
-2. Resolve or create `feed` row by canonical `rss_url` (after redirects).
-3. **Fetch and parse** the feed URL with `FeedFetchService` (HTTP GET → ROME → list of items).
+2. Resolve or create `feed` row by canonical `rss_url` (after redirects and HTML feed auto-discovery via `FeedDiscovery`).
+3. **Fetch and parse** the feed URL with `RssHttpFetch` and `RssParser` (HTTP GET → HTML auto-discovery if webpage → ROME → list of items, extracting Dublin Core `<dc:creator>` authors when present).
 4. Upsert `feed_entry` / `feed_entry_content` rows keyed by `(feed_id, guid)`.
 5. Create `feed_subscription` for this user; if new entries appeared, create **`feed_entry_status`** rows
    (`is_read = false` by default) for this user + subscription + each entry.

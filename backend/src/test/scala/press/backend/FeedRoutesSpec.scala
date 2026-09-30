@@ -265,6 +265,87 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
         err.error shouldBe "response appears to be HTML, not an RSS or Atom feed"
     finally server.shutdown()
 
+  test("feed fetch discovers feed URL and title from HTML page with alternate link"):
+    val server = MockWebServer()
+    server.start()
+    try
+      val feedUrl = server.url("/nhpr.rss").toString
+      val html =
+        s"""<!DOCTYPE html>
+           |<html><head>
+           |  <title>Latest from NHPR RSS</title>
+           |  <link type="application/rss+xml" rel="alternate" title="Latest from NHPR RSS" href="$feedUrl">
+           |</head><body>Page</body></html>""".stripMargin
+      server.enqueue(
+        MockResponse()
+          .setBody(html)
+          .addHeader("Content-Type", "text/html; charset=utf-8")
+      )
+      server.enqueue(
+        MockResponse()
+          .setBody(rssFixture)
+          .addHeader("Content-Type", "application/rss+xml; charset=utf-8")
+      )
+      val htmlPageUrl = server.url("/latest-from-nhpr-rss").toString
+      val (route, _, _) = routeWithDs("press_feed_routes_html_discover_fetch")
+      Post(
+        "/rest/user/initialSetup",
+        HttpEntity(ContentTypes.`application/json`, """{"name":"df1","password":"secret12","email":"a@b.c"}""")
+      ) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      val creds = BasicHttpCredentials("df1", "secret12")
+      Post(
+        "/rest/feed/fetch",
+        HttpEntity(ContentTypes.`application/json`, s"""{"url":"$htmlPageUrl"}""")
+      ) ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+        val info = responseAs[FeedInfo]
+        info.url shouldBe feedUrl
+        info.title shouldBe Some("Test Feed")
+    finally server.shutdown()
+
+  test("subscribe discovers feed from HTML page and creates subscription with canonical feed URL"):
+    val server = MockWebServer()
+    server.start()
+    try
+      val feedUrl = server.url("/nhpr.rss").toString
+      val html =
+        s"""<!DOCTYPE html>
+           |<html><head>
+           |  <title>Latest from NHPR RSS</title>
+           |  <link type="application/rss+xml" rel="alternate" title="Latest from NHPR RSS" href="$feedUrl">
+           |</head><body>Page</body></html>""".stripMargin
+      server.enqueue(
+        MockResponse()
+          .setBody(html)
+          .addHeader("Content-Type", "text/html; charset=utf-8")
+      )
+      server.enqueue(
+        MockResponse()
+          .setBody(rssFixture)
+          .addHeader("Content-Type", "application/rss+xml; charset=utf-8")
+      )
+      val htmlPageUrl = server.url("/latest-from-nhpr-rss").toString
+      val (route, _, _) = routeWithDs("press_feed_routes_html_discover_sub")
+      Post(
+        "/rest/user/initialSetup",
+        HttpEntity(ContentTypes.`application/json`, """{"name":"ds1","password":"secret12","email":"a@b.c"}""")
+      ) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      val creds = BasicHttpCredentials("ds1", "secret12")
+      Post(
+        "/rest/feed/subscribe",
+        HttpEntity(ContentTypes.`application/json`, s"""{"title":"NHPR","url":"$htmlPageUrl"}""")
+      ) ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+        val subId = responseAs[Long]
+        subId should be > 0L
+        Get(s"/rest/feed/get/$subId") ~> addCredentials(creds) ~> route ~> check:
+          status shouldBe StatusCodes.OK
+          val sub = responseAs[Subscription]
+          sub.feedUrl shouldBe Some(feedUrl)
+    finally server.shutdown()
+
   test("entriesAsFeed star tag markMultiple refreshAll export and opml import"):
     val server = MockWebServer()
     (0 until 6).foreach: _ =>

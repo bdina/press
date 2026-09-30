@@ -1,5 +1,6 @@
 package press.backend.feed
 
+import com.rometools.rome.feed.module.DCModule
 import com.rometools.rome.feed.synd.SyndEntry
 import com.rometools.rome.feed.synd.SyndContent
 import com.rometools.rome.io.SyndFeedInput
@@ -37,7 +38,7 @@ object RssParser:
   private def entryToUpsert(e: SyndEntry): FeedItemUpsert =
     val guid = stableGuid(e)
     val url = Option(e.getLink).map(_.trim).filter(_.nonEmpty)
-    val author = Option(e.getAuthor).map(_.trim).filter(_.nonEmpty)
+    val author = extractAuthor(e)
     val published =
       Option(e.getPublishedDate)
         .orElse(Option(e.getUpdatedDate))
@@ -53,6 +54,15 @@ object RssParser:
       selected.map(_._1),
       selected.map(_._2)
     )
+
+  private def extractAuthor(e: SyndEntry): Option[String] =
+    val fromAuthor = Option(e.getAuthor).map(_.trim).filter(_.nonEmpty)
+    val fromAuthors = e.getAuthors.asScala.map(_.getName).map(_.trim).find(_.nonEmpty)
+    val fromDc =
+      Option(e.getModule(DCModule.URI)).collect { case m: DCModule => m }.flatMap: m =>
+        Option(m.getCreator).map(_.trim).filter(_.nonEmpty).orElse:
+          m.getCreators.asScala.map(_.trim).find(_.nonEmpty)
+    fromAuthor.orElse(fromAuthors).orElse(fromDc)
 
   private def preferredContentAndMime(e: SyndEntry): Option[(String, String)] =
     e.getContents.asScala.toList

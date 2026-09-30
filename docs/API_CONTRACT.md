@@ -95,8 +95,8 @@ Password reset endpoints are **optional** for MVP; include in OpenAPI only when 
 |--------|------|------|-------|
 | GET | `/rest/feed/entries` | user | Subscription id as string query `id`. |
 | GET | `/rest/feed/entriesAsFeed` | user | RSS XML. |
-| POST | `/rest/feed/fetch` | user | `FeedInfoRequest` → `FeedInfo`. |
-| POST | `/rest/feed/subscribe` | user | JSON body only; **initial feed fetch is synchronous** before response. |
+| POST | `/rest/feed/fetch` | user | `FeedInfoRequest` → `FeedInfo`. Supports feed auto-discovery from HTML pages (`<link rel="alternate" type="application/rss+xml"|"application/atom+xml">`), returning canonical feed URL and title. |
+| POST | `/rest/feed/subscribe` | user | JSON body only; **initial feed fetch is synchronous** before response. Supports feed auto-discovery when provided an HTML webpage URL, persisting the canonical feed URL. |
 | POST | `/rest/feed/unsubscribe` | user | `IdRequest`. |
 | GET | `/rest/feed/get/{id}` | user | `Subscription`. |
 | GET | `/rest/feed/favicon/{id}` | user | PNG icon (resolved via public favicon service from feed URL host). |

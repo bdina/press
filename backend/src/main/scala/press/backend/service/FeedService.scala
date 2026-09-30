@@ -30,13 +30,13 @@ object FeedService:
     val url = req.url.trim
     if url.isEmpty then Left(ApiError("url is required", Some("VALIDATION")))
     else
-      RssHttpFetch.fetch(url, maxFeedBytes) match
+      RssHttpFetch.fetchOrDiscover(url, maxFeedBytes) match
         case Left(msg) => Left(ApiError(msg, Some("FETCH_FAILED")))
-        case Right(bytes) =>
-          RssParser.parse(bytes) match
+        case Right(fetched) =>
+          RssParser.parse(fetched.bytes) match
             case Left(msg) => Left(ApiError(msg, Some("PARSE_FAILED")))
             case Right((ftitle, flink, _)) =>
-              Right(FeedInfo(url, ftitle.orElse(flink)))
+              Right(FeedInfo(fetched.resolvedUrl, ftitle.orElse(flink)))
 
   def subscribe(ds: DataSource, auth: AuthUser, body: SubscribeRequest): Either[ApiError, Long] =
     subscribe(ds, auth, body, DefaultMaxFeedBytes)
@@ -56,16 +56,16 @@ object FeedService:
         case Left(e) => Left(e)
         case Right(catOpt) =>
           val fetched =
-            RssHttpFetch.fetch(url, maxFeedBytes) match
+            RssHttpFetch.fetchOrDiscover(url, maxFeedBytes) match
               case Left(msg) => Left(ApiError(msg, Some("FETCH_FAILED")))
-              case Right(bytes) =>
+              case Right(result) =>
                 val fetchedAt = Instant.now()
-                RssParser.parse(bytes) match
+                RssParser.parse(result.bytes) match
                   case Left(msg) => Left(ApiError(msg, Some("PARSE_FAILED")))
-                  case Right(triple) => Right((triple, fetchedAt))
+                  case Right(triple) => Right((result.resolvedUrl, triple, fetchedAt))
           fetched match
             case Left(e) => Left(e)
-            case Right(((ft, fl, items), fetchedAt)) =>
+            case Right((resolvedUrl, (ft, fl, items), fetchedAt)) =>
               Using.resource(ds.getConnection): c =>
                 c.setAutoCommit(false)
                 try
@@ -76,7 +76,7 @@ object FeedService:
                     Left(ApiError("category not found", Some("NOT_FOUND")))
                   else
                     val feedId =
-                      JdbcFeedRepository.findIdByRssUrl(c, url).getOrElse(JdbcFeedRepository.insertBare(c, url))
+                      JdbcFeedRepository.findIdByRssUrl(c, resolvedUrl).getOrElse(JdbcFeedRepository.insertBare(c, resolvedUrl))
                     if JdbcFeedSubscriptionRepository.userHasFeed(c, auth.userId, feedId) then
                       c.rollback()
                       Left(ApiError("already subscribed", Some("BAD_REQUEST")))
@@ -328,14 +328,14 @@ object FeedService:
                     val u = raw.trim
                     if u.isEmpty || u == sub.rssUrl.trim then Right(None)
                     else
-                      RssHttpFetch.fetch(u, maxFeedBytes) match
+                      RssHttpFetch.fetchOrDiscover(u, maxFeedBytes) match
                         case Left(msg) => Left(ApiError(msg, Some("FETCH_FAILED")))
-                        case Right(bytes) =>
+                        case Right(result) =>
                           val fetchedAt = Instant.now()
-                          RssParser.parse(bytes) match
+                          RssParser.parse(result.bytes) match
                             case Left(msg) => Left(ApiError(msg, Some("PARSE_FAILED")))
                             case Right((ft, fl, items)) =>
-                              Right(Some((u, (ft, fl, items), fetchedAt)))
+                              Right(Some((result.resolvedUrl, (ft, fl, items), fetchedAt)))
               urlFetched match
                 case Left(e) => Left(e)
                 case Right(urlOp) =>
