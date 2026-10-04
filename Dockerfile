@@ -80,7 +80,7 @@ VOLUME /app/data
 EXPOSE 8082
 ENV JAVA_TOOL_OPTIONS="--sun-misc-unsafe-memory-access=allow --enable-native-access=ALL-UNNAMED"
 CMD ["java", \
-  "-Dpress.jdbc.url=jdbc:h2:/app/data/press;COMPRESS=DEFLATE;WRITE_DELAY=10000;TRACE_LEVEL_FILE=0;CACHE_SIZE=65536", \
+  "-Dpress.jdbc.url=jdbc:h2:/app/data/press;COMPRESS=TRUE;WRITE_DELAY=10000;TRACE_LEVEL_FILE=0;CACHE_SIZE=65536", \
   "-Dpress.http.port=8082", \
   "-jar", "/app/press.jar"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \

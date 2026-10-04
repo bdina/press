@@ -220,7 +220,7 @@ To optimize read latencies and bypass expensive operations (such as repeated PBK
 
 ### Database Write Optimization (H2 MVStore)
 To prevent write amplification on flash/SSD media and keep container I/O low:
-- **`COMPRESS=DEFLATE`**: Page/chunk compression in MVStore reduces physical write footprint by ~60-70%.
+- **`COMPRESS=TRUE`**: Page/chunk compression in MVStore reduces physical write footprint by ~60-70%.
 - **`WRITE_DELAY=10000`**: MVStore dirty chunk flushes are coalesced into 10-second batches instead of the default 500ms sync frequency.
 - **`TRACE_LEVEL_FILE=0`**: Disables `.trace.db` transaction logging to avoid unnecessary file I/O.
 - **`CACHE_SIZE=65536`**: Retains 64MB of data pages in memory, reducing eviction and page churn.

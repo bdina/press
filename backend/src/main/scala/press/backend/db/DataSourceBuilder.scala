@@ -17,7 +17,7 @@ object DataSourceBuilder:
     val u = url.trim
     if u.startsWith("jdbc:h2:") && !u.contains(":mem:") then
       val opts = Seq(
-        if !u.contains("COMPRESS=") then Some("COMPRESS=DEFLATE") else None,
+        if !u.contains("COMPRESS=") then Some("COMPRESS=TRUE") else None,
         if !u.contains("WRITE_DELAY=") then Some("WRITE_DELAY=10000") else None,
         if !u.contains("TRACE_LEVEL_FILE=") then Some("TRACE_LEVEL_FILE=0") else None,
         if !u.contains("CACHE_SIZE=") then Some("CACHE_SIZE=65536") else None

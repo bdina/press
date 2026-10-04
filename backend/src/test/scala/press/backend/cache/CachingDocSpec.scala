@@ -36,7 +36,7 @@ final class CachingDocSpec extends AnyFunSuite, Matchers:
     assert(content.contains("feedHttpState"), "ARCHITECTURE.md should document feedHttpState cache")
     assert(content.contains("press.cache"), "ARCHITECTURE.md should document press.cache configuration")
     assert(content.contains("Database Write Optimization (H2 MVStore)"), "ARCHITECTURE.md should document H2 write optimization")
-    assert(content.contains("COMPRESS=DEFLATE"), "ARCHITECTURE.md should document COMPRESS=DEFLATE")
+    assert(content.contains("COMPRESS=TRUE"), "ARCHITECTURE.md should document COMPRESS=TRUE")
     assert(content.contains("WRITE_DELAY=10000"), "ARCHITECTURE.md should document WRITE_DELAY=10000")
 
   test("DATA_MODEL.md cross-references in-memory caching architecture"):
