@@ -153,10 +153,14 @@ final class PressCacheIntegrationSpec extends AnyFunSuite, Matchers:
     PressCache.current.userAuthBasic.get(("authuser", "oldpassword123")) shouldBe None
     PressCache.current.userAuthApiKey.get("api-key-123") shouldBe None
 
-  test("feedHttpState caches and invalidates etag and last-modified"):
+  test("feedHttpState caches and invalidates etag, last-modified, and content-hash"):
     PressCache.resetForTest()
     val feedId = 42L
-    val state = press.backend.cache.FeedHttpState(Some("\"etag-abc\""), Some("Sun, 04 Oct 2026 12:00:00 GMT"))
+    val state = press.backend.cache.FeedHttpState(
+      Some("\"etag-abc\""),
+      Some("Sun, 04 Oct 2026 12:00:00 GMT"),
+      Some("abc123sha256hash")
+    )
     PressCache.current.feedHttpState.put(feedId, state)
     PressCache.current.feedHttpState.get(feedId) shouldBe Some(state)
     PressCache.current.feedHttpState.invalidate(feedId)

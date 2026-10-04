@@ -13,7 +13,8 @@ final case class EntryContentPayload(
 
 final case class FeedHttpState(
   etag: Option[String],
-  lastModified: Option[String]
+  lastModified: Option[String],
+  contentHash: Option[String] = None
 )
 
 final class PressCache(val config: CacheConfig):

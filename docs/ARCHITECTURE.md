@@ -216,7 +216,15 @@ To optimize read latencies and bypass expensive operations (such as repeated PBK
 - **`categoryTree`**: Caches `CategoryTree` structures keyed by `userId: Long`. Invalidated on any category creation, rename, move, deletion, collapse toggle, or subscription feed assignment.
 - **`userAuthBasic`**: Caches authenticated `AuthUser` tuples keyed by `(username, rawPassword)` with a bounded 5-minute TTL. Shields the server from repeated 310,000-iteration PBKDF2 computations on high-frequency API polling while invalidating immediately upon password changes, profile edits, or user deletions.
 - **`userAuthApiKey`**: Caches `AuthUser` keyed by API key string; invalidated on user edits, API key regeneration, or account deletion.
-- **`feedHttpState`**: Caches HTTP conditional header state (`etag` and `lastModified`) keyed by `feedId: Long`. Used during periodic feed refresh to send `If-None-Match` and `If-Modified-Since` headers, allowing `304 Not Modified` responses to bypass XML parsing and database writes completely.
+- **`feedHttpState`**: Caches HTTP conditional header state (`etag` and `lastModified`) along with SHA-256 response body hash (`contentHash`) keyed by `feedId: Long`. Used during periodic feed refresh to send `If-None-Match` and `If-Modified-Since` headers (yielding `304 Not Modified`), and to identify identical unchanged bodies on `200 OK` responses from servers lacking conditional header support, bypassing XML parsing and database entry updates completely.
+
+### Database Write Optimization (H2 MVStore)
+To prevent write amplification on flash/SSD media and keep container I/O low:
+- **`COMPRESS=DEFLATE`**: Page/chunk compression in MVStore reduces physical write footprint by ~60-70%.
+- **`WRITE_DELAY=10000`**: MVStore dirty chunk flushes are coalesced into 10-second batches instead of the default 500ms sync frequency.
+- **`TRACE_LEVEL_FILE=0`**: Disables `.trace.db` transaction logging to avoid unnecessary file I/O.
+- **`CACHE_SIZE=65536`**: Retains 64MB of data pages in memory, reducing eviction and page churn.
+- **`DataSourceBuilder.tuneH2Url`**: Automatically enforces these tuning parameters across all file-based H2 connections, even when external runtime arguments or container scripts pass an unparameterized JDBC path.
 
 ## Concurrency and transactions
 

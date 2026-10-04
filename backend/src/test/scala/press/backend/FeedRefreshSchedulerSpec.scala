@@ -358,3 +358,82 @@ final class FeedRefreshSchedulerSpec
       finally handle.foreach(_.cancel())
     finally
       server.shutdown()
+
+  test("background tick handles HTTP 200 with identical body content via body hash"):
+    val server = MockWebServer()
+    // Initial subscribe returns 200 without conditional headers (ETag/Last-Modified)
+    server.enqueue(
+      MockResponse()
+        .setResponseCode(200)
+        .setBody(rssFixture)
+        .addHeader("Content-Type", "application/rss+xml; charset=utf-8")
+    )
+    server.start()
+    val mem = "press_refresh_sched_body_hash"
+    val cfg = AppConfig(
+      ConfigFactory
+        .parseString(s"""press {
+        http.host = "127.0.0.1"
+        http.port = 0
+        jdbc.url = "jdbc:h2:mem:$mem;DB_CLOSE_DELAY=-1"
+        jdbc.user = sa
+        jdbc.password = ""
+        allow-registrations = true
+        image-proxy-enabled = false
+        demo-account-enabled = false
+        app-version = "test"
+        refresh {
+          enabled = true
+          tick-interval = 200ms
+          min-interval-per-feed = 100ms
+          per-host-min-interval = 50ms
+          parallelism = 2
+          max-backoff-exponent = 4
+        }
+        }""")
+        .resolve()
+    )
+    val ds = DataSourceBuilder.build(cfg)
+    SchemaMigrationRunner.run(ds)
+    given org.apache.pekko.actor.ActorSystem = system
+    given scala.concurrent.ExecutionContext = system.dispatcher
+    val route = PressRoutes.build(ds, cfg, PressRouteTestSupport.blockingDispatcher(using system))
+    try
+      val feedUrl = server.url("/feed-hash.xml").toString
+      Post(
+        "/rest/user/initialSetup",
+        HttpEntity(ContentTypes.`application/json`, """{"name":"userhash","password":"secret12","email":"a@b.c"}""")
+      ) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      val creds = BasicHttpCredentials("userhash", "secret12")
+      var subId = 0L
+      Post(
+        "/rest/feed/subscribe",
+        HttpEntity(ContentTypes.`application/json`, s"""{"title":"Feed Hash","url":"$feedUrl"}""")
+      ) ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+        subId = responseAs[Long]
+
+      // Initial subscribe request was consumed from server.takeRequest
+      val subReq = server.takeRequest(1, TimeUnit.SECONDS)
+      subReq should not be null
+
+      // Enqueue identical HTTP 200 body (no 304, no etag) for next refresh tick
+      server.enqueue(
+        MockResponse()
+          .setResponseCode(200)
+          .setBody(rssFixture)
+          .addHeader("Content-Type", "application/rss+xml; charset=utf-8")
+      )
+      val handle = FeedRefreshScheduler.start(ds, cfg, PressRouteTestSupport.blockingDispatcher(using system))
+      try
+        eventually:
+          val recordedReq = server.takeRequest(1, TimeUnit.SECONDS)
+          recordedReq should not be null
+        Get(s"/rest/feed/entries?id=$subId&readType=ALL") ~> addCredentials(creds) ~> route ~> check:
+          status shouldBe StatusCodes.OK
+          responseAs[Entries].entries should have length 1
+      finally handle.foreach(_.cancel())
+    finally
+      server.shutdown()
+

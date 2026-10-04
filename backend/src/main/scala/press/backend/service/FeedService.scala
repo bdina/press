@@ -23,6 +23,19 @@ object FeedService:
   private val MaxLimit = 1000
   private val DefaultMaxFeedBytes = 5_242_880
 
+  private def sha256Hex(bytes: Array[Byte]): String =
+    val md = java.security.MessageDigest.getInstance("SHA-256")
+    val digest = md.digest(bytes)
+    val sb = new java.lang.StringBuilder(digest.length * 2)
+    var i = 0
+    while i < digest.length do
+      val b = digest(i).toInt & 0xff
+      if b < 16 then
+        val _ = sb.append('0')
+      val _ = sb.append(Integer.toHexString(b))
+      i += 1
+    sb.toString
+
   def fetchInfo(req: FeedInfoRequest): Either[ApiError, FeedInfo] =
     fetchInfo(req, DefaultMaxFeedBytes)
 
@@ -64,12 +77,13 @@ object FeedService:
                 Left(ApiError("unexpected 304 not modified", Some("FETCH_FAILED")))
               case Right(RssHttpFetch.FetchResult.Modified(result)) =>
                 val fetchedAt = Instant.now()
+                val bodyHash = sha256Hex(result.bytes)
                 RssParser.parse(result.bytes) match
                   case Left(msg) => Left(ApiError(msg, Some("PARSE_FAILED")))
-                  case Right(triple) => Right((result.resolvedUrl, triple, fetchedAt, result.etag, result.lastModified))
+                  case Right(triple) => Right((result.resolvedUrl, triple, fetchedAt, result.etag, result.lastModified, bodyHash))
           fetched match
             case Left(e) => Left(e)
-            case Right((resolvedUrl, (ft, fl, items), fetchedAt, etagOpt, lmOpt)) =>
+            case Right((resolvedUrl, (ft, fl, items), fetchedAt, etagOpt, lmOpt, bodyHash)) =>
               Using.resource(ds.getConnection): c =>
                 c.setAutoCommit(false)
                 try
@@ -91,11 +105,10 @@ object FeedService:
                       val subId =
                         JdbcFeedSubscriptionRepository.insert(c, auth.userId, feedId, catOpt, title, pos)
                       c.commit()
-                      if etagOpt.isDefined || lmOpt.isDefined then
-                        press.backend.cache.PressCache.current.feedHttpState.put(
-                          feedId,
-                          press.backend.cache.FeedHttpState(etagOpt, lmOpt)
-                        )
+                      press.backend.cache.PressCache.current.feedHttpState.put(
+                        feedId,
+                        press.backend.cache.FeedHttpState(etagOpt, lmOpt, Some(bodyHash))
+                      )
                       press.backend.cache.PressCache.current.invalidateCategoryTree(auth.userId)
                       UiUpdateNotifier.publishTreeAndEntries(auth.userId, "feed.subscribe")
                       Right(subId)
@@ -215,6 +228,7 @@ object FeedService:
     val httpState = cache.feedHttpState.get(feedId)
     val cachedEtag = httpState.flatMap(_.etag)
     val cachedLastMod = httpState.flatMap(_.lastModified)
+    val cachedContentHash = httpState.flatMap(_.contentHash)
     RssHttpFetch.fetch(rssUrl, maxFeedBytes, cachedEtag, cachedLastMod) match
       case Left(msg) =>
         Using.resource(ds.getConnection): c =>
@@ -227,26 +241,42 @@ object FeedService:
         true
       case Right(RssHttpFetch.FetchResult.Modified(fetched)) =>
         val fetchedAt = Instant.now()
-        if fetched.etag.isDefined || fetched.lastModified.isDefined then
-          cache.feedHttpState.put(feedId, press.backend.cache.FeedHttpState(fetched.etag, fetched.lastModified))
-        RssParser.parse(fetched.bytes) match
-          case Left(msg) =>
-            Using.resource(ds.getConnection): c =>
-              JdbcFeedRepository.recordFetchFailure(c, feedId, msg)
-            false
-          case Right((ft, fl, items)) =>
-            Using.resource(ds.getConnection): c =>
-              c.setAutoCommit(false)
-              try
-                JdbcFeedRepository.updateAfterSuccessfulFetch(c, feedId, ft, fl, fetchedAt)
-                JdbcFeedEntryRepository.upsertFeedItems(c, feedId, items)
-                c.commit()
-                true
-              catch
-                case e: Exception =>
-                  c.rollback()
-                  log.error("refreshSingleFeed database error feedId={}", java.lang.Long.valueOf(feedId), e)
-                  throw e
+        val newHash = sha256Hex(fetched.bytes)
+        if cachedContentHash.contains(newHash) then
+          cache.feedHttpState.put(
+            feedId,
+            press.backend.cache.FeedHttpState(
+              fetched.etag.orElse(cachedEtag),
+              fetched.lastModified.orElse(cachedLastMod),
+              Some(newHash)
+            )
+          )
+          Using.resource(ds.getConnection): c =>
+            JdbcFeedRepository.recordFetchSuccessTimestamp(c, feedId, fetchedAt)
+          true
+        else
+          cache.feedHttpState.put(
+            feedId,
+            press.backend.cache.FeedHttpState(fetched.etag, fetched.lastModified, Some(newHash))
+          )
+          RssParser.parse(fetched.bytes) match
+            case Left(msg) =>
+              Using.resource(ds.getConnection): c =>
+                JdbcFeedRepository.recordFetchFailure(c, feedId, msg)
+              false
+            case Right((ft, fl, items)) =>
+              Using.resource(ds.getConnection): c =>
+                c.setAutoCommit(false)
+                try
+                  JdbcFeedRepository.updateAfterSuccessfulFetch(c, feedId, ft, fl, fetchedAt)
+                  JdbcFeedEntryRepository.upsertFeedItems(c, feedId, items)
+                  c.commit()
+                  true
+                catch
+                  case e: Exception =>
+                    c.rollback()
+                    log.error("refreshSingleFeed database error feedId={}", java.lang.Long.valueOf(feedId), e)
+                    throw e
 
   def refreshAll(ds: DataSource, auth: AuthUser): Either[ApiError, Unit] =
     refreshAll(ds, auth, DefaultMaxFeedBytes)
@@ -343,7 +373,7 @@ object FeedService:
             if categoryMissing then Left(ApiError("category not found", Some("NOT_FOUND")))
             else
               val urlFetched
-                  : Either[ApiError, Option[(String, (Option[String], Option[String], List[JdbcFeedEntryRepository.FeedItemUpsert]), Instant)]] =
+                  : Either[ApiError, Option[(String, (Option[String], Option[String], List[JdbcFeedEntryRepository.FeedItemUpsert]), Instant, Option[String], Option[String], String)]] =
                 body.url match
                   case None => Right(None)
                   case Some(raw) =>
@@ -356,10 +386,11 @@ object FeedService:
                           Left(ApiError("unexpected 304 not modified", Some("FETCH_FAILED")))
                         case Right(RssHttpFetch.FetchResult.Modified(result)) =>
                           val fetchedAt = Instant.now()
+                          val bodyHash = sha256Hex(result.bytes)
                           RssParser.parse(result.bytes) match
                             case Left(msg) => Left(ApiError(msg, Some("PARSE_FAILED")))
                             case Right((ft, fl, items)) =>
-                              Right(Some((result.resolvedUrl, (ft, fl, items), fetchedAt)))
+                              Right(Some((result.resolvedUrl, (ft, fl, items), fetchedAt, result.etag, result.lastModified, bodyHash)))
               urlFetched match
                 case Left(e) => Left(e)
                 case Right(urlOp) =>
@@ -372,9 +403,9 @@ object FeedService:
                         Left(ApiError("subscription not found", Some("NOT_FOUND")))
                       else
                         val sn = subNow.get
-                        val urlStep: Either[ApiError, Unit] = urlOp match
-                          case None => Right(())
-                          case Some((newUrl, (ft, fl, items), fetchedAt)) =>
+                        val urlStep: Either[ApiError, Option[(Long, Option[String], Option[String], String)]] = urlOp match
+                          case None => Right(None)
+                          case Some((newUrl, (ft, fl, items), fetchedAt, etagOpt, lmOpt, bodyHash)) =>
                             val feedId =
                               JdbcFeedRepository.findIdByRssUrl(c, newUrl).getOrElse(
                                 JdbcFeedRepository.insertBare(c, newUrl)
@@ -397,13 +428,13 @@ object FeedService:
                                     feedId
                                   )
                                 then Left(ApiError("subscription not found", Some("NOT_FOUND")))
-                                else Right(())
-                              else Right(())
+                                else Right(Some((feedId, etagOpt, lmOpt, bodyHash)))
+                              else Right(Some((feedId, etagOpt, lmOpt, bodyHash)))
                         urlStep match
                           case Left(e) =>
                             c.rollback()
                             Left(e)
-                          case Right(()) =>
+                          case Right(cachedInfoOpt) =>
                             val rest = applyModify(c, auth.userId, body, catField)
                             rest match
                               case Left(e) =>
@@ -411,6 +442,11 @@ object FeedService:
                                 Left(e)
                               case Right(()) =>
                                 c.commit()
+                                cachedInfoOpt.foreach: (fid, etagOpt, lmOpt, bHash) =>
+                                  press.backend.cache.PressCache.current.feedHttpState.put(
+                                    fid,
+                                    press.backend.cache.FeedHttpState(etagOpt, lmOpt, Some(bHash))
+                                  )
                                 press.backend.cache.PressCache.current.invalidateCategoryTree(auth.userId)
                                 if urlOp.isDefined then
                                   UiUpdateNotifier.publishTreeAndEntries(auth.userId, "feed.modify")
