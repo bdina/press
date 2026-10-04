@@ -32,7 +32,9 @@ object FeedService:
     else
       RssHttpFetch.fetchOrDiscover(url, maxFeedBytes) match
         case Left(msg) => Left(ApiError(msg, Some("FETCH_FAILED")))
-        case Right(fetched) =>
+        case Right(RssHttpFetch.FetchResult.NotModified) =>
+          Left(ApiError("unexpected 304 not modified", Some("FETCH_FAILED")))
+        case Right(RssHttpFetch.FetchResult.Modified(fetched)) =>
           RssParser.parse(fetched.bytes) match
             case Left(msg) => Left(ApiError(msg, Some("PARSE_FAILED")))
             case Right((ftitle, flink, _)) =>
@@ -58,14 +60,16 @@ object FeedService:
           val fetched =
             RssHttpFetch.fetchOrDiscover(url, maxFeedBytes) match
               case Left(msg) => Left(ApiError(msg, Some("FETCH_FAILED")))
-              case Right(result) =>
+              case Right(RssHttpFetch.FetchResult.NotModified) =>
+                Left(ApiError("unexpected 304 not modified", Some("FETCH_FAILED")))
+              case Right(RssHttpFetch.FetchResult.Modified(result)) =>
                 val fetchedAt = Instant.now()
                 RssParser.parse(result.bytes) match
                   case Left(msg) => Left(ApiError(msg, Some("PARSE_FAILED")))
-                  case Right(triple) => Right((result.resolvedUrl, triple, fetchedAt))
+                  case Right(triple) => Right((result.resolvedUrl, triple, fetchedAt, result.etag, result.lastModified))
           fetched match
             case Left(e) => Left(e)
-            case Right((resolvedUrl, (ft, fl, items), fetchedAt)) =>
+            case Right((resolvedUrl, (ft, fl, items), fetchedAt, etagOpt, lmOpt)) =>
               Using.resource(ds.getConnection): c =>
                 c.setAutoCommit(false)
                 try
@@ -87,6 +91,11 @@ object FeedService:
                       val subId =
                         JdbcFeedSubscriptionRepository.insert(c, auth.userId, feedId, catOpt, title, pos)
                       c.commit()
+                      if etagOpt.isDefined || lmOpt.isDefined then
+                        press.backend.cache.PressCache.current.feedHttpState.put(
+                          feedId,
+                          press.backend.cache.FeedHttpState(etagOpt, lmOpt)
+                        )
                       press.backend.cache.PressCache.current.invalidateCategoryTree(auth.userId)
                       UiUpdateNotifier.publishTreeAndEntries(auth.userId, "feed.subscribe")
                       Right(subId)
@@ -97,8 +106,10 @@ object FeedService:
 
   def unsubscribe(ds: DataSource, auth: AuthUser, subscriptionId: Long): Either[ApiError, Unit] =
     Using.resource(ds.getConnection): c =>
+      val feedIdOpt = JdbcFeedSubscriptionRepository.findByIdForUser(c, auth.userId, subscriptionId).map(_.feedId)
       if JdbcFeedSubscriptionRepository.delete(c, auth.userId, subscriptionId) then
         press.backend.cache.PressCache.current.invalidateCategoryTree(auth.userId)
+        feedIdOpt.foreach(fid => press.backend.cache.PressCache.current.feedHttpState.invalidate(fid))
         UiUpdateNotifier.publishTreeAndEntries(auth.userId, "feed.unsubscribe")
         Right(())
       else Left(ApiError("subscription not found", Some("NOT_FOUND")))
@@ -200,14 +211,25 @@ object FeedService:
     refreshSingleFeed(ds, feedId, rssUrl, DefaultMaxFeedBytes)
 
   def refreshSingleFeed(ds: DataSource, feedId: Long, rssUrl: String, maxFeedBytes: Int): Boolean =
-    RssHttpFetch.fetch(rssUrl, maxFeedBytes) match
+    val cache = press.backend.cache.PressCache.current
+    val httpState = cache.feedHttpState.get(feedId)
+    val cachedEtag = httpState.flatMap(_.etag)
+    val cachedLastMod = httpState.flatMap(_.lastModified)
+    RssHttpFetch.fetch(rssUrl, maxFeedBytes, cachedEtag, cachedLastMod) match
       case Left(msg) =>
         Using.resource(ds.getConnection): c =>
           JdbcFeedRepository.recordFetchFailure(c, feedId, msg)
         false
-      case Right(bytes) =>
+      case Right(RssHttpFetch.FetchResult.NotModified) =>
         val fetchedAt = Instant.now()
-        RssParser.parse(bytes) match
+        Using.resource(ds.getConnection): c =>
+          JdbcFeedRepository.recordFetchSuccessTimestamp(c, feedId, fetchedAt)
+        true
+      case Right(RssHttpFetch.FetchResult.Modified(fetched)) =>
+        val fetchedAt = Instant.now()
+        if fetched.etag.isDefined || fetched.lastModified.isDefined then
+          cache.feedHttpState.put(feedId, press.backend.cache.FeedHttpState(fetched.etag, fetched.lastModified))
+        RssParser.parse(fetched.bytes) match
           case Left(msg) =>
             Using.resource(ds.getConnection): c =>
               JdbcFeedRepository.recordFetchFailure(c, feedId, msg)
@@ -330,7 +352,9 @@ object FeedService:
                     else
                       RssHttpFetch.fetchOrDiscover(u, maxFeedBytes) match
                         case Left(msg) => Left(ApiError(msg, Some("FETCH_FAILED")))
-                        case Right(result) =>
+                        case Right(RssHttpFetch.FetchResult.NotModified) =>
+                          Left(ApiError("unexpected 304 not modified", Some("FETCH_FAILED")))
+                        case Right(RssHttpFetch.FetchResult.Modified(result)) =>
                           val fetchedAt = Instant.now()
                           RssParser.parse(result.bytes) match
                             case Left(msg) => Left(ApiError(msg, Some("PARSE_FAILED")))

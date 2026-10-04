@@ -11,6 +11,11 @@ final case class EntryContentPayload(
   contentMime: Option[String]
 )
 
+final case class FeedHttpState(
+  etag: Option[String],
+  lastModified: Option[String]
+)
+
 final class PressCache(val config: CacheConfig):
   val entryContent: LruCache[Long, EntryContentPayload] =
     new LruCache[Long, EntryContentPayload](
@@ -20,6 +25,11 @@ final class PressCache(val config: CacheConfig):
   val entryGuid: LruCache[(Long, String), Long] =
     new LruCache[(Long, String), Long](
       if config.enabled then config.entryGuidMax else 0
+    )
+
+  val feedHttpState: LruCache[Long, FeedHttpState] =
+    new LruCache[Long, FeedHttpState](
+      if config.enabled then 10000 else 0
     )
 
   val userSettings: LruCache[Long, Settings] =
@@ -61,6 +71,7 @@ final class PressCache(val config: CacheConfig):
   def clearAll(): Unit =
     entryContent.invalidateAll()
     entryGuid.invalidateAll()
+    feedHttpState.invalidateAll()
     userSettings.invalidateAll()
     categoryTree.invalidateAll()
     userAuthBasic.invalidateAll()

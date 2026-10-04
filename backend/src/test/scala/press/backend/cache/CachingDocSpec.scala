@@ -33,6 +33,7 @@ final class CachingDocSpec extends AnyFunSuite, Matchers:
     assert(content.contains("categoryTree"), "ARCHITECTURE.md should document categoryTree cache")
     assert(content.contains("userAuthBasic"), "ARCHITECTURE.md should document userAuthBasic cache")
     assert(content.contains("userAuthApiKey"), "ARCHITECTURE.md should document userAuthApiKey cache")
+    assert(content.contains("feedHttpState"), "ARCHITECTURE.md should document feedHttpState cache")
     assert(content.contains("press.cache"), "ARCHITECTURE.md should document press.cache configuration")
 
   test("DATA_MODEL.md cross-references in-memory caching architecture"):

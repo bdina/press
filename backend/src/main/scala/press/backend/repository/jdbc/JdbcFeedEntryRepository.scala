@@ -43,47 +43,67 @@ object JdbcFeedEntryRepository:
         fromDb
     existingId match
       case Some(entryId) =>
-        Using.resource(
-          c.prepareStatement(
-            """UPDATE feed_entry SET url = ?, author = ?, published = ? WHERE id = ?""".stripMargin
-          )
-        ): st =>
-          st.setString(1, it.url.orNull)
-          st.setString(2, it.author.orNull)
-          it.published match
-            case None => st.setNull(3, java.sql.Types.TIMESTAMP)
-            case Some(inst) => st.setTimestamp(3, Timestamp.from(inst))
-          st.setLong(4, entryId)
-          val _ = st.executeUpdate()
-          ()
-        val updContent = Using.resource(
-          c.prepareStatement(
-            """UPDATE feed_entry_content SET title = ?, content = ?, content_mime = ?
-              |WHERE entry_id = ?""".stripMargin
-          )
-        ): st =>
-          st.setString(1, it.title.orNull)
-          st.setString(2, it.content.orNull)
-          st.setString(3, it.contentMime.orNull)
-          st.setLong(4, entryId)
-          st.executeUpdate()
-        if updContent == 0 then
+        val existingContent = cache.entryContent.get(entryId).orElse:
           Using.resource(
-            c.prepareStatement(
-              """INSERT INTO feed_entry_content (entry_id, title, content, content_mime)
-                |VALUES (?, ?, ?, ?)""".stripMargin
-            )
+            c.prepareStatement("SELECT title, content, content_mime FROM feed_entry_content WHERE entry_id = ?")
           ): st =>
             st.setLong(1, entryId)
-            st.setString(2, it.title.orNull)
-            st.setString(3, it.content.orNull)
-            st.setString(4, it.contentMime.orNull)
+            Using.resource(st.executeQuery()): rs =>
+              if rs.next() then
+                val p = press.backend.cache.EntryContentPayload(
+                  Option(rs.getString(1)),
+                  Option(rs.getString(2)),
+                  Option(rs.getString(3))
+                )
+                cache.entryContent.put(entryId, p)
+                Some(p)
+              else None
+
+        val contentMatches = existingContent.exists: ec =>
+          ec.title == it.title && ec.content == it.content && ec.contentMime == it.contentMime
+
+        if !contentMatches then
+          Using.resource(
+            c.prepareStatement(
+              """UPDATE feed_entry SET url = ?, author = ?, published = ? WHERE id = ?""".stripMargin
+            )
+          ): st =>
+            st.setString(1, it.url.orNull)
+            st.setString(2, it.author.orNull)
+            it.published match
+              case None => st.setNull(3, java.sql.Types.TIMESTAMP)
+              case Some(inst) => st.setTimestamp(3, Timestamp.from(inst))
+            st.setLong(4, entryId)
             val _ = st.executeUpdate()
             ()
-        cache.entryContent.put(
-          entryId,
-          press.backend.cache.EntryContentPayload(it.title, it.content, it.contentMime)
-        )
+          val updContent = Using.resource(
+            c.prepareStatement(
+              """UPDATE feed_entry_content SET title = ?, content = ?, content_mime = ?
+                |WHERE entry_id = ?""".stripMargin
+            )
+          ): st =>
+            st.setString(1, it.title.orNull)
+            st.setString(2, it.content.orNull)
+            st.setString(3, it.contentMime.orNull)
+            st.setLong(4, entryId)
+            st.executeUpdate()
+          if updContent == 0 then
+            Using.resource(
+              c.prepareStatement(
+                """INSERT INTO feed_entry_content (entry_id, title, content, content_mime)
+                  |VALUES (?, ?, ?, ?)""".stripMargin
+              )
+            ): st =>
+              st.setLong(1, entryId)
+              st.setString(2, it.title.orNull)
+              st.setString(3, it.content.orNull)
+              st.setString(4, it.contentMime.orNull)
+              val _ = st.executeUpdate()
+              ()
+          cache.entryContent.put(
+            entryId,
+            press.backend.cache.EntryContentPayload(it.title, it.content, it.contentMime)
+          )
       case None =>
         val entryId = Using.resource(
           c.prepareStatement(

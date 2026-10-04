@@ -17,8 +17,14 @@ object RssHttpFetch:
 
   final case class FetchedFeed(
       bytes: Array[Byte],
-      resolvedUrl: String
+      resolvedUrl: String,
+      etag: Option[String] = None,
+      lastModified: Option[String] = None
   )
+
+  enum FetchResult:
+    case Modified(feed: FetchedFeed)
+    case NotModified
 
   private lazy val defaultMaxFeedBytes: Int =
     val c = ConfigFactory.load()
@@ -37,17 +43,41 @@ object RssHttpFetch:
       .followRedirects(HttpClient.Redirect.NEVER)
       .build()
 
-  def fetch(url: String, maxFeedBytes: Int = defaultMaxFeedBytes): Either[String, Array[Byte]] =
-    fetchOrDiscover(url, maxFeedBytes).map(_.bytes)
-
-  def fetchOrDiscover(
+  def fetch(
       url: String,
-      maxFeedBytes: Int = defaultMaxFeedBytes
-  ): Either[String, FetchedFeed] =
+      maxFeedBytes: Int = defaultMaxFeedBytes,
+      etag: Option[String] = None,
+      lastModified: Option[String] = None
+  ): Either[String, FetchResult] =
     parseInitialUri(url.trim) match
       case Left(msg) => Left(msg)
       case Right(uri) =>
-        getFollowingRedirectsOrDiscover(uri, MaxRedirects, maxFeedBytes, allowDiscovery = true)
+        getFollowingRedirectsOrDiscover(
+          uri,
+          MaxRedirects,
+          maxFeedBytes,
+          allowDiscovery = false,
+          etag = etag,
+          lastModified = lastModified
+        )
+
+  def fetchOrDiscover(
+      url: String,
+      maxFeedBytes: Int = defaultMaxFeedBytes,
+      etag: Option[String] = None,
+      lastModified: Option[String] = None
+  ): Either[String, FetchResult] =
+    parseInitialUri(url.trim) match
+      case Left(msg) => Left(msg)
+      case Right(uri) =>
+        getFollowingRedirectsOrDiscover(
+          uri,
+          MaxRedirects,
+          maxFeedBytes,
+          allowDiscovery = true,
+          etag = etag,
+          lastModified = lastModified
+        )
 
   private def parseInitialUri(trimmed: String): Either[String, URI] =
     if trimmed.isEmpty then Left("invalid URL: empty")
@@ -69,19 +99,35 @@ object RssHttpFetch:
       uri: URI,
       redirectsRemaining: Int,
       maxFeedBytes: Int,
-      allowDiscovery: Boolean
-  ): Either[String, FetchedFeed] =
-    val req =
+      allowDiscovery: Boolean,
+      etag: Option[String] = None,
+      lastModified: Option[String] = None
+  ): Either[String, FetchResult] =
+    val reqBuilder =
       HttpRequest
         .newBuilder(uri)
         .timeout(Duration.ofSeconds(45))
         .header("User-Agent", "PRESS/0.1")
         .GET()
-        .build()
+    etag.foreach(e => reqBuilder.header("If-None-Match", e))
+    lastModified.foreach(lm => reqBuilder.header("If-Modified-Since", lm))
+    val req = reqBuilder.build()
     try
       val resp = client.send(req, HttpResponse.BodyHandlers.ofInputStream())
       val code = resp.statusCode()
-      if isRedirect(code) then followRedirectOrDiscover(resp, redirectsRemaining, maxFeedBytes, allowDiscovery)
+      if code == 304 then
+        LimitedBodyReader.discard(resp.body())
+        log.debug("rssFetch notModified status=304 url={}", urlForLog(uri))
+        Right(FetchResult.NotModified)
+      else if isRedirect(code) then
+        followRedirectOrDiscover(
+          resp,
+          redirectsRemaining,
+          maxFeedBytes,
+          allowDiscovery,
+          etag,
+          lastModified
+        )
       else if code >= 200 && code < 300 then
         LimitedBodyReader.readAll(resp.body(), maxFeedBytes) match
           case Left(msg) =>
@@ -120,7 +166,9 @@ object RssHttpFetch:
                 java.lang.Integer.valueOf(body.length),
                 urlForLog(uri)
               )
-              Right(FetchedFeed(body, uri.toString))
+              val etagOpt = resp.headers().firstValue("ETag").toScala.map(_.trim).filter(_.nonEmpty)
+              val lmOpt = resp.headers().firstValue("Last-Modified").toScala.map(_.trim).filter(_.nonEmpty)
+              Right(FetchResult.Modified(FetchedFeed(body, uri.toString, etagOpt, lmOpt)))
       else
         LimitedBodyReader.discard(resp.body())
         log.debug("rssFetch httpError status={} url={}", java.lang.Integer.valueOf(code), urlForLog(uri))
@@ -141,8 +189,10 @@ object RssHttpFetch:
       resp: HttpResponse[java.io.InputStream],
       redirectsRemaining: Int,
       maxFeedBytes: Int,
-      allowDiscovery: Boolean
-  ): Either[String, FetchedFeed] =
+      allowDiscovery: Boolean,
+      etag: Option[String],
+      lastModified: Option[String]
+  ): Either[String, FetchResult] =
     LimitedBodyReader.discard(resp.body())
     if redirectsRemaining <= 0 then Left(s"too many HTTP redirects (limit is $MaxRedirects)")
     else
@@ -154,7 +204,14 @@ object RssHttpFetch:
           resolveRedirectTarget(priorUri, rawLoc) match
             case Left(msg) => Left(msg)
             case Right(next) =>
-              getFollowingRedirectsOrDiscover(next, redirectsRemaining - 1, maxFeedBytes, allowDiscovery)
+              getFollowingRedirectsOrDiscover(
+                next,
+                redirectsRemaining - 1,
+                maxFeedBytes,
+                allowDiscovery,
+                etag,
+                lastModified
+              )
 
   private def resolveRedirectTarget(priorUri: URI, rawLocation: String): Either[String, URI] =
     val loc = rawLocation.trim

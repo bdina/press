@@ -52,6 +52,22 @@ object JdbcFeedRepository:
       st.executeUpdate()
       ()
 
+  def recordFetchSuccessTimestamp(
+      c: Connection,
+      feedId: Long,
+      refreshedAt: Instant
+  ): Unit =
+    Using.resource(
+      c.prepareStatement(
+        """UPDATE feed SET last_refresh = ?, message = NULL, error_count = 0
+          |WHERE id = ?""".stripMargin
+      )
+    ): st =>
+      st.setTimestamp(1, Timestamp.from(refreshedAt))
+      st.setLong(2, feedId)
+      st.executeUpdate()
+      ()
+
   def listSubscribedFeeds(c: Connection): Seq[SubscribedFeedRow] =
     Using.resource(
       c.prepareStatement(

@@ -216,6 +216,7 @@ To optimize read latencies and bypass expensive operations (such as repeated PBK
 - **`categoryTree`**: Caches `CategoryTree` structures keyed by `userId: Long`. Invalidated on any category creation, rename, move, deletion, collapse toggle, or subscription feed assignment.
 - **`userAuthBasic`**: Caches authenticated `AuthUser` tuples keyed by `(username, rawPassword)` with a bounded 5-minute TTL. Shields the server from repeated 310,000-iteration PBKDF2 computations on high-frequency API polling while invalidating immediately upon password changes, profile edits, or user deletions.
 - **`userAuthApiKey`**: Caches `AuthUser` keyed by API key string; invalidated on user edits, API key regeneration, or account deletion.
+- **`feedHttpState`**: Caches HTTP conditional header state (`etag` and `lastModified`) keyed by `feedId: Long`. Used during periodic feed refresh to send `If-None-Match` and `If-Modified-Since` headers, allowing `304 Not Modified` responses to bypass XML parsing and database writes completely.
 
 ## Concurrency and transactions
 

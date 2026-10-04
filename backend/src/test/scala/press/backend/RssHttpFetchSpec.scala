@@ -36,7 +36,8 @@ final class RssHttpFetchSpec extends AnyFunSuite, Matchers:
       )
       val u = server.url("/a.xml").toString
       RssHttpFetch.fetch(u) match
-        case Right(bytes) => bytes.length should be > 0
+        case Right(RssHttpFetch.FetchResult.Modified(feed)) => feed.bytes.length should be > 0
+        case Right(RssHttpFetch.FetchResult.NotModified) => fail("unexpected 304")
         case Left(msg) => fail(msg)
     finally server.shutdown()
 
@@ -147,7 +148,8 @@ final class RssHttpFetchSpec extends AnyFunSuite, Matchers:
       val pageUrl = server.url("/page").toString
       RssHttpFetch.fetchOrDiscover(pageUrl) match
         case Left(msg) => fail(s"fetchOrDiscover failed: $msg")
-        case Right(fetched) =>
+        case Right(RssHttpFetch.FetchResult.NotModified) => fail("unexpected 304")
+        case Right(RssHttpFetch.FetchResult.Modified(fetched)) =>
           fetched.resolvedUrl shouldBe feedUrl
           fetched.bytes.length should be > 0
     finally server.shutdown()
@@ -171,7 +173,8 @@ final class RssHttpFetchSpec extends AnyFunSuite, Matchers:
       val expectedFeedUrl = server.url("/rss.xml").toString
       RssHttpFetch.fetchOrDiscover(pageUrl) match
         case Left(msg) => fail(s"fetchOrDiscover failed: $msg")
-        case Right(fetched) =>
+        case Right(RssHttpFetch.FetchResult.NotModified) => fail("unexpected 304")
+        case Right(RssHttpFetch.FetchResult.Modified(fetched)) =>
           fetched.resolvedUrl shouldBe expectedFeedUrl
           fetched.bytes.length should be > 0
     finally server.shutdown()
@@ -203,7 +206,49 @@ final class RssHttpFetchSpec extends AnyFunSuite, Matchers:
       val pageUrl = server.url("/latest-from-nhpr-rss").toString
       RssHttpFetch.fetchOrDiscover(pageUrl) match
         case Left(msg) => fail(s"fetchOrDiscover failed: $msg")
-        case Right(fetched) =>
+        case Right(RssHttpFetch.FetchResult.NotModified) => fail("unexpected 304")
+        case Right(RssHttpFetch.FetchResult.Modified(fetched)) =>
           fetched.resolvedUrl shouldBe feedUrl
           fetched.bytes.length should be > 0
+    finally server.shutdown()
+
+  test("fetch sends conditional headers when etag and lastModified are provided"):
+    val server = MockWebServer()
+    server.enqueue(
+      MockResponse()
+        .setResponseCode(200)
+        .setBody(rssFixture)
+        .addHeader("Content-Type", "application/rss+xml; charset=utf-8")
+        .addHeader("ETag", "\"tag123\"")
+        .addHeader("Last-Modified", "Sun, 04 Oct 2026 12:00:00 GMT")
+    )
+    server.start()
+    try
+      val u = server.url("/feed.xml").toString
+      RssHttpFetch.fetch(u, etag = Some("\"prev-tag\""), lastModified = Some("Sat, 03 Oct 2026 12:00:00 GMT")) match
+        case Left(msg) => fail(msg)
+        case Right(RssHttpFetch.FetchResult.NotModified) => fail("unexpected 304")
+        case Right(RssHttpFetch.FetchResult.Modified(feed)) =>
+          feed.etag shouldBe Some("\"tag123\"")
+          feed.lastModified shouldBe Some("Sun, 04 Oct 2026 12:00:00 GMT")
+      val req = server.takeRequest()
+      req.getHeader("If-None-Match") shouldBe "\"prev-tag\""
+      req.getHeader("If-Modified-Since") shouldBe "Sat, 03 Oct 2026 12:00:00 GMT"
+    finally server.shutdown()
+
+  test("fetch returns NotModified on HTTP 304 response"):
+    val server = MockWebServer()
+    server.enqueue(
+      MockResponse()
+        .setResponseCode(304)
+    )
+    server.start()
+    try
+      val u = server.url("/feed.xml").toString
+      RssHttpFetch.fetch(u, etag = Some("\"cached\"")) match
+        case Right(RssHttpFetch.FetchResult.NotModified) => ()
+        case Right(RssHttpFetch.FetchResult.Modified(_)) => fail("expected NotModified")
+        case Left(msg) => fail(msg)
+      val req = server.takeRequest()
+      req.getHeader("If-None-Match") shouldBe "\"cached\""
     finally server.shutdown()
