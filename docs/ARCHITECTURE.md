@@ -106,7 +106,12 @@ press {
 
 ### `backend`
 
-- **Entry point**: `Main` creates `ActorSystem`, loads `AppConfig`, runs `SchemaMigrationRunner`, starts `Http().bindAndHandle`.
+- **Entry point**: `Main` supports `--healthcheck` (lightweight loopback HTTP probe against `/rest/server/get` for Docker
+  `HEALTHCHECK` and JVM AppCDS training; `9bbca48`), loads `AppConfig` (honoring `PRESS_*` environment overrides and
+  `version.properties` / manifest version fallback; `dbcd348`, `9bbca48`), runs `SchemaMigrationRunner`, starts
+  `Http().newServerAt(...).bind(route)` (with `pekko.http.server.enable-http2 = off` under Pekko HTTP 2.0.0; `7e75ad8`),
+  and wires Pekko `CoordinatedShutdown` (`PhaseServiceUnbind` -> HTTP unbind, `PhaseServiceRequestsDone` -> stop
+  `FeedRefreshScheduler`, `PhaseActorSystemTerminate` -> close `HikariDataSource`/H2 cleanly on `SIGTERM`).
 - **Routes**: one file per resource in `routes.*`, delegating to a **pure** `service` trait (returns `Future` or `Either`).
 - **Auth**:
   - **HTTP Basic** for API clients (CommaFeed OpenAPI `basicAuth`).

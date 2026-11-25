@@ -10,24 +10,24 @@ then **`nativeImage`** Gradle task from `buildSrc` (`compiler.native-image` plug
 
 ## Build flow
 
-1. `gradle :backend:shadowJar` — fat jar with service descriptors merged.
-2. `gradle :backend:nativeImage` — invokes `native-image` with options from `NativeImageTask`. Default is **dynamic glibc**
-   (no `--static` / musl) so H2 and JNI behave reliably. For static musl (tablo2hdhomerun-style), run
-   `gradle :backend:nativeImage -Ppress.native.staticMusl=true` once you have validated it in your environment.
+1. `gradle :backend:shadowJar` — fat jar with service descriptors merged (`META-INF/services/**` `DuplicatesStrategy.INCLUDE`), `**/*.tasty` excluded, `scala3-compiler` separated into `replCompiler`, and `version.properties` + manifest `Implementation-Version` populated (`dbcd348`).
+2. `gradle :backend:nativeImage` — invokes `native-image` with options from `NativeImageTask`. Default is **static `musl`** (`--static --libc=musl -march=native`, heap `64m`/`256m`/`64m`; `fbe39eb`), matching `tablo2hdhomerun` and validated end-to-end with H2, ROME, Logback, and outbound HTTPS TLS. Pass `-Ppress.native.staticMusl=false` to build a dynamic glibc binary if needed.
 
-Bundled Graal metadata is source-controlled in `backend/src/main/resources/META-INF/native-image/press.backend/`.
+Bundled GraalVM 25 unified metadata is source-controlled under `backend/src/main/resources/META-INF/native-image/`
+(`press.backend/reachability-metadata.json`, `press.backend/native-image.properties`, and
+`org.scala-lang/scala-lang/native-image.properties`; `fbe39eb`) and auto-discovered from `press.jar`.
 Generated tracing output is temporary under `backend/build/native-agent/`.
 
 ## Known risk areas
 
 | Area | Risk | Mitigation |
 |------|------|------------|
-| H2 JDBC driver | Reflection / resources | Run with agent if needed; add `resource-config.json` for H2 |
-| spray-json | Mostly static codecs; low reflection | Prefer explicit `jsonFormat`; agent trace if a rare edge case
-  appears |
-| Pekko | `reference.conf` merging | Keep `mergeReferenceConf` task; include generated resources |
-| DNS / HTTP client | URL connection providers | Native-image metadata from pekko-http client stack |
-| javax.xml / OPML | StAX parsers | Include JAXP service files; `mergeServiceFiles()` in shadow |
+| H2 JDBC driver | Reflection / resources | Traced in unified `reachability-metadata.json` (`org/h2/util/data.zip` + H2 classes) |
+| spray-json | Mostly static codecs; low reflection | Prefer explicit `jsonFormat`; agent trace if a rare edge case appears |
+| Pekko 2.0 | `reference.conf` merging & reflection | Keep Gradle 9 cached `mergeReferenceConf` task (`dbcd348`); trace Pekko 2.0 classes in `reachability-metadata.json` |
+| TLS / HTTP client | Outbound HTTPS RSS feed fetching on `scratch` | Copy `/etc/ssl/certs/ca-certificates.crt` + set `SSL_CERT_FILE` (`98307f4`); crypto providers in `reachability-metadata.json` |
+| javax.xml / OPML / ROME | Reflection / StAX parsers | Include ROME reflection metadata and `rome.properties` in `reachability-metadata.json`; `mergeServiceFiles()` in shadow |
+| Logback | Production `RollingFileAppender` vs `logback-test.xml` | `nativeAgentRuntimeExercise` forces `-Dlogback.configurationFile=logback.xml` (`fbe39eb`) |
 
 ## Agent workflow
 
@@ -41,13 +41,13 @@ Use GraalVM tracing agent metadata from both tests and a runtime API exerciser:
 What `refreshNativeMetadata` runs:
 
 - `:backend:nativeAgentTest` — backend test suite under `-agentlib:native-image-agent=...`.
-- `:backend:nativeAgentRuntimeExercise` — runs a JVM exerciser entrypoint (`press.backend.NativeAgentExercise`) that
-  starts the backend and calls representative REST + GReader routes (including success and error paths).
-- Merges output from tests and runtime exerciser via `config-merge-dir` and writes canonicalized metadata files back to
-  source control (`reflect-config.json`, `resource-config.json`, `proxy-config.json`, `jni-config.json`,
-  `serialization-config.json`). Before writing, entries matching `backend/src/main/native-agent/access-filter.json` are
-  removed from serialization (and reflect/jni lists) so stale excluded classes do not stay in git after the agent merged
-  old JSON.
+- `:backend:nativeAgentRuntimeExercise` — runs a JVM exerciser entrypoint (`press.backend.NativeAgentExercise`) with
+  production `logback.xml` that starts the backend, runs `Main.checkHealth`, and calls representative REST, GReader, and
+  ROME RSS/Atom paths.
+- Merges output from tests and runtime exerciser via `config-merge-dir`, filters excluded test classes via
+  `backend/src/main/native-agent/access-filter.json` (plus test-only resources/bundles), preserves positional list order
+  for `parameterTypes` and `proxy` arrays, and writes canonicalized `reachability-metadata.json` back to source control
+  (`fbe39eb`).
 
 Temporary agent output path:
 
@@ -89,25 +89,28 @@ gradle :backend:nativeImage
 - `./scripts/press-run jvm` starts `backend/build/libs/press.jar`
 - both default to `jdbc:h2:./data/press` unless `PRESS_JDBC_URL` is set
 
-`scripts/native-start` (runtime image entrypoint): runs `PRESS_NATIVE_BINARY` (default `/app/press`) with
-`PRESS_JDBC_URL` or `jdbc:h2:${PRESS_DATA_DIR:-/app/data}/press`, and `PRESS_HTTP_HOST` / `PRESS_HTTP_PORT`. For repo-local
-binaries use `./scripts/press-run native`.
+Container runtime entrypoint (`98307f4`): `Dockerfile.native` runs `/app/press` directly on `FROM scratch` as UID
+`10001` with `PRESS_DATA_DIR=/app/data`, `PRESS_LOG_DIR=/app/logs`, `SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt`,
+`STOPSIGNAL SIGTERM`, and built-in `--healthcheck` (`-XX:MinHeapSize=4m -XX:MaxHeapSize=16m -XX:MaxNewSize=8m`).
+For repo-local binaries use `./scripts/press-run native`.
 
 ## CI
 
 Workflow [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) builds `docker/press-ci-toolchain.Dockerfile` as
-`graalvm-dev:latest` (GraalVM native-image + Gradle + Node), then runs the same commands as local validation:
+`graalvm-dev:latest` (Ubuntu 26.04 + GraalVM CE 25.6.5.1 / `25i6` + Gradle 9.9.2 + musl 11.2.1 + static zlib 1.4), then
+runs the same commands as local validation:
 
 - **PR / push**: `./scripts/docker-build gradle test ...`
-- **Push to main/master only**: `./scripts/docker-build gradle :backend:nativeImage`, smoke scripts, artifact upload.
+- **Push to main/master only**: `./scripts/docker-build gradle :backend:nativeImage`, smoke scripts, artifact upload (`backend/build/backend`).
 
 This matches the recommended `./scripts/docker-build gradle …` workflow from the README; no host `java`/`gradle` install
 required on the runner beyond Docker.
 
 ## Docker
 
-Optional `Dockerfile.native` and `Dockerfile.jvm` mirroring tablo2hdhomerun; document image size and libc choice
-(glibc vs musl) once H2 validates.
+`Dockerfile.native` (74.8 MB static `musl` on `FROM scratch`) and `Dockerfile.jvm` (295 MB Temurin 25 Alpine with
+build-time AppCDS `app-cds.jsa` and `--healthcheck`) mirror `tablo2hdhomerun` (`98307f4`). Root `Dockerfile` also
+retains an opt-in `press-native-glibc` target (`-Ppress.native.staticMusl=false`) on `debian:bookworm-slim`.
 
 ## CommaFeed note
 

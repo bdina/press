@@ -81,19 +81,24 @@ docker compose -f docker-compose.yml -f docker-compose.bind-data.yml --profile j
 
 With Docker Compose v1 (no `docker compose` plugin), use the same `-f` flags with **`docker-compose`**.
 
-**Native image (longer build, smaller runtime):**
+**Native image (static `musl` on `scratch`, ~75 MB runtime):**
 
 ```bash
 docker compose --profile native build
 docker compose --profile native up
 ```
 
-The native stage builds with GraalVM Community Edition (CE) 25.3.4.1 (`25i3-25.0.4.1`) on Ubuntu 24.04 (see root
-[`Dockerfile`](Dockerfile) modeled after `tablo2hdhomerun`, plus [`Dockerfile.native`](Dockerfile.native) and
-[`Dockerfile.jvm`](Dockerfile.jvm); the wrapper and musl toolchain are set up in that build context) and needs
-substantial RAM (for example 8GB+ Docker memory limit). The runtime image is `debian:bookworm-slim` plus the binary
-and any `lib*.so` files from the build. For day-to-day development, prefer `./scripts/docker-build gradle :backend:nativeImage`
-with the `graalvm-dev` toolchain image (see [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for how CI builds
+The native stage builds with GraalVM Community Edition (CE) 25.6.5.1 (`25i6-25.0.5.1`), Gradle 9.9.2, musl 11.2.1, and
+static zlib 1.4 on Ubuntu 26.04 (see root [`Dockerfile`](Dockerfile) modeled after `tablo2hdhomerun`, plus
+[`Dockerfile.native`](Dockerfile.native) and [`Dockerfile.jvm`](Dockerfile.jvm); `98307f4`) and needs substantial RAM
+(for example 8GB+ Docker memory limit). By default (`fbe39eb`), `:backend:nativeImage` produces a fully static `musl`
+executable packaged onto `FROM scratch` with `/etc/ssl/certs/ca-certificates.crt` (`SSL_CERT_FILE`),
+`/usr/share/zoneinfo`, non-root UID `10001`, `STOPSIGNAL SIGTERM`, and a built-in `--healthcheck` probe (`9bbca48`) —
+no shell or `curl` required. An opt-in dynamic glibc target (`press-native-glibc`, `-Ppress.native.staticMusl=false`)
+remains available in [`Dockerfile`](Dockerfile). `Dockerfile.jvm` builds a Temurin 25 Alpine runtime image with
+build-time AppCDS (`app-cds.jsa`), `-XX:+UseCompactObjectHeaders`, `STOPSIGNAL SIGTERM`, and the same built-in
+`--healthcheck` probe. For day-to-day development, prefer `./scripts/docker-build gradle :backend:nativeImage` with the
+`graalvm-dev:latest` toolchain image (see [`.github/workflows/ci.yml`](.github/workflows/ci.yml) for how CI builds
 `docker/press-ci-toolchain.Dockerfile` as `graalvm-dev:latest`).
 
 **Runtime switching (same H2 DB, one runtime at a time):**
@@ -127,36 +132,30 @@ gradle :backend:nativeImage
 ./scripts/press-run native
 ```
 
-In the `press-native` runtime image, `scripts/native-start` is the entrypoint: it runs `PRESS_NATIVE_BINARY` (default
-`/app/press`) with `PRESS_JDBC_URL` or `jdbc:h2:${PRESS_DATA_DIR:-/app/data}/press`, plus `PRESS_HTTP_HOST` /
-`PRESS_HTTP_PORT`. For local runs against `backend/build/backend`, use `./scripts/press-run native` (same defaults as
-`PRESS_DATA_DIR`/`press` under `./data`).
+In the `press-native` (`FROM scratch`) and `press-jvm` runtime images, `/app/press` (or `press.jar`) executes directly
+without a shell wrapper and honors `PRESS_DATA_DIR` (default `/app/data`), `PRESS_JDBC_URL`, `PRESS_LOG_DIR`,
+`PRESS_HTTP_HOST`, `PRESS_HTTP_PORT`, and `PRESS_ROOT_LOG_LEVEL` via HOCON environment overrides (`9bbca48`), with
+`-Dpress.*` system properties taking highest precedence. Shutdown uses Pekko `CoordinatedShutdown` on `SIGTERM` to
+unbind HTTP, stop scheduled refreshes, and close HikariCP/H2 cleanly. For local runs against `backend/build/backend`,
+use `./scripts/press-run native` (same defaults as `PRESS_DATA_DIR`/`press` under `./data`).
 
-**Static native image (musl, fully static link when dependencies allow it):**
+**Direct `docker build` targets:** `press-jvm`, `press-native` (static `musl` on `scratch`), and `press-native-glibc`
+(see [`Dockerfile`](Dockerfile)). Or standalone:
 
 ```bash
-docker compose --profile native-static build
-docker compose --profile native-static up
+docker build -f Dockerfile.jvm -t press:jvm .
+docker build -f Dockerfile.native -t press:latest .
 ```
-
-This uses `-Ppress.native.staticMusl=true` in the native build stage, which enables `--static --libc=musl` for
-`native-image`.
 
 **Bind-mounting a host directory for data:** the app user in the image is UID `10001`. The host directory must be
 writable by that user (for example `sudo chown -R 10001:10001 ./my-data` before `-v ./my-data:/app/data`), or use the
 named volume above. For JVM Compose, prefer **`docker-compose.bind-data.yml`** and `PRESS_DATA_DIR` instead of ad hoc
 `-v` flags.
 
-**Direct `docker build` targets:** `press-jvm` and `press-native` (see [`Dockerfile`](Dockerfile)). Or standalone:
-```bash
-docker build -f Dockerfile.jvm -t press:jvm .
-docker build -f Dockerfile.native -t press:native .
-```
-
 ## Implemented (MVP)
 
 - Gradle multi-module: `shared`, `backend`, `frontend` (see [settings.gradle](settings.gradle))
-- H2 migrations `V001`–`V007`, JDBC repositories, feed refresh scheduler, SSE unread/tree hints (`/rest/ui/events`)
+- H2 migrations `V001`–`V009`, JDBC repositories, feed refresh scheduler, SSE unread/tree hints (`/rest/ui/events`)
 - CommaFeed-style REST under `/rest/…` (categories, feeds, entries, OPML, admin users, image proxy when enabled); contract in [docs/openapi/press-api.yaml](docs/openapi/press-api.yaml)
 - HTTP Basic and `X-Press-Api-Key` for authenticated routes; optional `POST /rest/user/profile/deleteAccount` (blocks last admin / configured demo user)
 - Google Reader–compatible API at `/api/greader.php` for NetNewsWire (FreshRSS account type); see [docs/API_CONTRACT.md](docs/API_CONTRACT.md)

@@ -52,7 +52,9 @@ Build the toolchain image once if needed (`docker build -t graalvm-dev:latest -f
 - Native metadata / image / smoke (after Graal-sensitive changes): see [README.md](../README.md) and [NATIVE_IMAGE.md](NATIVE_IMAGE.md)
 
 Regression-focused backend areas: dedicated blocking dispatcher for JDBC/feed work, scheduler overlap guard,
-bounded RSS/image HTTP reads, listing indexes (V009), and OpenAPI/inventory parity (`OpenApiRouteInventorySpec`).
+bounded RSS/image HTTP reads, listing indexes (V009), `--healthcheck` probe and `AppConfig` version/env resolution
+(`MainHealthcheckSpec`, `AppConfigSpec`), React 19 importmap & ES module asset assertions (`PressUiRoutesSpec`), and
+OpenAPI/inventory parity (`OpenApiRouteInventorySpec`).
 
 ## Flaky tests
 

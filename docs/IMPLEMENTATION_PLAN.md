@@ -5,10 +5,10 @@ take **one phase** or a **single work item** within a phase.
 
 ## JDK and build toolchain
 
-- **Java / JDK: 25** (`JAVA_HOME` and Gradle must run on JDK 25; matches GraalVM Community Edition 25.3 / 25i3 in the local
-  `graalvm-dev` image described in the repo `README.md`).
-- **Gradle**: version pinned via wrapper (8.x); if the wrapper fails on a newer JDK, bump Gradle per
-  [compatibility matrix](https://docs.gradle.org/current/userguide/compatibility.html) so JDK 25 is supported.
+- **Java / JDK: 25** (`JAVA_HOME` and Gradle must run on JDK 25; matches GraalVM 25i6 / GraalVM CE 25.6.5.1 in the
+  local `graalvm-dev:latest` image and Dockerfiles; `98307f4`).
+- **Gradle**: `9.9.2` (matches `graalvm-dev:latest` and Dockerfiles; pure-Java `com.palantir.git-version` `1.0.0` with
+  JGit/Guava CVE constraints per `dbcd348`).
 
 ### Running Gradle / Scala without a local JDK (Docker)
 
@@ -61,19 +61,26 @@ install Java or relying on a personal `~/bin/docker-build` copy; document any ne
 - [x] `backend`: `application` plugin, main class, `mergeReferenceConf` task for Pekko if needed.
 - [x] `frontend`: Scala.js plugin (community Gradle plugin suitable for Scala 3), scalajs-react deps, fastLink JS for dev.
 
-**Pinned dependency coordinates** (bump only intentionally; mirror tablo2hdhomerun `build.gradle` ext block):
+**Pinned dependency coordinates** (bump only intentionally; mirror tablo2hdhomerun `build.gradle` ext block; updated in `470f945`, `7e75ad8`, `d2a9f0b`):
 
 | Artifact | Version |
 |----------|---------|
-| Scala 3 (`scala3-library_3`) | 3.9.0 |
-| Pekko Core (`pekko-actor-typed_3`, `pekko-stream_3`) | 1.7.0 |
-| Pekko HTTP (`pekko-http_3`, `pekko-http-spray-json_3`, testkits) | 1.4.0 |
+| Scala 3 (`scala3-library_3`) | 3.10.1 |
+| Pekko Core (`pekko-actor_3`, `pekko-stream_3`) | 2.0.0 |
+| Pekko HTTP (`pekko-http_3`, `pekko-http-spray-json_3`, testkits) | 2.0.0 |
 | ScalaTest (`scalatest_3`) | 3.2.20 |
-| Logback classic | 1.6.4 |
+| Logback classic | 1.6.8 |
+| Typesafe Config | 1.4.10 |
 | H2 (JDBC) | 2.5.252 |
 | HikariCP | 7.1.0 |
-| ROME (`com.rometools:rome` + `rome-modules` as needed) | 2.1.0 |
+| ROME (`com.rometools:rome`) | 2.1.0 |
 | scala-xml | 2.5.0 (Scala 3) |
+| OkHttp MockWebServer (test) | 5.5.1 |
+| Gradle Shadow plugin (`com.gradleup.shadow`) | 9.6.1 |
+| Scala.js Gradle plugin (`org.podval.tools.scalajs`) | 2.3.1 |
+| Scala.js (`scalajs-library`, linker) | 1.23.0 |
+| scalajs-react (`core_sjs1_3`, `facade_sjs1_3`) | 4.1.0 |
+| React / ReactDOM (`index.html` ESM importmap & `frontend/package.json`) | 19.3.1 |
 
 **Exit**: `./gradlew test` runs on **JDK 25** (empty or smoke), `backend` starts with health stub.
 
