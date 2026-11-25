@@ -55,8 +55,15 @@ ENV JAVA_TOOL_OPTIONS="--sun-misc-unsafe-memory-access=allow --enable-native-acc
 
 WORKDIR ${GRAALVM_WORKDIR}
 
+COPY gradle.properties settings.gradle build.gradle ./
+COPY buildSrc ./buildSrc
+COPY shared/build.gradle ./shared/
+COPY backend/build.gradle ./backend/
+COPY frontend/build.gradle frontend/gradle.properties frontend/package.json ./frontend/
+RUN ${GRADLE_HOME}/bin/gradle -q --no-daemon --no-build-cache -Dorg.gradle.vfs.watch=false resolveDependencies
+
 COPY . ${GRAALVM_WORKDIR}
-RUN ${GRADLE_HOME}/bin/gradle -q --no-daemon :backend:shadowJar :backend:nativeImage
+RUN ${GRADLE_HOME}/bin/gradle -q --no-daemon --no-build-cache -Dorg.gradle.vfs.watch=false :backend:nativeImage
 
 RUN mkdir -p /rootfs/app/data /rootfs/app/logs /rootfs/tmp \
  && cp backend/build/backend /rootfs/app/press \

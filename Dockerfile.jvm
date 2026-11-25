@@ -24,8 +24,15 @@ ENV NPM_CONFIG_UPDATE_NOTIFIER=false
 
 WORKDIR ${OPENJDK_WORKDIR}
 
+COPY gradle.properties settings.gradle build.gradle ./
+COPY buildSrc ./buildSrc
+COPY shared/build.gradle ./shared/
+COPY backend/build.gradle ./backend/
+COPY frontend/build.gradle frontend/gradle.properties frontend/package.json ./frontend/
+RUN ${GRADLE_HOME}/bin/gradle -q --no-daemon --no-build-cache -Dorg.gradle.vfs.watch=false resolveDependencies
+
 COPY . ${OPENJDK_WORKDIR}
-RUN ${GRADLE_HOME}/bin/gradle -q --no-daemon :backend:shadowJar
+RUN ${GRADLE_HOME}/bin/gradle -q --no-daemon --no-build-cache -Dorg.gradle.vfs.watch=false :backend:shadowJar
 
 FROM eclipse-temurin:${OPENJDK_VERSION}-jre-alpine AS press-base
 

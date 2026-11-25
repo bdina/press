@@ -61,11 +61,18 @@ ENV JAVA_TOOL_OPTIONS="--sun-misc-unsafe-memory-access=allow --enable-native-acc
 
 WORKDIR /build
 
+COPY gradle.properties settings.gradle build.gradle ./
+COPY buildSrc ./buildSrc
+COPY shared/build.gradle ./shared/
+COPY backend/build.gradle ./backend/
+COPY frontend/build.gradle frontend/gradle.properties frontend/package.json ./frontend/
+RUN ${GRADLE_HOME}/bin/gradle --no-daemon --no-build-cache -Dorg.gradle.vfs.watch=false resolveDependencies
+
 COPY . /build
 
 FROM build-base AS build-jvm
-ENV GRADLE_OPTS="-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx3g"
-RUN ${GRADLE_HOME}/bin/gradle :backend:shadowJar --no-daemon --warning-mode all
+ENV GRADLE_OPTS="-Dorg.gradle.daemon=false -Dorg.gradle.vfs.watch=false -Dorg.gradle.jvmargs=-Xmx2g"
+RUN ${GRADLE_HOME}/bin/gradle :backend:shadowJar --no-daemon --no-build-cache --warning-mode all
 
 FROM eclipse-temurin:25-jre-alpine AS press-jvm
 RUN adduser -u 10001 -D -s /sbin/nologin press
@@ -96,8 +103,8 @@ ENTRYPOINT ["java"]
 CMD ["--sun-misc-unsafe-memory-access=allow", "--enable-native-access=ALL-UNNAMED", "-XX:+UseCompactObjectHeaders", "-XX:+UseSerialGC", "-XX:SharedArchiveFile=/app/app-cds.jsa", "-Xshare:auto", "-Xms64m", "-Xmx512m", "-XX:MaxNewSize=128m", "-Xss256k", "-XX:+ExitOnOutOfMemoryError", "-jar", "/app/press.jar"]
 
 FROM build-base AS build-native
-ENV GRADLE_OPTS="-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx8g"
-RUN ${GRADLE_HOME}/bin/gradle :backend:shadowJar :backend:nativeImage --no-daemon --warning-mode all \
+ENV GRADLE_OPTS="-Dorg.gradle.daemon=false -Dorg.gradle.vfs.watch=false -Dorg.gradle.jvmargs=-Xmx3g"
+RUN ${GRADLE_HOME}/bin/gradle :backend:nativeImage --no-daemon --no-build-cache --warning-mode all \
  && mkdir -p /rootfs/app/data /rootfs/app/logs /rootfs/tmp \
  && cp backend/build/backend /rootfs/app/press \
  && chmod 755 /rootfs/app/press \
@@ -128,8 +135,8 @@ ENTRYPOINT ["/app/press"]
 CMD []
 
 FROM build-base AS build-native-glibc
-ENV GRADLE_OPTS="-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx8g"
-RUN ${GRADLE_HOME}/bin/gradle :backend:shadowJar :backend:nativeImage -Ppress.native.staticMusl=false --no-daemon --warning-mode all \
+ENV GRADLE_OPTS="-Dorg.gradle.daemon=false -Dorg.gradle.vfs.watch=false -Dorg.gradle.jvmargs=-Xmx3g"
+RUN ${GRADLE_HOME}/bin/gradle :backend:nativeImage -Ppress.native.staticMusl=false --no-daemon --no-build-cache --warning-mode all \
  && mkdir -p /artifacts \
  && cp backend/build/backend /artifacts/press \
  && cd backend/build \
