@@ -34,7 +34,10 @@ One-shot commands without an interactive TTY:
 ```
 
 Docker runs set `GRADLE_USER_HOME` and `org.gradle.projectcachedir` under **`.gradle-docker/`** and
-**`.gradle-project-docker/`** (gitignored) so a host Gradle daemon on the same tree does not fight for locks.
+**`.gradle-project-docker/`** (gitignored) so a host Gradle daemon on the same tree does not fight for locks, and mount
+the host's global gitignore (`core.excludesfile` / `~/.config/git/ignore`) read-only into `/root/.config/git/ignore` so
+`com.palantir.git-version` resolves clean commit versions without `.dirty`. Run `./scripts/docker-build gradle verifyDockerIgnore verifyCleanVersion`
+to verify that `.dockerignore` does not strip tracked files and that the resolved build version is clean.
 
 Local JVM (if `java` is on your PATH):
 

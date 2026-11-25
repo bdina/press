@@ -1,3 +1,8 @@
+import java.nio.file.FileSystems
+import java.nio.file.Paths
+import org.eclipse.jgit.api.Git
+import org.eclipse.jgit.storage.file.FileRepositoryBuilder
+
 buildscript {
   repositories {
     mavenCentral()
@@ -71,8 +76,123 @@ tasks.named('assemble') {
   dependsOn(subprojectTaskPaths(['assemble']))
 }
 
+tasks.register('verifyDockerIgnore') {
+  group = 'verification'
+  description = 'Verifies .dockerignore does not exclude any git-tracked file (which would make Docker builds .dirty)'
+  def rootDirPath = rootProject.projectDir
+  def dockerIgnoreFile = file('.dockerignore')
+  inputs.file(dockerIgnoreFile)
+  doLast {
+    if (!dockerIgnoreFile.exists()) {
+      throw new GradleException("Missing .dockerignore at ${dockerIgnoreFile}")
+    }
+    def gitDir = new File(rootDirPath, '.git')
+    if (!gitDir.exists()) {
+      logger.lifecycle('Skipping verifyDockerIgnore: no .git directory present')
+      return
+    }
+    def rules = dockerIgnoreFile.readLines('UTF-8')
+      .collect { it.trim() }
+      .findAll { !it.isEmpty() && !it.startsWith('#') }
+      .collect { line ->
+        def negated = line.startsWith('!')
+        [negated: negated, pattern: negated ? line.substring(1).trim() : line]
+      }
+      .findAll { !it.pattern.isEmpty() }
+
+    def fs = FileSystems.default
+    def matchesRule = { String relPath, String rawPattern ->
+      def p = rawPattern.replace('\\', '/')
+      while (p.startsWith('./')) p = p.substring(2)
+      while (p.startsWith('/')) p = p.substring(1)
+      while (p.endsWith('/')) p = p.substring(0, p.length() - 1)
+      if (p.isEmpty()) return false
+      def candidates = [p]
+      if (p.startsWith('**/')) {
+        candidates.add(p.substring(3))
+      }
+      def segments = relPath.split('/')
+      def prefixes = (0..<segments.length).collect { idx -> segments[0..idx].join('/') }
+      candidates.any { candidate ->
+        def matcher = fs.getPathMatcher("glob:${candidate}")
+        prefixes.any { pref -> matcher.matches(Paths.get(pref)) }
+      }
+    }
+
+    def excludedTracked = []
+    def repo = new FileRepositoryBuilder()
+      .setGitDir(gitDir)
+      .readEnvironment()
+      .build()
+    try {
+      def index = repo.readDirCache()
+      for (int i = 0; i < index.entryCount; i++) {
+        def path = index.getEntry(i).pathString
+        boolean ignored = false
+        rules.each { rule ->
+          if (matchesRule(path, rule.pattern)) {
+            ignored = !rule.negated
+          }
+        }
+        if (ignored) {
+          excludedTracked.add(path)
+        }
+      }
+    } finally {
+      repo.close()
+    }
+
+    if (!excludedTracked.isEmpty()) {
+      throw new GradleException(
+        ".dockerignore excludes ${excludedTracked.size()} git-tracked file(s), which causes .dirty Docker builds:\n  " +
+          excludedTracked.sort().join('\n  ')
+      )
+    }
+  }
+}
+
+tasks.register('verifyCleanVersion') {
+  group = 'verification'
+  description = 'Fails if the resolved git version has a .dirty suffix and reports dirty paths via JGit'
+  def rootDirPath = rootProject.projectDir
+  def resolvedVersion = version.toString()
+  doLast {
+    if (resolvedVersion.endsWith('.dirty')) {
+      def details = new StringBuilder("Build version '${resolvedVersion}' is dirty.")
+      def gitDir = new File(rootDirPath, '.git')
+      if (gitDir.exists()) {
+        def repo = new FileRepositoryBuilder()
+          .setGitDir(gitDir)
+          .setWorkTree(rootDirPath)
+          .readEnvironment()
+          .build()
+        try {
+          def status = new Git(repo).status().call()
+          [
+            missing  : status.missing,
+            modified : status.modified,
+            changed  : status.changed,
+            added    : status.added,
+            removed  : status.removed,
+            untracked: status.untracked
+          ].each { label, paths ->
+            if (paths && !paths.isEmpty()) {
+              details.append("\n  ${label}: ${paths.sort().join(', ')}")
+            }
+          }
+        } finally {
+          repo.close()
+        }
+      }
+      throw new GradleException(details.toString())
+    }
+    logger.lifecycle("Verified clean build version: ${resolvedVersion}")
+  }
+}
+
 tasks.named('check') {
   description = 'Runs checks for all subprojects.'
+  dependsOn('verifyDockerIgnore')
   dependsOn(subprojectTaskPaths(['check']))
 }
 
@@ -92,5 +212,6 @@ tasks.register('compile') {
 tasks.register('testAll') {
   group = 'verification'
   description = 'Runs tests for all subprojects.'
+  dependsOn('verifyDockerIgnore')
   dependsOn(subprojectTaskPaths(['test']))
 }

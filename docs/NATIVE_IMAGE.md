@@ -100,8 +100,8 @@ Workflow [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) builds `docke
 `graalvm-dev:latest` (Ubuntu 26.04 + GraalVM CE 25.6.5.1 / `25i6` + Gradle 9.9.2 + musl 11.2.1 + static zlib 1.4), then
 runs the same commands as local validation:
 
-- **PR / push**: `./scripts/docker-build gradle test ...`
-- **Push to main/master only**: `./scripts/docker-build gradle :backend:nativeImage`, smoke scripts, artifact upload (`backend/build/backend`).
+- **PR / push**: `./scripts/docker-build gradle verifyDockerIgnore verifyCleanVersion test ...`
+- **Push to main/master only**: `./scripts/docker-build gradle verifyCleanVersion :backend:nativeImage`, smoke scripts, artifact upload (`backend/build/backend`).
 
 This matches the recommended `./scripts/docker-build gradle …` workflow from the README; no host `java`/`gradle` install
 required on the runner beyond Docker.

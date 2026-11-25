@@ -20,7 +20,7 @@ jobs:
       - name: Test
         env:
           MEMORY: 6gb
-        run: ./scripts/docker-build gradle test --no-daemon --warning-mode all
+        run: ./scripts/docker-build gradle verifyDockerIgnore verifyCleanVersion test --no-daemon --warning-mode all
 
   native-image:
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
@@ -36,7 +36,7 @@ jobs:
       - name: Native image
         env:
           MEMORY: 7gb
-        run: ./scripts/docker-build gradle :backend:nativeImage --no-daemon --warning-mode all
+        run: ./scripts/docker-build gradle verifyCleanVersion :backend:nativeImage --no-daemon --warning-mode all
       - name: Native smoke
         env:
           MEMORY: 7gb

@@ -20,6 +20,17 @@ run_docker() {
   if [ "$publish_mode" = "publish" ]; then
     publish_flags=(-p "$HOST_MAP")
   fi
+  local gitignore_flags=()
+  local host_gitignore=""
+  if command -v git >/dev/null 2>&1; then
+    host_gitignore=$(git config --path --get core.excludesfile 2>/dev/null || true)
+  fi
+  if [ -z "$host_gitignore" ]; then
+    host_gitignore="${XDG_CONFIG_HOME:-${HOME}/.config}/git/ignore"
+  fi
+  if [ -n "$host_gitignore" ] && [ -f "$host_gitignore" ] && [ -r "$host_gitignore" ]; then
+    gitignore_flags=(-v "${host_gitignore}:/root/.config/git/ignore:ro")
+  fi
   docker run --name "${GIT_PROJECT}-build-$(date +%s)" \
     -e JAVA_TOOL_OPTIONS="--sun-misc-unsafe-memory-access=allow --enable-native-access=ALL-UNNAMED" \
     -e NPM_CONFIG_UPDATE_NOTIFIER=false \
@@ -28,6 +39,7 @@ run_docker() {
     ${it_flags} \
     --rm \
     -v "${PWD}:/git/${GIT_PROJECT}/" \
+    "${gitignore_flags[@]}" \
     -w "/git/${GIT_PROJECT}" \
     --memory="${MEMORY}" \
     "${publish_flags[@]}" \

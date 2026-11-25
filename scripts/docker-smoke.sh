@@ -10,22 +10,40 @@ mkdir -p "${PWD}/.gradle-docker" "${PWD}/.gradle-project-docker"
 GRADLE_USER_HOME_IN_CONTAINER="${GRADLE_USER_HOME_IN_CONTAINER:-/git/${GIT_PROJECT}/.gradle-docker}"
 GRADLE_PROJECT_CACHE_IN_CONTAINER="${GRADLE_PROJECT_CACHE_IN_CONTAINER:-/git/${GIT_PROJECT}/.gradle-project-docker}"
 DOCKER_GRADLE_OPTS="-Dorg.gradle.projectcachedir=${GRADLE_PROJECT_CACHE_IN_CONTAINER}"
+PRESS_REQUIRE_CLEAN_VERSION="${PRESS_REQUIRE_CLEAN_VERSION:-0}"
+
+GITIGNORE_FLAGS=()
+HOST_GITIGNORE=""
+if command -v git >/dev/null 2>&1; then
+  HOST_GITIGNORE=$(git config --path --get core.excludesfile 2>/dev/null || true)
+fi
+if [ -z "$HOST_GITIGNORE" ]; then
+  HOST_GITIGNORE="${XDG_CONFIG_HOME:-${HOME}/.config}/git/ignore"
+fi
+if [ -n "$HOST_GITIGNORE" ] && [ -f "$HOST_GITIGNORE" ] && [ -r "$HOST_GITIGNORE" ]; then
+  GITIGNORE_FLAGS=(-v "${HOST_GITIGNORE}:/root/.config/git/ignore:ro")
+fi
 
 docker run \
   -e JAVA_TOOL_OPTIONS="--sun-misc-unsafe-memory-access=allow --enable-native-access=ALL-UNNAMED" \
   -e NPM_CONFIG_UPDATE_NOTIFIER=false \
   -e GRADLE_USER_HOME="${GRADLE_USER_HOME_IN_CONTAINER}" \
   -e GRADLE_OPTS="${DOCKER_GRADLE_OPTS}" \
+  -e PRESS_REQUIRE_CLEAN_VERSION="${PRESS_REQUIRE_CLEAN_VERSION}" \
   -p "127.0.0.1:${PRESS_HTTP_PORT}:8082" \
   -i --rm \
   -v "${PWD}:/git/${GIT_PROJECT}/" \
+  "${GITIGNORE_FLAGS[@]}" \
   -w "/git/${GIT_PROJECT}" \
   --memory="${MEMORY}" \
   "${IMAGE}:${TAG}" \
   bash -lc '
 set -euo pipefail
 echo "=== Gradle :backend:test ==="
-gradle :backend:test --no-daemon --warning-mode all
+gradle verifyDockerIgnore :backend:test --no-daemon --warning-mode all
+if [ "${PRESS_REQUIRE_CLEAN_VERSION:-0}" = "1" ]; then
+  gradle verifyCleanVersion --no-daemon --warning-mode all
+fi
 echo "=== Runtime smoke (installDist + HTTP) ==="
 gradle :backend:installDist --no-daemon -q
 BIN=$(find backend/build/install -type f -path "*/bin/*" ! -name "*.bat" | head -1)
@@ -53,6 +71,12 @@ echo "index.html looks valid"
 wget -qO /tmp/press_api.json "http://127.0.0.1:8082/rest/server/get"
 API=$(cat /tmp/press_api.json)
 echo "$API" | grep -q "initialSetupRequired"
+if [ "${PRESS_REQUIRE_CLEAN_VERSION:-0}" = "1" ]; then
+  if echo "$API" | grep -q "\.dirty"; then
+    echo "Expected clean version in /rest/server/get, got: $API"
+    exit 1
+  fi
+fi
 echo "GET /rest/server/get OK"
 echo "=== docker-smoke: all checks passed ==="
 '
