@@ -1,0 +1,4279 @@
+{
+    "reflection": [
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.WireFeed"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.atom.Category"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.atom.Content"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.atom.Entry"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.atom.Feed"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.atom.Generator"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.atom.Link"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.atom.Person"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.impl.BeanIntrospector"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.impl.CloneableBean"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.impl.ConfigurableClassLoader"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.impl.CopyFromHelper"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.impl.EqualsBean"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.impl.PropertyDescriptor"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.impl.ToStringBean"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.module.DCSubject"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.module.DCSubjectImpl"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.module.ModuleImpl"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.module.SyModule"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.module.SyModuleImpl"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.module.impl.ModuleUtils"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.rss.Category"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.rss.Channel"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.rss.Cloud"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.rss.Content"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.rss.Description"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.rss.Enclosure"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.rss.Guid"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.rss.Image"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.rss.Item"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.rss.Source"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.rss.TextInput"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.synd.Converter"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.synd.SyndCategoryImpl"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.synd.SyndCategoryListFacade"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.synd.SyndContentImpl"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.synd.SyndEnclosureImpl"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.synd.SyndEntryImpl"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.synd.SyndFeedImpl"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.synd.SyndImage"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.synd.SyndImageImpl"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.synd.SyndLink"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.synd.SyndPersonImpl"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.synd.impl.Converters"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.feed.synd.impl.URINormalizer"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.DelegatingModuleGenerator"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.DelegatingModuleParser"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.FeedException"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.ModuleGenerator"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.ModuleParser"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.ParsingFeedException"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.SAXBuilder"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.SyndFeedInput"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.SyndFeedOutput"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.WireFeedGenerator"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.WireFeedInput"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.WireFeedOutput"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.WireFeedParser"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.XmlReader"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.XmlReaderException"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.impl.Atom03Generator"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.impl.Atom10Generator"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.impl.BaseWireFeedGenerator"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.impl.BaseWireFeedParser"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.impl.DCModuleGenerator"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.impl.DateParser"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.impl.FeedGenerators"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.impl.FeedParsers"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.impl.ModuleGenerators"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.impl.ModuleParsers"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.impl.NumberParser"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.impl.PluginManager"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.impl.PropertiesLoader"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.impl.RSS090Generator"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.impl.RSS091NetscapeGenerator"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.impl.RSS091UserlandGenerator"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.impl.RSS092Generator"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.impl.RSS093Generator"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.impl.RSS094Generator"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.impl.RSS10Generator"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.impl.RSS20Generator"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.impl.SyModuleGenerator"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allDeclaredFields": true,
+            "allDeclaredMethods": true,
+            "allPublicConstructors": true,
+            "allPublicMethods": true,
+            "type": "com.rometools.rome.io.impl.XmlFixerReader"
+        },
+        {
+            "allDeclaredConstructors": true,
+            "allPublicConstructors": true,
+            "type": "org.h2.engine.Engine"
+        },
+        {
+            "allDeclaredMethods": true,
+            "type": "org.h2.util.JdbcUtils"
+        },
+        {
+            "fields": [
+                {
+                    "name": "BigDecimalJsonFormat$lzy1"
+                },
+                {
+                    "name": "BigIntJsonFormat$lzy1"
+                },
+                {
+                    "name": "BooleanJsonFormat$lzy1"
+                },
+                {
+                    "name": "ByteJsonFormat$lzy1"
+                },
+                {
+                    "name": "CharJsonFormat$lzy1"
+                },
+                {
+                    "name": "DoubleJsonFormat$lzy1"
+                },
+                {
+                    "name": "FloatJsonFormat$lzy1"
+                },
+                {
+                    "name": "IntJsonFormat$lzy1"
+                },
+                {
+                    "name": "JsValueFormat$lzy1"
+                },
+                {
+                    "name": "LongJsonFormat$lzy1"
+                },
+                {
+                    "name": "RootJsArrayFormat$lzy1"
+                },
+                {
+                    "name": "RootJsObjectFormat$lzy1"
+                },
+                {
+                    "name": "ShortJsonFormat$lzy1"
+                },
+                {
+                    "name": "StringJsonFormat$lzy1"
+                },
+                {
+                    "name": "SymbolJsonFormat$lzy1"
+                },
+                {
+                    "name": "UnitJsonFormat$lzy1"
+                }
+            ],
+            "type": "press.backend.api.JsonFormats$"
+        },
+        {
+            "fields": [
+                {
+                    "name": "Cancelled$lzy1"
+                },
+                {
+                    "name": "Pending$lzy1"
+                }
+            ],
+            "type": "org.apache.pekko.actor.CoordinatedShutdown$$anon$1"
+        },
+        {
+            "fields": [
+                {
+                    "name": "CloseConnection$lzy1"
+                },
+                {
+                    "name": "DontClose$lzy1"
+                },
+                {
+                    "name": "HttpResponseRenderer$lzy1"
+                }
+            ],
+            "type": "org.apache.pekko.http.impl.engine.rendering.HttpResponseRendererFactory"
+        },
+        {
+            "fields": [
+                {
+                    "name": "DefaultHostInfo$lzy1"
+                },
+                {
+                    "name": "PatienceConfig$lzy1"
+                },
+                {
+                    "name": "TildeArrow$lzy1"
+                },
+                {
+                    "name": "TildeBangArrow$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtLeastCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtMostCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$BetweenCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$ExactlyCollected$lzy1"
+                }
+            ],
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "press.backend.FeedRefreshSchedulerSpec"
+        },
+        {
+            "fields": [
+                {
+                    "name": "DefaultHostInfo$lzy1"
+                },
+                {
+                    "name": "TildeArrow$lzy1"
+                },
+                {
+                    "name": "TildeBangArrow$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtLeastCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtMostCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$BetweenCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$ExactlyCollected$lzy1"
+                },
+                {
+                    "name": "routeTestTimeout$lzy1"
+                }
+            ],
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "press.backend.FeedRoutesSpec"
+        },
+        {
+            "fields": [
+                {
+                    "name": "DefaultHostInfo$lzy1"
+                },
+                {
+                    "name": "TildeArrow$lzy1"
+                },
+                {
+                    "name": "TildeBangArrow$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtLeastCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtMostCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$BetweenCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$ExactlyCollected$lzy1"
+                },
+                {
+                    "name": "routeTestTimeout$lzy1"
+                }
+            ],
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "press.backend.GReaderRoutesSpec"
+        },
+        {
+            "fields": [
+                {
+                    "name": "DefaultHostInfo$lzy1"
+                },
+                {
+                    "name": "TildeArrow$lzy1"
+                },
+                {
+                    "name": "TildeBangArrow$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtLeastCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtMostCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$BetweenCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$ExactlyCollected$lzy1"
+                }
+            ],
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "press.backend.AdminUserRoutesSpec"
+        },
+        {
+            "fields": [
+                {
+                    "name": "DefaultHostInfo$lzy1"
+                },
+                {
+                    "name": "TildeArrow$lzy1"
+                },
+                {
+                    "name": "TildeBangArrow$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtLeastCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtMostCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$BetweenCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$ExactlyCollected$lzy1"
+                }
+            ],
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "press.backend.CategoryRoutesSpec"
+        },
+        {
+            "fields": [
+                {
+                    "name": "DefaultHostInfo$lzy1"
+                },
+                {
+                    "name": "TildeArrow$lzy1"
+                },
+                {
+                    "name": "TildeBangArrow$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtLeastCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtMostCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$BetweenCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$ExactlyCollected$lzy1"
+                }
+            ],
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "press.backend.ImageProxyRoutesSpec"
+        },
+        {
+            "fields": [
+                {
+                    "name": "DefaultHostInfo$lzy1"
+                },
+                {
+                    "name": "TildeArrow$lzy1"
+                },
+                {
+                    "name": "TildeBangArrow$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtLeastCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtMostCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$BetweenCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$ExactlyCollected$lzy1"
+                }
+            ],
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "press.backend.PressHttpSystemSpec"
+        },
+        {
+            "fields": [
+                {
+                    "name": "DefaultHostInfo$lzy1"
+                },
+                {
+                    "name": "TildeArrow$lzy1"
+                },
+                {
+                    "name": "TildeBangArrow$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtLeastCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtMostCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$BetweenCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$ExactlyCollected$lzy1"
+                }
+            ],
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "press.backend.PressUiRoutesSpec"
+        },
+        {
+            "fields": [
+                {
+                    "name": "DefaultHostInfo$lzy1"
+                },
+                {
+                    "name": "TildeArrow$lzy1"
+                },
+                {
+                    "name": "TildeBangArrow$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtLeastCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtMostCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$BetweenCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$ExactlyCollected$lzy1"
+                }
+            ],
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "press.backend.UiEventsRoutesSpec"
+        },
+        {
+            "fields": [
+                {
+                    "name": "DefaultHostInfo$lzy1"
+                },
+                {
+                    "name": "TildeArrow$lzy1"
+                },
+                {
+                    "name": "TildeBangArrow$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtLeastCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtMostCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$BetweenCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$ExactlyCollected$lzy1"
+                }
+            ],
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "press.backend.UserAuthRoutesSpec"
+        },
+        {
+            "fields": [
+                {
+                    "name": "DontUnpack$lzy1"
+                }
+            ],
+            "type": "org.parboiled2.support.AlternativeUnpacks"
+        },
+        {
+            "fields": [
+                {
+                    "name": "Event$lzy1"
+                }
+            ],
+            "type": "org.apache.pekko.http.impl.engine.client.pool.NewHostConnectionPool$HostConnectionPoolStage$$anon$1"
+        },
+        {
+            "fields": [
+                {
+                    "name": "HexIntNumber$lzy1"
+                },
+                {
+                    "name": "HexLongNumber$lzy1"
+                },
+                {
+                    "name": "IntNumber$lzy1"
+                },
+                {
+                    "name": "LongNumber$lzy1"
+                },
+                {
+                    "name": "PathEnd$lzy1"
+                },
+                {
+                    "name": "Remaining$lzy1"
+                },
+                {
+                    "name": "RemainingPath$lzy1"
+                },
+                {
+                    "name": "Segment$lzy1"
+                },
+                {
+                    "name": "Slash$lzy1"
+                }
+            ],
+            "type": "org.apache.pekko.http.scaladsl.server.Directives$"
+        },
+        {
+            "fields": [
+                {
+                    "name": "HexIntNumber$lzy1"
+                },
+                {
+                    "name": "HexLongNumber$lzy1"
+                },
+                {
+                    "name": "IntNumber$lzy1"
+                },
+                {
+                    "name": "LongNumber$lzy1"
+                },
+                {
+                    "name": "PathEnd$lzy1"
+                },
+                {
+                    "name": "Remaining$lzy1"
+                },
+                {
+                    "name": "RemainingPath$lzy1"
+                },
+                {
+                    "name": "Segment$lzy1"
+                },
+                {
+                    "name": "Slash$lzy1"
+                }
+            ],
+            "type": "org.apache.pekko.http.scaladsl.server.PathMatchers$"
+        },
+        {
+            "fields": [
+                {
+                    "name": "InjectIntoRequestTransformer$lzy1"
+                }
+            ],
+            "type": "org.apache.pekko.http.scaladsl.testkit.RouteTest$TildeArrow$"
+        },
+        {
+            "fields": [
+                {
+                    "name": "MODULE$"
+                }
+            ],
+            "type": "org.apache.pekko.serialization.SerializationExtension$"
+        },
+        {
+            "fields": [
+                {
+                    "name": "MODULE$"
+                }
+            ],
+            "type": "org.apache.pekko.stream.SystemMaterializer$"
+        },
+        {
+            "fields": [
+                {
+                    "name": "NoPositioner$lzy1"
+                },
+                {
+                    "name": "RelaxedPosition$lzy1"
+                },
+                {
+                    "name": "RelaxedPositioner$lzy1"
+                }
+            ],
+            "type": "scala.io.Source"
+        },
+        {
+            "fields": [
+                {
+                    "name": "OneHundredContinueStage$lzy1"
+                }
+            ],
+            "type": "org.apache.pekko.http.impl.engine.server.HttpServerBluePrint$ControllerStage$$anon$9"
+        },
+        {
+            "fields": [
+                {
+                    "name": "StrictPhaseDefinition$lzy1"
+                },
+                {
+                    "name": "TaskDefinition$lzy1"
+                }
+            ],
+            "type": "org.apache.pekko.actor.CoordinatedShutdown$tasks$"
+        },
+        {
+            "fields": [
+                {
+                    "name": "_cellDoNotCallMeDirectly"
+                },
+                {
+                    "name": "_lookupDoNotCallMeDirectly"
+                }
+            ],
+            "type": "org.apache.pekko.actor.RepointableActorRef"
+        },
+        {
+            "fields": [
+                {
+                    "name": "_inhabitantsDoNotCallMeDirectly"
+                },
+                {
+                    "name": "_shutdownScheduleDoNotCallMeDirectly"
+                }
+            ],
+            "type": "org.apache.pekko.dispatch.MessageDispatcher"
+        },
+        {
+            "fields": [
+                {
+                    "name": "_nextDoNotCallMeDirectly"
+                }
+            ],
+            "type": "org.apache.pekko.dispatch.AbstractNodeQueue$Node"
+        },
+        {
+            "fields": [
+                {
+                    "name": "_start$lzy1"
+                }
+            ],
+            "type": "org.apache.pekko.actor.ActorSystemImpl"
+        },
+        {
+            "fields": [
+                {
+                    "name": "_stateDoNotCallMeDirectly"
+                },
+                {
+                    "name": "_watchedByDoNotCallMeDirectly"
+                }
+            ],
+            "type": "org.apache.pekko.pattern.PromiseActorRef"
+        },
+        {
+            "fields": [
+                {
+                    "name": "_statusDoNotCallMeDirectly"
+                },
+                {
+                    "name": "_systemQueueDoNotCallMeDirectly"
+                }
+            ],
+            "type": "org.apache.pekko.dispatch.Mailbox"
+        },
+        {
+            "fields": [
+                {
+                    "name": "_tailDoNotCallMeDirectly"
+                }
+            ],
+            "type": "org.apache.pekko.dispatch.AbstractNodeQueue"
+        },
+        {
+            "fields": [
+                {
+                    "name": "_tailUpdater$lzy1"
+                }
+            ],
+            "type": "scala.collection.immutable.LazyList$"
+        },
+        {
+            "fields": [
+                {
+                    "name": "actors$lzy1"
+                }
+            ],
+            "type": "org.apache.pekko.dispatch.MessageDispatcher$"
+        },
+        {
+            "fields": [
+                {
+                    "name": "adder$lzy1"
+                }
+            ],
+            "type": "scala.collection.immutable.TreeMap$TreeMapBuilder"
+        },
+        {
+            "fields": [
+                {
+                    "name": "byteBuffer$lzy1"
+                },
+                {
+                    "name": "charBuffer$lzy1"
+                },
+                {
+                    "name": "decoder$lzy1"
+                }
+            ],
+            "type": "org.apache.pekko.http.impl.engine.parsing.HttpHeaderParser"
+        },
+        {
+            "fields": [
+                {
+                    "name": "cache$lzy1"
+                }
+            ],
+            "type": "scala.math.BigDecimal$"
+        },
+        {
+            "fields": [
+                {
+                    "name": "canEqualEmptyTuple$lzy1"
+                }
+            ],
+            "type": "scala.Tuple$"
+        },
+        {
+            "fields": [
+                {
+                    "name": "charReader$lzy1"
+                }
+            ],
+            "type": "scala.io.BufferedSource"
+        },
+        {
+            "fields": [
+                {
+                    "name": "classLoaderValueMap"
+                }
+            ],
+            "type": "java.lang.ClassLoader"
+        },
+        {
+            "fields": [
+                {
+                    "name": "coordinatedShutdown$lzy1"
+                }
+            ],
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "org.apache.pekko.event.DeadLetterListener"
+        },
+        {
+            "fields": [
+                {
+                    "name": "decider$lzy1"
+                }
+            ],
+            "type": "org.apache.pekko.stream.impl.fusing.IterableSource$$anon$1"
+        },
+        {
+            "fields": [
+                {
+                    "name": "decider$lzy1"
+                }
+            ],
+            "type": "org.apache.pekko.stream.impl.fusing.MapConcat$$anon$1"
+        },
+        {
+            "fields": [
+                {
+                    "name": "decider$lzy10"
+                }
+            ],
+            "type": "org.apache.pekko.stream.impl.fusing.MapAsyncUnordered$$anon$28"
+        },
+        {
+            "fields": [
+                {
+                    "name": "decider$lzy2"
+                }
+            ],
+            "type": "org.apache.pekko.stream.impl.fusing.Collect$$anon$5"
+        },
+        {
+            "fields": [
+                {
+                    "name": "decider$lzy2"
+                }
+            ],
+            "type": "org.apache.pekko.stream.impl.fusing.Split$$anon$6"
+        },
+        {
+            "fields": [
+                {
+                    "name": "decider$lzy6"
+                }
+            ],
+            "type": "org.apache.pekko.stream.impl.fusing.LimitWeighted$$anon$21"
+        },
+        {
+            "fields": [
+                {
+                    "name": "defaultCachePolicy$lzy1"
+                },
+                {
+                    "name": "defaultNegativeCachePolicy$lzy1"
+                }
+            ],
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "org.apache.pekko.io.SimpleDnsCache",
+                        "com.typesafe.config.Config"
+                    ]
+                }
+            ],
+            "type": "org.apache.pekko.io.InetAddressDnsResolver"
+        },
+        {
+            "fields": [
+                {
+                    "name": "defaultErrorReportingLogLevel$lzy1"
+                }
+            ],
+            "type": "org.apache.pekko.stream.impl.fusing.GraphInterpreter"
+        },
+        {
+            "fields": [
+                {
+                    "name": "defaultMailbox$lzy1"
+                },
+                {
+                    "name": "guardian$lzy1"
+                },
+                {
+                    "name": "rootGuardian$lzy1"
+                },
+                {
+                    "name": "systemGuardian$lzy1"
+                },
+                {
+                    "name": "tempContainer$lzy1"
+                }
+            ],
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "java.lang.String",
+                        "org.apache.pekko.actor.ActorSystem$Settings",
+                        "org.apache.pekko.event.EventStream",
+                        "org.apache.pekko.actor.DynamicAccess"
+                    ]
+                }
+            ],
+            "type": "org.apache.pekko.actor.LocalActorRefProvider"
+        },
+        {
+            "fields": [
+                {
+                    "name": "defaultMaxFeedBytes$lzy1"
+                }
+            ],
+            "type": "press.backend.feed.RssHttpFetch$"
+        },
+        {
+            "fields": [
+                {
+                    "name": "effectiveTraces$lzy1"
+                }
+            ],
+            "type": "org.parboiled2.ParseError"
+        },
+        {
+            "fields": [
+                {
+                    "name": "emptyImpl$lzy1"
+                }
+            ],
+            "type": "scala.collection.immutable.ArraySeq$"
+        },
+        {
+            "fields": [
+                {
+                    "name": "ends$lzy1"
+                },
+                {
+                    "name": "scala$util$matching$Regex$MatchData$$nameToIndex$lzy1"
+                },
+                {
+                    "name": "starts$lzy1"
+                }
+            ],
+            "type": "scala.util.matching.Regex$Match"
+        },
+        {
+            "fields": [
+                {
+                    "name": "entityRecreator$lzy1"
+                }
+            ],
+            "type": "org.apache.pekko.http.scaladsl.testkit.RouteTestResultComponent$RouteTestResult"
+        },
+        {
+            "fields": [
+                {
+                    "name": "executionContext$lzy1"
+                }
+            ],
+            "type": "org.apache.pekko.stream.impl.PhasedFusingActorMaterializer"
+        },
+        {
+            "fields": [
+                {
+                    "name": "executor$lzy1"
+                }
+            ],
+            "type": "org.apache.pekko.dispatch.Dispatcher$LazyExecutorServiceDelegate"
+        },
+        {
+            "fields": [
+                {
+                    "name": "failureCallback$lzy1"
+                }
+            ],
+            "type": "org.apache.pekko.http.impl.engine.server.GracefulTerminatorStage$$anon$2"
+        },
+        {
+            "fields": [
+                {
+                    "name": "fallbackSystemCodec$lzy1"
+                }
+            ],
+            "type": "scala.io.Codec$"
+        },
+        {
+            "fields": [
+                {
+                    "name": "hashCode$lzy1"
+                },
+                {
+                    "name": "isEmpty$lzy1"
+                },
+                {
+                    "name": "length$lzy1"
+                }
+            ],
+            "type": "scala.collection.immutable.NumericRange"
+        },
+        {
+            "fields": [
+                {
+                    "name": "hashCode$lzy1"
+                },
+                {
+                    "name": "toString$lzy1"
+                }
+            ],
+            "type": "org.apache.pekko.actor.Address"
+        },
+        {
+            "fields": [
+                {
+                    "name": "hashCode$lzy1"
+                }
+            ],
+            "type": "org.apache.pekko.util.ByteString"
+        },
+        {
+            "fields": [
+                {
+                    "name": "initialized$lzy1"
+                }
+            ],
+            "type": "org.apache.pekko.actor.ArgsReflectConstructor"
+        },
+        {
+            "fields": [
+                {
+                    "name": "initialized$lzy2"
+                }
+            ],
+            "type": "org.apache.pekko.actor.NoArgsReflectConstructor"
+        },
+        {
+            "fields": [
+                {
+                    "name": "interpreter$lzy1"
+                },
+                {
+                    "name": "log$lzy1"
+                }
+            ],
+            "type": "org.apache.pekko.stream.impl.fusing.GraphInterpreterShell"
+        },
+        {
+            "fields": [
+                {
+                    "name": "keepAliveDurationFuzziness$lzy1"
+                }
+            ],
+            "type": "org.apache.pekko.http.impl.engine.client.pool.NewHostConnectionPool$HostConnectionPoolStage$$anon$1$Slot"
+        },
+        {
+            "fields": [
+                {
+                    "name": "locationName$lzy1"
+                }
+            ],
+            "type": "org.apache.pekko.stream.Attributes$SourceLocation"
+        },
+        {
+            "fields": [
+                {
+                    "name": "log$lzy1"
+                },
+                {
+                    "name": "selfAddress$lzy1"
+                }
+            ],
+            "type": "org.apache.pekko.routing.ConsistentHashingRoutingLogic"
+        },
+        {
+            "fields": [
+                {
+                    "name": "log$lzy1"
+                }
+            ],
+            "type": "press.backend.Main$"
+        },
+        {
+            "fields": [
+                {
+                    "name": "org$apache$pekko$actor$dungeon$Children$$_childrenRefsDoNotCallMeDirectly"
+                },
+                {
+                    "name": "org$apache$pekko$actor$dungeon$Children$$_functionRefsDoNotCallMeDirectly"
+                },
+                {
+                    "name": "org$apache$pekko$actor$dungeon$Children$$_nextNameDoNotCallMeDirectly"
+                },
+                {
+                    "name": "org$apache$pekko$actor$dungeon$Dispatch$$_mailboxDoNotCallMeDirectly"
+                }
+            ],
+            "type": "org.apache.pekko.actor.ActorCell"
+        },
+        {
+            "fields": [
+                {
+                    "name": "org$apache$pekko$event$SubchannelClassification$$subscriptions$lzy1"
+                }
+            ],
+            "type": "org.apache.pekko.event.EventStream"
+        },
+        {
+            "fields": [
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtLeastCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtMostCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$BetweenCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$ExactlyCollected$lzy1"
+                }
+            ],
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "press.backend.DataModelDocSpec"
+        },
+        {
+            "fields": [
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtLeastCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtMostCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$BetweenCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$ExactlyCollected$lzy1"
+                }
+            ],
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "press.backend.MainHealthcheckSpec"
+        },
+        {
+            "fields": [
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtLeastCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtMostCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$BetweenCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$ExactlyCollected$lzy1"
+                }
+            ],
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "press.backend.OpenApiRouteInventorySpec"
+        },
+        {
+            "fields": [
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtLeastCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtMostCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$BetweenCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$ExactlyCollected$lzy1"
+                }
+            ],
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "press.backend.RssHttpFetchSpec"
+        },
+        {
+            "fields": [
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtLeastCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtMostCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$BetweenCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$ExactlyCollected$lzy1"
+                }
+            ],
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "press.backend.RssParserSpec"
+        },
+        {
+            "fields": [
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtLeastCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtMostCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$BetweenCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$ExactlyCollected$lzy1"
+                }
+            ],
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "press.backend.UiUpdateNotifierSpec"
+        },
+        {
+            "fields": [
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtLeastCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtMostCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$BetweenCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$ExactlyCollected$lzy1"
+                }
+            ],
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "press.backend.cache.CachingDocSpec"
+        },
+        {
+            "fields": [
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtLeastCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtMostCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$BetweenCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$ExactlyCollected$lzy1"
+                }
+            ],
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "press.backend.cache.LruCacheSpec"
+        },
+        {
+            "fields": [
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtLeastCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtMostCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$BetweenCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$ExactlyCollected$lzy1"
+                }
+            ],
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "press.backend.cache.PressCacheIntegrationSpec"
+        },
+        {
+            "fields": [
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtLeastCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtMostCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$BetweenCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$ExactlyCollected$lzy1"
+                }
+            ],
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "press.backend.config.AppConfigSpec"
+        },
+        {
+            "fields": [
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtLeastCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtMostCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$BetweenCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$ExactlyCollected$lzy1"
+                }
+            ],
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "press.backend.db.DataSourceBuilderSpec"
+        },
+        {
+            "fields": [
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtLeastCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$AtMostCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$BetweenCollected$lzy1"
+                },
+                {
+                    "name": "org$scalatest$matchers$should$Matchers$$ExactlyCollected$lzy1"
+                }
+            ],
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "press.backend.feed.FeedDiscoverySpec"
+        },
+        {
+            "fields": [
+                {
+                    "name": "page"
+                }
+            ],
+            "type": "org.h2.mvstore.Page$PageReference"
+        },
+        {
+            "fields": [
+                {
+                    "name": "scala$util$matching$Regex$MatchData$$nameToIndex$lzy2"
+                }
+            ],
+            "type": "scala.util.matching.Regex$MatchIterator"
+        },
+        {
+            "fields": [
+                {
+                    "name": "scala$xml$factory$XMLLoader$$parserInstance$lzy1"
+                }
+            ],
+            "type": "scala.xml.parsing.FactoryAdapter"
+        },
+        {
+            "fields": [
+                {
+                    "name": "scala$xml$factory$XMLLoader$$parserInstance$lzy3"
+                }
+            ],
+            "type": "scala.xml.XML$"
+        },
+        {
+            "fields": [
+                {
+                    "name": "serialization$lzy1"
+                }
+            ],
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "org.apache.pekko.actor.ExtendedActorSystem"
+                    ]
+                }
+            ],
+            "type": "org.apache.pekko.stream.serialization.StreamRefSerializer"
+        },
+        {
+            "fields": [
+                {
+                    "name": "size$lzy1"
+                }
+            ],
+            "type": "org.apache.pekko.util.Collections$PartialImmutableValuesIterable"
+        },
+        {
+            "fields": [
+                {
+                    "name": "state"
+                }
+            ],
+            "type": "org.apache.pekko.stream.stage.GraphStageLogic$StageActor$LazyDispatch"
+        },
+        {
+            "fields": [
+                {
+                    "name": "substreamHandler$lzy1"
+                },
+                {
+                    "name": "waitForMessageEnd$lzy1"
+                }
+            ],
+            "type": "org.apache.pekko.http.impl.engine.client.OutgoingConnectionBlueprint$PrepareResponse$$anon$6"
+        },
+        {
+            "fields": [
+                {
+                    "name": "task"
+                }
+            ],
+            "type": "org.apache.pekko.actor.LightArrayRevolverScheduler$TaskHolder"
+        },
+        {
+            "fields": [
+                {
+                    "name": "tasks$lzy1"
+                },
+                {
+                    "name": "terminationWatcher$lzy1"
+                }
+            ],
+            "type": "org.apache.pekko.actor.CoordinatedShutdown"
+        },
+        {
+            "fields": [
+                {
+                    "name": "theUnsafe"
+                }
+            ],
+            "type": "sun.misc.Unsafe"
+        },
+        {
+            "fields": [
+                {
+                    "name": "toAttributes$lzy1"
+                }
+            ],
+            "type": "org.apache.pekko.stream.ActorMaterializerSettings"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "com.typesafe.config.Config",
+                        "org.apache.pekko.event.LoggingAdapter",
+                        "java.util.concurrent.ThreadFactory"
+                    ]
+                }
+            ],
+            "type": "org.apache.pekko.actor.LightArrayRevolverScheduler"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "com.typesafe.config.Config"
+                    ]
+                }
+            ],
+            "type": "org.apache.pekko.routing.ConsistentHashingPool"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "com.typesafe.config.Config"
+                    ]
+                }
+            ],
+            "type": "org.apache.pekko.routing.RoundRobinPool"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "java.lang.Boolean",
+                        "java.lang.Object"
+                    ]
+                }
+            ],
+            "type": "sun.security.x509.AuthorityInfoAccessExtension"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "java.lang.Boolean",
+                        "java.lang.Object"
+                    ]
+                }
+            ],
+            "type": "sun.security.x509.AuthorityKeyIdentifierExtension"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "java.lang.Boolean",
+                        "java.lang.Object"
+                    ]
+                }
+            ],
+            "type": "sun.security.x509.BasicConstraintsExtension"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "java.lang.Boolean",
+                        "java.lang.Object"
+                    ]
+                }
+            ],
+            "type": "sun.security.x509.CRLDistributionPointsExtension"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "java.lang.Boolean",
+                        "java.lang.Object"
+                    ]
+                }
+            ],
+            "type": "sun.security.x509.CertificatePoliciesExtension"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "java.lang.Boolean",
+                        "java.lang.Object"
+                    ]
+                }
+            ],
+            "type": "sun.security.x509.ExtendedKeyUsageExtension"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "java.lang.Boolean",
+                        "java.lang.Object"
+                    ]
+                }
+            ],
+            "type": "sun.security.x509.KeyUsageExtension"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "java.lang.Boolean",
+                        "java.lang.Object"
+                    ]
+                }
+            ],
+            "type": "sun.security.x509.NetscapeCertTypeExtension"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "java.lang.Boolean",
+                        "java.lang.Object"
+                    ]
+                }
+            ],
+            "type": "sun.security.x509.PrivateKeyUsageExtension"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "java.lang.Boolean",
+                        "java.lang.Object"
+                    ]
+                }
+            ],
+            "type": "sun.security.x509.SubjectKeyIdentifierExtension"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "java.lang.Class"
+                    ]
+                }
+            ],
+            "type": "org.scalatestplus.junit.JUnitRunner"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "java.lang.Throwable"
+                    ]
+                }
+            ],
+            "type": "java.lang.reflect.InvocationTargetException"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "java.security.SecureRandomParameters"
+                    ]
+                }
+            ],
+            "type": "sun.security.provider.NativePRNG"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "org.apache.pekko.actor.ActorRef",
+                        "org.apache.pekko.io.TcpExt",
+                        "org.apache.pekko.io.ChannelRegistry",
+                        "org.apache.pekko.actor.ActorRef",
+                        "org.apache.pekko.io.Tcp$Bind"
+                    ]
+                }
+            ],
+            "type": "org.apache.pekko.io.TcpListener"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "org.apache.pekko.actor.ActorSystem$Settings",
+                        "com.typesafe.config.Config"
+                    ]
+                }
+            ],
+            "type": "org.apache.pekko.dispatch.SingleConsumerOnlyUnboundedMailbox"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "org.apache.pekko.actor.ActorSystem$Settings",
+                        "com.typesafe.config.Config"
+                    ]
+                }
+            ],
+            "type": "org.apache.pekko.dispatch.UnboundedMailbox"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "org.apache.pekko.actor.ActorSystem$Settings",
+                        "com.typesafe.config.Config"
+                    ]
+                }
+            ],
+            "type": "org.apache.pekko.event.LoggerMailboxType"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "org.apache.pekko.actor.ActorSystem$Settings",
+                        "org.apache.pekko.event.EventStream"
+                    ]
+                }
+            ],
+            "type": "org.apache.pekko.event.DefaultLoggingFilter"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "org.apache.pekko.actor.ExtendedActorSystem"
+                    ]
+                }
+            ],
+            "type": "org.apache.pekko.serialization.BooleanSerializer"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "org.apache.pekko.actor.ExtendedActorSystem"
+                    ]
+                }
+            ],
+            "type": "org.apache.pekko.serialization.ByteArraySerializer"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "org.apache.pekko.actor.ExtendedActorSystem"
+                    ]
+                }
+            ],
+            "type": "org.apache.pekko.serialization.ByteStringSerializer"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "org.apache.pekko.actor.ExtendedActorSystem"
+                    ]
+                }
+            ],
+            "type": "org.apache.pekko.serialization.DisabledJavaSerializer"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "org.apache.pekko.actor.ExtendedActorSystem"
+                    ]
+                }
+            ],
+            "type": "org.apache.pekko.serialization.IntSerializer"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "org.apache.pekko.actor.ExtendedActorSystem"
+                    ]
+                }
+            ],
+            "type": "org.apache.pekko.serialization.LongSerializer"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "org.apache.pekko.actor.ExtendedActorSystem"
+                    ]
+                }
+            ],
+            "type": "org.apache.pekko.serialization.StringSerializer"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "org.apache.pekko.actor.ExtendedActorSystem"
+                    ]
+                }
+            ],
+            "type": "org.apache.pekko.testkit.TestJavaSerializer"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "org.apache.pekko.actor.SupervisorStrategy",
+                        "org.apache.pekko.actor.ActorRef"
+                    ]
+                }
+            ],
+            "type": "org.apache.pekko.actor.LocalActorRefProvider$SystemGuardian"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "org.apache.pekko.actor.SupervisorStrategy"
+                    ]
+                }
+            ],
+            "type": "org.apache.pekko.actor.LocalActorRefProvider$Guardian"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "org.apache.pekko.event.EventStream",
+                        "boolean"
+                    ]
+                }
+            ],
+            "type": "org.apache.pekko.event.EventStreamUnsubscriber"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "org.apache.pekko.io.DnsExt"
+                    ]
+                }
+            ],
+            "type": "org.apache.pekko.io.SimpleDnsManager"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "org.apache.pekko.io.SelectionHandlerSettings"
+                    ]
+                }
+            ],
+            "type": "org.apache.pekko.io.SelectionHandler"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "org.apache.pekko.io.TcpExt",
+                        "java.nio.channels.SocketChannel",
+                        "org.apache.pekko.io.ChannelRegistry",
+                        "org.apache.pekko.actor.ActorRef",
+                        "scala.collection.immutable.Iterable",
+                        "boolean"
+                    ]
+                }
+            ],
+            "type": "org.apache.pekko.io.TcpIncomingConnection"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "org.apache.pekko.io.TcpExt",
+                        "org.apache.pekko.io.ChannelRegistry",
+                        "org.apache.pekko.actor.ActorRef",
+                        "org.apache.pekko.io.Tcp$Connect"
+                    ]
+                }
+            ],
+            "type": "org.apache.pekko.io.TcpOutgoingConnection"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "org.apache.pekko.io.TcpExt"
+                    ]
+                }
+            ],
+            "type": "org.apache.pekko.io.TcpManager"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": [
+                        "org.apache.pekko.routing.RouterConfig"
+                    ]
+                }
+            ],
+            "type": "org.apache.pekko.routing.RoutedActorCell$RouterActorCreator"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getContributors",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getCoverages",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getCreators",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getDates",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getDescriptions",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getFormats",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getIdentifiers",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getLanguages",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getPublishers",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getRelations",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getRightsList",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getSources",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getSubjects",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getTitles",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getTypes",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "setContributors",
+                    "parameterTypes": [
+                        "java.util.List"
+                    ]
+                },
+                {
+                    "name": "setCoverages",
+                    "parameterTypes": [
+                        "java.util.List"
+                    ]
+                },
+                {
+                    "name": "setCreators",
+                    "parameterTypes": [
+                        "java.util.List"
+                    ]
+                },
+                {
+                    "name": "setDates",
+                    "parameterTypes": [
+                        "java.util.List"
+                    ]
+                },
+                {
+                    "name": "setDescriptions",
+                    "parameterTypes": [
+                        "java.util.List"
+                    ]
+                },
+                {
+                    "name": "setFormats",
+                    "parameterTypes": [
+                        "java.util.List"
+                    ]
+                },
+                {
+                    "name": "setIdentifiers",
+                    "parameterTypes": [
+                        "java.util.List"
+                    ]
+                },
+                {
+                    "name": "setLanguages",
+                    "parameterTypes": [
+                        "java.util.List"
+                    ]
+                },
+                {
+                    "name": "setPublishers",
+                    "parameterTypes": [
+                        "java.util.List"
+                    ]
+                },
+                {
+                    "name": "setRelations",
+                    "parameterTypes": [
+                        "java.util.List"
+                    ]
+                },
+                {
+                    "name": "setRightsList",
+                    "parameterTypes": [
+                        "java.util.List"
+                    ]
+                },
+                {
+                    "name": "setSources",
+                    "parameterTypes": [
+                        "java.util.List"
+                    ]
+                },
+                {
+                    "name": "setSubjects",
+                    "parameterTypes": [
+                        "java.util.List"
+                    ]
+                },
+                {
+                    "name": "setTitles",
+                    "parameterTypes": [
+                        "java.util.List"
+                    ]
+                },
+                {
+                    "name": "setTypes",
+                    "parameterTypes": [
+                        "java.util.List"
+                    ]
+                }
+            ],
+            "type": "com.rometools.rome.feed.module.DCModuleImpl"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "setFile",
+                    "parameterTypes": [
+                        "java.lang.String"
+                    ]
+                },
+                {
+                    "name": "setRollingPolicy",
+                    "parameterTypes": [
+                        "ch.qos.logback.core.rolling.RollingPolicy"
+                    ]
+                }
+            ],
+            "type": "ch.qos.logback.core.rolling.RollingFileAppender"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "setMaxHistory",
+                    "parameterTypes": [
+                        "int"
+                    ]
+                }
+            ],
+            "type": "ch.qos.logback.core.rolling.TimeBasedRollingPolicy"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "ch.qos.logback.classic.encoder.PatternLayoutEncoder"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "ch.qos.logback.classic.util.DefaultJoranConfigurator"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "ch.qos.logback.core.ConsoleAppender"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.rometools.rome.feed.synd.impl.ConverterForAtom03"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.rometools.rome.feed.synd.impl.ConverterForAtom10"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.rometools.rome.feed.synd.impl.ConverterForRSS090"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.rometools.rome.feed.synd.impl.ConverterForRSS091Netscape"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.rometools.rome.feed.synd.impl.ConverterForRSS091Userland"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.rometools.rome.feed.synd.impl.ConverterForRSS092"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.rometools.rome.feed.synd.impl.ConverterForRSS093"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.rometools.rome.feed.synd.impl.ConverterForRSS094"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.rometools.rome.feed.synd.impl.ConverterForRSS10"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.rometools.rome.feed.synd.impl.ConverterForRSS20"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.rometools.rome.io.impl.Atom03Parser"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.rometools.rome.io.impl.Atom10Parser"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.rometools.rome.io.impl.DCModuleParser"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.rometools.rome.io.impl.RSS090Parser"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.rometools.rome.io.impl.RSS091NetscapeParser"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.rometools.rome.io.impl.RSS091UserlandParser"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.rometools.rome.io.impl.RSS092Parser"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.rometools.rome.io.impl.RSS093Parser"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.rometools.rome.io.impl.RSS094Parser"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.rometools.rome.io.impl.RSS10Parser"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.rometools.rome.io.impl.RSS20Parser"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.rometools.rome.io.impl.RSS20wNSParser"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.rometools.rome.io.impl.SyModuleParser"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.sun.crypto.provider.AESCipher$General"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.sun.crypto.provider.ARCFOURCipher"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.sun.crypto.provider.ChaCha20Cipher$ChaCha20Poly1305"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.sun.crypto.provider.DESCipher"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.sun.crypto.provider.DESedeCipher"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.sun.crypto.provider.DHParameters"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.sun.crypto.provider.GaloisCounterMode$AESGCM"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.sun.crypto.provider.HmacCore$HmacSHA256"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.sun.crypto.provider.ML_KEM_Impls$KF3"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.sun.crypto.provider.ML_KEM_Impls$KF5"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.sun.crypto.provider.PBKDF2Core$HmacSHA256"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.sun.crypto.provider.TlsMasterSecretGenerator"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.sun.org.apache.xerces.internal.jaxp.SAXParserFactoryImpl"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "org.apache.pekko.actor.DefaultSupervisorStrategy"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "org.apache.pekko.actor.Props$EmptyActor"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "org.apache.pekko.event.Logging$DefaultLogger"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "org.apache.pekko.http.DefaultParsingErrorHandler$"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "org.apache.pekko.http.impl.engine.client.PoolMasterActor"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "org.apache.pekko.io.InetAddressDnsProvider"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "org.h2.store.fs.async.FilePathAsync"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "org.h2.store.fs.mem.FilePathMem"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "org.h2.store.fs.mem.FilePathMemLZF"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "org.h2.store.fs.niomapped.FilePathNioMapped"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "org.h2.store.fs.niomem.FilePathNioMem"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "org.h2.store.fs.niomem.FilePathNioMemLZF"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "org.h2.store.fs.retry.FilePathRetryOnInterrupt"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "org.h2.store.fs.split.FilePathSplit"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "org.h2.store.fs.zip.FilePathZip"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "press.backend.MigrationSpec"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "sun.net.www.protocol.http.Handler"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "sun.net.www.protocol.jar.Handler"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "sun.security.pkcs12.PKCS12KeyStore"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "sun.security.pkcs12.PKCS12KeyStore$DualFormatPKCS12"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "sun.security.provider.DSA$SHA224withDSA"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "sun.security.provider.DSA$SHA256withDSA"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "sun.security.provider.SHA"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "sun.security.provider.SHA2$SHA224"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "sun.security.provider.SHA2$SHA256"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "sun.security.provider.SHA5$SHA384"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "sun.security.provider.SHA5$SHA512"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "sun.security.provider.SecureRandom"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "sun.security.provider.X509Factory"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "sun.security.rsa.PSSParameters"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "sun.security.rsa.RSAKeyFactory$Legacy"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "sun.security.rsa.RSAPSSSignature"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "sun.security.rsa.RSASignature$SHA224withRSA"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "sun.security.ssl.KeyManagerFactoryImpl$SunX509"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "sun.security.ssl.SSLContextImpl$DefaultSSLContext"
+        },
+        {
+            "methods": [
+                {
+                    "name": "<init>",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "sun.security.ssl.TrustManagerFactoryImpl$PKIXFactory"
+        },
+        {
+            "methods": [
+                {
+                    "name": "clone",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "java.util.Date"
+        },
+        {
+            "methods": [
+                {
+                    "name": "getAuthor",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getAuthors",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getCategories",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getComments",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getContents",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getContributors",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getDescription",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getEnclosures",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getForeignMarkup",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getLink",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getLinks",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getModules",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getPublishedDate",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getSource",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getTitle",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getTitleEx",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getUpdatedDate",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getUri",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getWireEntry",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.rometools.rome.feed.synd.SyndEntry"
+        },
+        {
+            "methods": [
+                {
+                    "name": "getAuthor",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getAuthors",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getCategories",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getContributors",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getCopyright",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getDescription",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getDescriptionEx",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getDocs",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getEncoding",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getEntries",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getFeedType",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getForeignMarkup",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getGenerator",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getIcon",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getImage",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getLanguage",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getLink",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getLinks",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getManagingEditor",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getModules",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getPublishedDate",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getStyleSheet",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getSupportedFeedTypes",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getTitle",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getTitleEx",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getUri",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getWebMaster",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "isPreservingWireFeed",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.rometools.rome.feed.synd.SyndFeed"
+        },
+        {
+            "methods": [
+                {
+                    "name": "getContributor",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getContributors",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getCoverage",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getCoverages",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getCreator",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getCreators",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getDate",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getDates",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getDescription",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getDescriptions",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getFormat",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getFormats",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getIdentifier",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getIdentifiers",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getLanguage",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getLanguages",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getPublisher",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getPublishers",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getRelation",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getRelations",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getRights",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getRightsList",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getSource",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getSources",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getSubject",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getSubjects",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getTitle",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getTitles",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getType",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getTypes",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.rometools.rome.feed.module.DCModule"
+        },
+        {
+            "methods": [
+                {
+                    "name": "getEmail",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getName",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getUri",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.rometools.rome.feed.synd.SyndPerson"
+        },
+        {
+            "methods": [
+                {
+                    "name": "getHref",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getHreflang",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getLength",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getRel",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getTitle",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getType",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.rometools.rome.feed.synd.SyndLinkImpl"
+        },
+        {
+            "methods": [
+                {
+                    "name": "getInterface",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.rometools.rome.feed.CopyFrom"
+        },
+        {
+            "methods": [
+                {
+                    "name": "getLabel",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getName",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getTaxonomyUri",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.rometools.rome.feed.synd.SyndCategory"
+        },
+        {
+            "methods": [
+                {
+                    "name": "getLength",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getType",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getUrl",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.rometools.rome.feed.synd.SyndEnclosure"
+        },
+        {
+            "methods": [
+                {
+                    "name": "getMode",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getType",
+                    "parameterTypes": []
+                },
+                {
+                    "name": "getValue",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.rometools.rome.feed.synd.SyndContent"
+        },
+        {
+            "methods": [
+                {
+                    "name": "getModules",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.rometools.rome.feed.module.Extendable"
+        },
+        {
+            "methods": [
+                {
+                    "name": "getUri",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "com.rometools.rome.feed.module.Module"
+        },
+        {
+            "methods": [
+                {
+                    "name": "isVirtual",
+                    "parameterTypes": []
+                }
+            ],
+            "type": "java.lang.Thread"
+        },
+        {
+            "methods": [
+                {
+                    "name": "setEncoder",
+                    "parameterTypes": [
+                        "ch.qos.logback.core.encoder.Encoder"
+                    ]
+                }
+            ],
+            "type": "ch.qos.logback.core.OutputStreamAppender"
+        },
+        {
+            "methods": [
+                {
+                    "name": "setFileNamePattern",
+                    "parameterTypes": [
+                        "java.lang.String"
+                    ]
+                },
+                {
+                    "name": "setParent",
+                    "parameterTypes": [
+                        "ch.qos.logback.core.FileAppender"
+                    ]
+                }
+            ],
+            "type": "ch.qos.logback.core.rolling.RollingPolicyBase"
+        },
+        {
+            "methods": [
+                {
+                    "name": "setParent",
+                    "parameterTypes": [
+                        "ch.qos.logback.core.spi.ContextAware"
+                    ]
+                }
+            ],
+            "type": "ch.qos.logback.core.encoder.LayoutWrappingEncoder"
+        },
+        {
+            "methods": [
+                {
+                    "name": "setPattern",
+                    "parameterTypes": [
+                        "java.lang.String"
+                    ]
+                }
+            ],
+            "type": "ch.qos.logback.core.pattern.PatternLayoutEncoderBase"
+        },
+        {
+            "serializable": true,
+            "type": "java.lang.Enum"
+        },
+        {
+            "serializable": true,
+            "type": "java.lang.Object[]"
+        },
+        {
+            "serializable": true,
+            "type": "java.util.HashSet"
+        },
+        {
+            "serializable": true,
+            "type": "java.util.LinkedHashSet"
+        },
+        {
+            "serializable": true,
+            "type": "java.util.concurrent.ArrayBlockingQueue"
+        },
+        {
+            "serializable": true,
+            "type": "java.util.concurrent.locks.AbstractOwnableSynchronizer"
+        },
+        {
+            "serializable": true,
+            "type": "java.util.concurrent.locks.AbstractQueuedSynchronizer"
+        },
+        {
+            "serializable": true,
+            "type": "java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject"
+        },
+        {
+            "serializable": true,
+            "type": "java.util.concurrent.locks.ReentrantLock"
+        },
+        {
+            "serializable": true,
+            "type": "java.util.concurrent.locks.ReentrantLock$NonfairSync"
+        },
+        {
+            "serializable": true,
+            "type": "java.util.concurrent.locks.ReentrantLock$Sync"
+        },
+        {
+            "type": "byte[]"
+        },
+        {
+            "type": "ch.qos.logback.classic.spi.LogbackServiceProvider"
+        },
+        {
+            "type": "ch.qos.logback.core.FileAppender"
+        },
+        {
+            "type": "ch.qos.logback.core.encoder.Encoder"
+        },
+        {
+            "type": "ch.qos.logback.core.rolling.RollingPolicy"
+        },
+        {
+            "type": "ch.qos.logback.core.spi.ContextAware"
+        },
+        {
+            "type": "com.ibm.icu.text.Collator"
+        },
+        {
+            "type": "com.zaxxer.hikari.pool.PoolBase"
+        },
+        {
+            "type": "com.zaxxer.hikari.pool.PoolEntry"
+        },
+        {
+            "type": "com.zaxxer.hikari.util.ConcurrentBag$IConcurrentBagEntry[]"
+        },
+        {
+            "type": "java.io.Serializable"
+        },
+        {
+            "type": "java.lang.Boolean"
+        },
+        {
+            "type": "java.lang.ClassValue"
+        },
+        {
+            "type": "java.lang.Integer"
+        },
+        {
+            "type": "java.lang.Long"
+        },
+        {
+            "type": "java.lang.SecurityManager"
+        },
+        {
+            "type": "java.lang.String"
+        },
+        {
+            "type": "java.lang.String[]"
+        },
+        {
+            "type": "java.lang.invoke.MethodHandle"
+        },
+        {
+            "type": "java.security.AlgorithmParametersSpi"
+        },
+        {
+            "type": "java.security.KeyStoreSpi"
+        },
+        {
+            "type": "java.sql.SQLException"
+        },
+        {
+            "type": "java.sql.Statement[]"
+        },
+        {
+            "type": "jdk.internal.misc.Unsafe"
+        },
+        {
+            "type": "org.apache.pekko.actor.LightArrayRevolverScheduler$TaskQueue[]"
+        },
+        {
+            "type": "org.apache.pekko.dispatch.BoundedControlAwareMessageQueueSemantics"
+        },
+        {
+            "type": "org.apache.pekko.dispatch.BoundedDequeBasedMessageQueueSemantics"
+        },
+        {
+            "type": "org.apache.pekko.dispatch.BoundedMessageQueueSemantics"
+        },
+        {
+            "type": "org.apache.pekko.dispatch.ControlAwareMessageQueueSemantics"
+        },
+        {
+            "type": "org.apache.pekko.dispatch.DequeBasedMessageQueueSemantics"
+        },
+        {
+            "type": "org.apache.pekko.dispatch.Dispatcher"
+        },
+        {
+            "type": "org.apache.pekko.dispatch.MultipleConsumerSemantics"
+        },
+        {
+            "type": "org.apache.pekko.dispatch.UnboundedControlAwareMessageQueueSemantics"
+        },
+        {
+            "type": "org.apache.pekko.dispatch.UnboundedDequeBasedMessageQueueSemantics"
+        },
+        {
+            "type": "org.apache.pekko.dispatch.UnboundedMessageQueueSemantics"
+        },
+        {
+            "type": "org.apache.pekko.event.LoggerMessageQueueSemantics"
+        },
+        {
+            "type": "org.apache.pekko.routing.ConsistentRoutee[]"
+        },
+        {
+            "type": "org.apache.pekko.stream.SinkRef"
+        },
+        {
+            "type": "org.apache.pekko.stream.SourceRef"
+        },
+        {
+            "type": "org.apache.pekko.stream.impl.streamref.StreamRefsProtocol"
+        },
+        {
+            "type": "org.apache.pekko.stream.stage.GraphStageLogic[]"
+        },
+        {
+            "type": "org.apache.pekko.testkit.JavaSerializable"
+        },
+        {
+            "type": "org.apache.pekko.util.ByteString$ByteString1"
+        },
+        {
+            "type": "org.apache.pekko.util.ByteString$ByteString1C"
+        },
+        {
+            "type": "org.apache.pekko.util.ByteString$ByteString2"
+        },
+        {
+            "type": "org.apache.pekko.util.ByteString$ByteStrings"
+        },
+        {
+            "type": "org.h2.Driver"
+        },
+        {
+            "type": "org.h2.mvstore.MVStore$TxCounter"
+        },
+        {
+            "type": "org.h2.mvstore.Page"
+        },
+        {
+            "type": "org.jdom2.Content[]"
+        },
+        {
+            "type": "org.locationtech.jts.geom.Geometry"
+        },
+        {
+            "type": "scala.Boolean"
+        },
+        {
+            "type": "scala.Int"
+        },
+        {
+            "type": "scala.Long"
+        },
+        {
+            "type": "scala.Tuple2[]"
+        },
+        {
+            "type": "sun.text.resources.FormatData"
+        },
+        {
+            "type": "sun.text.resources.FormatData_en"
+        },
+        {
+            "type": "sun.text.resources.FormatData_en_US"
+        },
+        {
+            "type": "sun.text.resources.JavaTimeSupplementary"
+        },
+        {
+            "type": "sun.text.resources.cldr.FormatData"
+        },
+        {
+            "type": "sun.text.resources.cldr.FormatData_en"
+        },
+        {
+            "type": "sun.text.resources.cldr.FormatData_en_US"
+        },
+        {
+            "type": "sun.util.resources.cldr.CalendarData"
+        },
+        {
+            "type": "sun.util.resources.cldr.TimeZoneNames"
+        },
+        {
+            "type": "sun.util.resources.cldr.TimeZoneNames_en"
+        },
+        {
+            "type": "sun.util.resources.cldr.TimeZoneNames_en_US"
+        },
+        {
+            "type": {
+                "proxy": [
+                    "java.sql.Connection"
+                ]
+            }
+        }
+    ],
+    "resources": [
+        {
+            "glob": "META-INF/MANIFEST.MF"
+        },
+        {
+            "glob": "META-INF/services/ch.qos.logback.classic.spi.Configurator"
+        },
+        {
+            "glob": "META-INF/services/java.net.spi.InetAddressResolverProvider"
+        },
+        {
+            "glob": "META-INF/services/java.net.spi.URLStreamHandlerProvider"
+        },
+        {
+            "glob": "META-INF/services/java.nio.channels.spi.SelectorProvider"
+        },
+        {
+            "glob": "META-INF/services/java.nio.charset.spi.CharsetProvider"
+        },
+        {
+            "glob": "META-INF/services/java.sql.Driver"
+        },
+        {
+            "glob": "META-INF/services/java.time.zone.ZoneRulesProvider"
+        },
+        {
+            "glob": "META-INF/services/java.util.spi.ResourceBundleControlProvider"
+        },
+        {
+            "glob": "META-INF/services/javax.xml.parsers.SAXParserFactory"
+        },
+        {
+            "glob": "META-INF/services/org.slf4j.spi.SLF4JServiceProvider"
+        },
+        {
+            "glob": "application.conf"
+        },
+        {
+            "glob": "application.json"
+        },
+        {
+            "glob": "application.properties"
+        },
+        {
+            "glob": "ch/qos/logback/classic/logback-classic-version.properties"
+        },
+        {
+            "glob": "ch/qos/logback/core/logback-core-version.properties"
+        },
+        {
+            "glob": "com/rometools/rome/rome.properties"
+        },
+        {
+            "glob": "db/migration/*.sql"
+        },
+        {
+            "glob": "db/migration/V001__init.sql"
+        },
+        {
+            "glob": "db/migration/V002__subscription_filter.sql"
+        },
+        {
+            "glob": "db/migration/V003__user_settings_preview_options.sql"
+        },
+        {
+            "glob": "db/migration/V004_press_user_profile_expiry.sql"
+        },
+        {
+            "glob": "db/migration/V005__reader_api_password.sql"
+        },
+        {
+            "glob": "db/migration/V006__preview_auto_read_default.sql"
+        },
+        {
+            "glob": "db/migration/V007__greader_session.sql"
+        },
+        {
+            "glob": "db/migration/V008__tree_root_label.sql"
+        },
+        {
+            "glob": "db/migration/V009__entry_listing_indexes.sql"
+        },
+        {
+            "glob": "jdk/internal/icu/impl/data/icudt76b/nfc.nrm",
+            "module": "java.base"
+        },
+        {
+            "glob": "logback.xml"
+        },
+        {
+            "glob": "org/h2/util/data.zip"
+        },
+        {
+            "glob": "pekko-http-version.conf"
+        },
+        {
+            "glob": "pekko-http-version.json"
+        },
+        {
+            "glob": "pekko-http-version.properties"
+        },
+        {
+            "glob": "public/assets/**"
+        },
+        {
+            "glob": "public/assets/press-frontend.js"
+        },
+        {
+            "glob": "public/favicon.ico"
+        },
+        {
+            "glob": "public/index.html"
+        },
+        {
+            "glob": "reference.conf"
+        },
+        {
+            "glob": "rome.properties"
+        },
+        {
+            "glob": "sun/net/www/content-types.properties",
+            "module": "java.base"
+        },
+        {
+            "glob": "version.conf"
+        },
+        {
+            "glob": "version.json"
+        },
+        {
+            "glob": "version.properties"
+        }
+    ]
+}

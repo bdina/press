@@ -26,6 +26,8 @@ object NativeAgentExercise:
     serverThread.setDaemon(true)
     serverThread.start()
     waitUntilReady()
+    if !Main.checkHealth("127.0.0.1", port) then
+      throw RuntimeException("Main.checkHealth failed in NativeAgentExercise")
     val _ = get("/")
     val _ = get("/assets/press-frontend.js")
     val _ = get("/favicon.ico")

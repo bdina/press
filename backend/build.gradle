@@ -200,26 +200,28 @@ def agentMergedDir = file("${nativeAgentRootDir}/merged")
 def sourceMetadataDir = file("src/main/resources/${nativeImageMetadataDir}")
 def agentFilterFile = file('src/main/native-agent/access-filter.json')
 def nativeAgentMetadataFileNames = [
-  'reflect-config.json',
-  'resource-config.json',
-  'proxy-config.json',
-  'jni-config.json',
-  'serialization-config.json'
+  'reachability-metadata.json'
 ]
 
+def preserveOrderListKeys = ['parameterTypes', 'proxy'] as Set
+
 def sortDeep
-sortDeep = { Object node ->
-  if (node instanceof List)
-    return node.collect { sortDeep(it) }.sort { a, b ->
+sortDeep = { Object node, String parentKey = null ->
+  if (node instanceof List) {
+    def mapped = node.collect { sortDeep(it, null) }
+    if (preserveOrderListKeys.contains(parentKey))
+      return mapped
+    return mapped.sort { a, b ->
       JsonOutput.toJson(a) <=> JsonOutput.toJson(b)
     }
+  }
   if (node instanceof Map) {
     def sortedMap = new LinkedHashMap()
     node.keySet()
       .toList()
       .sort()
       .each { key ->
-        sortedMap[key] = sortDeep(node[key])
+        sortedMap[key] = sortDeep(node[key], key.toString())
       }
     return sortedMap
   }
@@ -288,6 +290,52 @@ def filterSerializationRoot = { Map root, List<String> patterns ->
 }
 
 def filterMetadataByAccessRules = { String fileName, Object parsed, List<String> patterns ->
+  if (fileName == 'reachability-metadata.json' && parsed instanceof Map) {
+    Map root = (Map) parsed
+    if (patterns && !patterns.isEmpty()) {
+      ['reflection', 'jni', 'serialization'].each { key ->
+        def v = root[key]
+        if (v instanceof List)
+          root[key] = filterNamedEntryList((List) v, patterns)
+      }
+    }
+    if (root.resources instanceof List) {
+      root.resources = ((List) root.resources).findAll { item ->
+        if (!(item instanceof Map))
+          return true
+        def g = item.glob?.toString() ?: ''
+        def b = item.bundle?.toString() ?: ''
+        !(g.startsWith('org/scalatest/') || g == 'feed/rss.xml' || g.startsWith('logback-test.') || b.startsWith('org.scalatest.'))
+      }
+    } else {
+      root.resources = []
+    }
+    def requiredGlobs = [
+      'application.conf',
+      'reference.conf',
+      'version.conf',
+      'version.properties',
+      'logback.xml',
+      'db/migration/*.sql',
+      'public/index.html',
+      'public/favicon.ico',
+      'public/assets/**',
+      'org/h2/util/data.zip',
+      'com/rometools/rome/rome.properties',
+      'rome.properties'
+    ]
+    def existingGlobs = ((List) root.resources).collect { it instanceof Map ? it.glob?.toString() : null }.toSet()
+    requiredGlobs.each { g ->
+      if (!existingGlobs.contains(g))
+        ((List) root.resources).add([glob: g])
+    }
+    if (root.bundles instanceof List) {
+      root.bundles = ((List) root.bundles).findAll { item ->
+        !(item instanceof Map && item.name?.toString()?.startsWith('org.scalatest.'))
+      }
+    }
+    return root
+  }
   if (!patterns || patterns.isEmpty())
     return parsed
   if (fileName == 'serialization-config.json' && parsed instanceof Map) {
@@ -350,6 +398,8 @@ tasks.register('nativeAgentRuntimeExercise', JavaExec) {
     "access-filter-file=${agentFilterFile.absolutePath}," +
     "experimental-class-define-support"
   jvmArgs nativeAgentJvmArgs
+  systemProperty 'logback.configurationFile', 'logback.xml'
+  systemProperty 'PRESS_LOG_DIR', "${nativeAgentRootDir.absolutePath}/logs"
 }
 
 tasks.register('refreshNativeMetadata') {
@@ -417,7 +467,7 @@ shadowJar {
 
 nativeImage {
   dependsOn shadowJar
-  minHeap = 128
+  minHeap = 64
   maxHeap = 256
   maxNew = 64
   if (project.findProperty('press.native.extraArgs'))
@@ -427,10 +477,10 @@ nativeImage {
       .split(',')
       .collect { it.trim() }
       .findAll { !it.isEmpty() }
-  if (project.findProperty('press.native.staticMusl') == 'true')
-    parameters = [NativeImageTask.Option.STATIC, NativeImageTask.Option.MUSL, NativeImageTask.Option.CPU]
-  else
+  if (project.findProperty('press.native.staticMusl') == 'false')
     parameters = []
+  else
+    parameters = [NativeImageTask.Option.STATIC, NativeImageTask.Option.MUSL, NativeImageTask.Option.CPU]
 }
 
 test {
