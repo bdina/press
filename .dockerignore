@@ -1,8 +1,9 @@
-.git
 .gradle-docker
 .gradle-project-docker
 **/.gradle
 **/build
+buildSrc/build
+buildSrc/.gradle
 **/data
 **/logs
 .gradle
@@ -11,4 +12,10 @@ frontend/node_modules
 **/*.mv.db
 **/*.trace.db
 backend/logs
-.press-data
+.tags
+**/.tags
+.idea
+.cursor
+**/*.iml
+docs
+*.md

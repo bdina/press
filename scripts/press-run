@@ -17,6 +17,8 @@ case "$MODE" in
   jvm)
     [ -f "$JAR" ] || { echo "missing $JAR, run: gradle :backend:shadowJar" >&2; exit 1; }
     exec java --sun-misc-unsafe-memory-access=allow \
+      --enable-native-access=ALL-UNNAMED \
+      -XX:+UseCompactObjectHeaders \
       "-Dpress.jdbc.url=${JDBC_URL}" \
       "-Dpress.http.host=${HTTP_HOST}" \
       "-Dpress.http.port=${HTTP_PORT}" \

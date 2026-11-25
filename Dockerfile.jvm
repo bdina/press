@@ -2,7 +2,7 @@
 
 ARG OPENJDK_VERSION=25
 ARG OPENJDK_WORKDIR=/openjdk/src/project
-ARG GRADLE_VERSION=9.3.1
+ARG GRADLE_VERSION=9.9.2
 
 FROM eclipse-temurin:${OPENJDK_VERSION}-jdk-alpine AS build
 
@@ -10,10 +10,12 @@ ARG GRADLE_VERSION
 ARG OPENJDK_WORKDIR
 
 RUN apk update \
- && apk add --no-cache wget unzip bash nodejs npm \
- && wget -q https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip -P /tmp \
- && unzip -q -d /opt /tmp/gradle-${GRADLE_VERSION}-bin.zip \
- && rm /tmp/gradle-${GRADLE_VERSION}-bin.zip
+ && apk add --no-cache wget unzip bash \
+ && wget -q "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip" -P /tmp \
+ && wget -q "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip.sha256" -P /tmp \
+ && (cd /tmp && printf '%s  %s\n' "$(cat "gradle-${GRADLE_VERSION}-bin.zip.sha256")" "gradle-${GRADLE_VERSION}-bin.zip" | sha256sum -c -) \
+ && unzip -q -d /opt "/tmp/gradle-${GRADLE_VERSION}-bin.zip" \
+ && rm -rf /tmp/*
 
 ENV GRADLE_HOME=/opt/gradle-${GRADLE_VERSION}
 ENV PATH=${GRADLE_HOME}/bin:${PATH}
@@ -27,27 +29,41 @@ RUN ${GRADLE_HOME}/bin/gradle -q --no-daemon :backend:shadowJar
 
 FROM eclipse-temurin:${OPENJDK_VERSION}-jre-alpine AS press-base
 
-RUN apk add --no-cache curl \
- && adduser -u 10001 -D -s /sbin/nologin press
+ARG OPENJDK_WORKDIR=/openjdk/src/project
+
+RUN adduser -u 10001 -D -s /sbin/nologin press
 
 ENV PRESS_HOME=/opt/press
 ENV PATH=${PRESS_HOME}/bin:${PATH}
+ENV PRESS_DATA_DIR=${PRESS_HOME}/data
+ENV PRESS_LOG_DIR=${PRESS_HOME}/logs
+ENV PRESS_HTTP_HOST=0.0.0.0
+ENV PRESS_HTTP_PORT=8082
 
 WORKDIR ${PRESS_HOME}
 
-COPY --from=build /openjdk/src/project/backend/build/libs/press.jar ${PRESS_HOME}/press.jar
-RUN mkdir -p ${PRESS_HOME}/data && chown -R press:press ${PRESS_HOME}
+COPY --from=build ${OPENJDK_WORKDIR}/backend/build/libs/press.jar ${PRESS_HOME}/press.jar
+
+RUN java --sun-misc-unsafe-memory-access=allow \
+         --enable-native-access=ALL-UNNAMED \
+         -XX:+UseCompactObjectHeaders \
+         -XX:+UseSerialGC \
+         -XX:ArchiveClassesAtExit=app-cds.jsa \
+         -Dpress.http.port=18099 \
+         -jar press.jar --healthcheck ; \
+    test -f app-cds.jsa
+
+RUN mkdir -p ${PRESS_HOME}/data ${PRESS_HOME}/logs && chown -R press:press ${PRESS_HOME}
 
 USER press
 VOLUME ${PRESS_HOME}/data
 EXPOSE 8082
-ENV JAVA_TOOL_OPTIONS="--sun-misc-unsafe-memory-access=allow --enable-native-access=ALL-UNNAMED"
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
-  CMD curl -fsS http://127.0.0.1:8082/rest/server/get >/dev/null || exit 1
-
+FROM press-base AS press
+LABEL org.opencontainers.image.title="press" \
+      org.opencontainers.image.description="Self-hosted RSS news aggregator and reader (JVM)"
+STOPSIGNAL SIGTERM
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD [ "java", "--sun-misc-unsafe-memory-access=allow", "--enable-native-access=ALL-UNNAMED", "-XX:+UseCompactObjectHeaders", "-XX:+UseSerialGC", "-XX:SharedArchiveFile=app-cds.jsa", "-Xshare:auto", "-Xms4m", "-Xmx16m", "-XX:MaxNewSize=8m", "-jar", "/opt/press/press.jar", "--healthcheck" ]
 ENTRYPOINT [ "java" ]
-CMD [ \
-  "-Dpress.jdbc.url=jdbc:h2:/opt/press/data/press", \
-  "-Dpress.http.port=8082", \
-  "-jar", "/opt/press/press.jar" ]
+CMD [ "--sun-misc-unsafe-memory-access=allow", "--enable-native-access=ALL-UNNAMED", "-XX:+UseCompactObjectHeaders", "-XX:+UseSerialGC", "-XX:SharedArchiveFile=app-cds.jsa", "-Xshare:auto", "-Xms64m", "-Xmx512m", "-XX:MaxNewSize=128m", "-Xss256k", "-XX:+ExitOnOutOfMemoryError", "-jar", "/opt/press/press.jar" ]

@@ -1,16 +1,12 @@
 # syntax=docker/dockerfile:1
 
-ARG GRAAL_VERSION=25.3.4.1
-ARG JAVA_VERSION=25i3-25.0.4.1
-ARG GRADLE_VERSION=9.3.1
+ARG GRAAL_VERSION=25.6.5.1
+ARG JAVA_VERSION=25i6-25.0.5.1
+ARG GRADLE_VERSION=9.9.2
 ARG MUSL_VERSION=11.2.1
-ARG ZLIB_VERSION=1.3.2
-ARG PRESS_NATIVE_STATIC_MUSL=false
+ARG ZLIB_VERSION=1.4
 
-FROM node:24-bookworm-slim AS nodetools
-
-# Multi-stage image: build environment using GraalVM Community Edition on Ubuntu 24.04
-FROM ubuntu:24.04 AS build-base
+FROM ubuntu:26.04 AS build-base
 
 ARG GRAAL_VERSION
 ARG JAVA_VERSION
@@ -18,105 +14,150 @@ ARG GRADLE_VERSION
 ARG MUSL_VERSION
 ARG ZLIB_VERSION
 
-RUN apt-get update -y \
- && apt-get upgrade -y \
- && apt-get install -y --no-install-recommends \
-      wget curl unzip ca-certificates build-essential zlib1g-dev \
- && apt-get autoremove --purge -y \
- && rm -rf /var/lib/apt/lists/* \
- && wget -q "https://github.com/graalvm/graalvm-ce-builds/releases/download/graal-${GRAAL_VERSION}/graalvm-community-jdk-${JAVA_VERSION}_linux-x64_bin.tar.gz" -P /tmp \
+RUN DEBIAN_FRONTEND=noninteractive apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
+ && DEBIAN_FRONTEND=noninteractive TZ=America/New_York apt-get install -y --no-install-recommends \
+      build-essential \
+      ca-certificates \
+      tzdata \
+      unzip \
+      wget \
+      zlib1g-dev \
+ && DEBIAN_FRONTEND=noninteractive apt-get autoremove --purge -y \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN wget -q "https://github.com/graalvm/graalvm-ce-builds/releases/download/graal-${GRAAL_VERSION}/graalvm-community-jdk-${JAVA_VERSION}_linux-x64_bin.tar.gz" -P /tmp \
+ && wget -q "https://github.com/graalvm/graalvm-ce-builds/releases/download/graal-${GRAAL_VERSION}/graalvm-community-jdk-${JAVA_VERSION}_linux-x64_bin.tar.gz.sha256" -P /tmp \
+ && (cd /tmp && printf '%s  %s\n' "$(cat "graalvm-community-jdk-${JAVA_VERSION}_linux-x64_bin.tar.gz.sha256")" "graalvm-community-jdk-${JAVA_VERSION}_linux-x64_bin.tar.gz" | sha256sum -c -) \
  && mkdir -p "/opt/graalvm-community-jdk-${JAVA_VERSION}" \
- && tar zxvf "/tmp/graalvm-community-jdk-${JAVA_VERSION}_linux-x64_bin.tar.gz" -C "/opt/graalvm-community-jdk-${JAVA_VERSION}" --strip-components 1 \
- && rm "/tmp/graalvm-community-jdk-${JAVA_VERSION}_linux-x64_bin.tar.gz" \
+ && tar -zxf "/tmp/graalvm-community-jdk-${JAVA_VERSION}_linux-x64_bin.tar.gz" -C "/opt/graalvm-community-jdk-${JAVA_VERSION}" --strip-components 1 \
  && wget -q "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip" -P /tmp \
+ && wget -q "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip.sha256" -P /tmp \
+ && (cd /tmp && printf '%s  %s\n' "$(cat "gradle-${GRADLE_VERSION}-bin.zip.sha256")" "gradle-${GRADLE_VERSION}-bin.zip" | sha256sum -c -) \
  && unzip -q -d /opt "/tmp/gradle-${GRADLE_VERSION}-bin.zip" \
- && rm "/tmp/gradle-${GRADLE_VERSION}-bin.zip"
+ && rm -rf /tmp/*
 
-RUN wget -q "http://more.musl.cc/${MUSL_VERSION}/x86_64-linux-musl/x86_64-linux-musl-native.tgz" -P /tmp \
- && mkdir -p "/opt/musl-${MUSL_VERSION}" \
- && tar -zxvf "/tmp/x86_64-linux-musl-native.tgz" -C "/opt/musl-${MUSL_VERSION}/" \
- && rm "/tmp/x86_64-linux-musl-native.tgz" \
- && wget -q "https://zlib.net/zlib-${ZLIB_VERSION}.tar.gz" -P /tmp \
- && tar -zxvf "/tmp/zlib-${ZLIB_VERSION}.tar.gz" -C /tmp \
- && rm "/tmp/zlib-${ZLIB_VERSION}.tar.gz" \
- && cd "/tmp/zlib-${ZLIB_VERSION}" \
- && CC="/opt/musl-${MUSL_VERSION}/x86_64-linux-musl-native/bin/gcc" ./configure --prefix="/opt/musl-${MUSL_VERSION}/x86_64-linux-musl-native" --static \
- && make \
- && make install \
- && rm -rf "/tmp/zlib-${ZLIB_VERSION}"
-
-COPY --from=nodetools /usr/local /usr/local
 ENV TOOLCHAIN_DIR="/opt/musl-${MUSL_VERSION}/x86_64-linux-musl-native"
+
+RUN wget -q "https://more.musl.cc/${MUSL_VERSION}/x86_64-linux-musl/x86_64-linux-musl-native.tgz" -P /tmp \
+ && wget -q "https://more.musl.cc/${MUSL_VERSION}/x86_64-linux-musl/SHA512SUMS" -P /tmp \
+ && (cd /tmp && grep -E '  x86_64-linux-musl-native\.tgz$' SHA512SUMS | sha512sum -c -) \
+ && mkdir -p "/opt/musl-${MUSL_VERSION}" \
+ && tar -zxf /tmp/x86_64-linux-musl-native.tgz -C "/opt/musl-${MUSL_VERSION}/" \
+ && wget -q "https://zlib.net/zlib-${ZLIB_VERSION}.tar.gz" -P /tmp \
+ && tar -zxf "/tmp/zlib-${ZLIB_VERSION}.tar.gz" -C /tmp \
+ && (cd "/tmp/zlib-${ZLIB_VERSION}" \
+      && PATH="${TOOLCHAIN_DIR}/bin:${PATH}" CC="${TOOLCHAIN_DIR}/bin/gcc" ./configure --prefix="${TOOLCHAIN_DIR}" --static \
+      && PATH="${TOOLCHAIN_DIR}/bin:${PATH}" make -j"$(nproc)" \
+      && PATH="${TOOLCHAIN_DIR}/bin:${PATH}" make install) \
+ && rm -rf /tmp/*
+
 ENV GRADLE_HOME="/opt/gradle-${GRADLE_VERSION}"
 ENV JAVA_HOME="/opt/graalvm-community-jdk-${JAVA_VERSION}"
 ENV GRAALVM_HOME="/opt/graalvm-community-jdk-${JAVA_VERSION}"
-ENV PATH="${JAVA_HOME}/bin:${GRADLE_HOME}/bin:/usr/local/bin:${PATH}:${TOOLCHAIN_DIR}/bin"
-RUN ln -sf "${TOOLCHAIN_DIR}/lib/ld-musl-x86_64.so.1" /lib/ld-musl-x86_64.so.1
+ENV PATH="${JAVA_HOME}/bin:${GRADLE_HOME}/bin:${PATH}:${TOOLCHAIN_DIR}/bin"
 ENV NPM_CONFIG_UPDATE_NOTIFIER=false
 ENV JAVA_TOOL_OPTIONS="--sun-misc-unsafe-memory-access=allow --enable-native-access=ALL-UNNAMED"
 
 WORKDIR /build
 
-COPY gradlew settings.gradle build.gradle gradle.properties ./
-COPY gradle gradle
-COPY buildSrc buildSrc
-COPY shared shared
-COPY frontend frontend
-COPY backend backend
+COPY . /build
 
 FROM build-base AS build-jvm
 ENV GRADLE_OPTS="-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx3g"
-RUN chmod +x gradlew \
- && ./gradlew :backend:shadowJar --no-daemon --warning-mode all
+RUN ${GRADLE_HOME}/bin/gradle :backend:shadowJar --no-daemon --warning-mode all
 
 FROM eclipse-temurin:25-jre-alpine AS press-jvm
-RUN apk add --no-cache curl \
- && adduser -u 10001 -D -s /sbin/nologin press
+RUN adduser -u 10001 -D -s /sbin/nologin press
+ENV PRESS_DATA_DIR=/app/data
+ENV PRESS_LOG_DIR=/app/logs
+ENV PRESS_HTTP_HOST=0.0.0.0
+ENV PRESS_HTTP_PORT=8082
 WORKDIR /app
 COPY --from=build-jvm /build/backend/build/libs/press.jar /app/press.jar
-RUN mkdir -p /app/data && chown -R press:press /app
+RUN java --sun-misc-unsafe-memory-access=allow \
+         --enable-native-access=ALL-UNNAMED \
+         -XX:+UseCompactObjectHeaders \
+         -XX:+UseSerialGC \
+         -XX:ArchiveClassesAtExit=app-cds.jsa \
+         -Dpress.http.port=18099 \
+         -jar /app/press.jar --healthcheck ; \
+    test -f /app/app-cds.jsa
+RUN mkdir -p /app/data /app/logs && chown -R press:press /app
 USER press
 VOLUME /app/data
 EXPOSE 8082
-ENV JAVA_TOOL_OPTIONS="--sun-misc-unsafe-memory-access=allow --enable-native-access=ALL-UNNAMED"
-CMD ["java", \
-  "-Dpress.jdbc.url=jdbc:h2:/app/data/press;COMPRESS=TRUE;WRITE_DELAY=10000;TRACE_LEVEL_FILE=0;CACHE_SIZE=65536", \
-  "-Dpress.http.port=8082", \
-  "-jar", "/app/press.jar"]
-HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
-  CMD curl -fsS http://127.0.0.1:8082/rest/server/get >/dev/null || exit 1
+LABEL org.opencontainers.image.title="press" \
+      org.opencontainers.image.description="Self-hosted RSS news aggregator and reader (JVM)"
+STOPSIGNAL SIGTERM
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD ["java", "--sun-misc-unsafe-memory-access=allow", "--enable-native-access=ALL-UNNAMED", "-XX:+UseCompactObjectHeaders", "-XX:+UseSerialGC", "-XX:SharedArchiveFile=/app/app-cds.jsa", "-Xshare:auto", "-Xms4m", "-Xmx16m", "-XX:MaxNewSize=8m", "-jar", "/app/press.jar", "--healthcheck"]
+ENTRYPOINT ["java"]
+CMD ["--sun-misc-unsafe-memory-access=allow", "--enable-native-access=ALL-UNNAMED", "-XX:+UseCompactObjectHeaders", "-XX:+UseSerialGC", "-XX:SharedArchiveFile=/app/app-cds.jsa", "-Xshare:auto", "-Xms64m", "-Xmx512m", "-XX:MaxNewSize=128m", "-Xss256k", "-XX:+ExitOnOutOfMemoryError", "-jar", "/app/press.jar"]
 
 FROM build-base AS build-native
-ARG PRESS_NATIVE_STATIC_MUSL
 ENV GRADLE_OPTS="-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx8g"
-RUN chmod +x gradlew \
- && if [ "${PRESS_NATIVE_STATIC_MUSL}" = "true" ]; then \
-      CC="${TOOLCHAIN_DIR}/bin/gcc" ./gradlew :backend:shadowJar :backend:nativeImage -Ppress.native.staticMusl=true --no-daemon --warning-mode all; \
-    else \
-      ./gradlew :backend:shadowJar :backend:nativeImage --no-daemon --warning-mode all; \
-    fi
-RUN mkdir -p /artifacts \
+RUN ${GRADLE_HOME}/bin/gradle :backend:shadowJar :backend:nativeImage --no-daemon --warning-mode all \
+ && mkdir -p /rootfs/app/data /rootfs/app/logs /rootfs/tmp \
+ && cp backend/build/backend /rootfs/app/press \
+ && chmod 755 /rootfs/app/press \
+ && chmod 1777 /rootfs/tmp \
+ && chown -R 10001:10001 /rootfs/app
+
+FROM scratch AS press-native
+LABEL org.opencontainers.image.title="press" \
+      org.opencontainers.image.description="Self-hosted RSS news aggregator and reader (native)"
+ENV APP_HOME=/app
+ENV PATH=${APP_HOME}:${PATH}
+ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+ENV PRESS_DATA_DIR=/app/data
+ENV PRESS_LOG_DIR=/app/logs
+ENV PRESS_HTTP_HOST=0.0.0.0
+ENV PRESS_HTTP_PORT=8082
+WORKDIR ${APP_HOME}
+COPY --from=build-native /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=build-native /usr/share/zoneinfo /usr/share/zoneinfo
+COPY --from=build-native /rootfs/ /
+USER 10001:10001
+VOLUME /app/data
+EXPOSE 8082
+STOPSIGNAL SIGTERM
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD ["/app/press", "-XX:MinHeapSize=4m", "-XX:MaxHeapSize=16m", "-XX:MaxNewSize=8m", "--healthcheck"]
+ENTRYPOINT ["/app/press"]
+CMD []
+
+FROM build-base AS build-native-glibc
+ENV GRADLE_OPTS="-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx8g"
+RUN ${GRADLE_HOME}/bin/gradle :backend:shadowJar :backend:nativeImage -Ppress.native.staticMusl=false --no-daemon --warning-mode all \
+ && mkdir -p /artifacts \
  && cp backend/build/backend /artifacts/press \
  && cd backend/build \
- && for f in lib*.so; do \
-      if [ -f "$f" ]; then cp "$f" /artifacts/; fi; \
-    done
+ && for f in lib*.so; do if [ -f "$f" ]; then cp "$f" /artifacts/; fi; done
 
-FROM debian:bookworm-slim AS press-native
+FROM debian:bookworm-slim AS press-native-glibc
 RUN apt-get update \
- && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl ca-certificates \
- && rm -rf /var/lib/apt/lists/*
-RUN useradd -u 10001 -s /usr/sbin/nologin press
-WORKDIR /app
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd -u 10001 -s /usr/sbin/nologin press
+ENV APP_HOME=/app
 ENV LD_LIBRARY_PATH=/app
-COPY --from=build-native /artifacts/ /app/
-COPY scripts/native-start /usr/local/bin/native-start
-RUN mkdir -p /app/data && chown -R press:press /app \
- && chmod +x /app/press /usr/local/bin/native-start
+ENV PRESS_DATA_DIR=/app/data
+ENV PRESS_LOG_DIR=/app/logs
+ENV PRESS_HTTP_HOST=0.0.0.0
+ENV PRESS_HTTP_PORT=8082
+WORKDIR ${APP_HOME}
+COPY --from=build-native-glibc /artifacts/ ${APP_HOME}/
+RUN mkdir -p /app/data /app/logs \
+ && chown -R press:press /app \
+ && chmod +x /app/press
 USER press
 VOLUME /app/data
 EXPOSE 8082
-HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
-  CMD curl -fsS http://127.0.0.1:8082/rest/server/get >/dev/null || exit 1
-ENTRYPOINT ["/usr/local/bin/native-start"]
+LABEL org.opencontainers.image.title="press" \
+      org.opencontainers.image.description="Self-hosted RSS news aggregator and reader (native glibc)"
+STOPSIGNAL SIGTERM
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD ["/app/press", "-XX:MinHeapSize=4m", "-XX:MaxHeapSize=16m", "-XX:MaxNewSize=8m", "--healthcheck"]
+ENTRYPOINT ["/app/press"]
 CMD []

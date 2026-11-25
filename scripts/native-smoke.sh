@@ -46,4 +46,5 @@ done
 http_get "http://127.0.0.1:${PORT}/rest/server/get" | grep -q "initialSetupRequired"
 http_get "http://127.0.0.1:${PORT}/" | grep -q "<!DOCTYPE html"
 http_get "http://127.0.0.1:${PORT}/assets/press-frontend.js" >/dev/null
+./backend/build/backend -XX:MinHeapSize=4m -XX:MaxHeapSize=16m -XX:MaxNewSize=8m "-Dpress.http.port=${PORT}" --healthcheck
 echo "native smoke: OK"

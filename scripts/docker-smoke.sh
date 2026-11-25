@@ -25,9 +25,9 @@ docker run \
   bash -lc '
 set -euo pipefail
 echo "=== Gradle :backend:test ==="
-./gradlew :backend:test --warning-mode all
+gradle :backend:test --no-daemon --warning-mode all
 echo "=== Runtime smoke (installDist + HTTP) ==="
-./gradlew :backend:installDist -q
+gradle :backend:installDist --no-daemon -q
 BIN=$(find backend/build/install -type f -path "*/bin/*" ! -name "*.bat" | head -1)
 "$BIN" &
 PID=$!
