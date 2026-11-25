@@ -45,11 +45,17 @@ final class PressUiRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
 
     Get("/") ~> route ~> check:
       status shouldBe StatusCodes.OK
-      responseAs[String] should include("""<script type="module" src="/assets/press-frontend.js"></script>""")
+      val html = responseAs[String]
+      html should include("""<script type="module" src="/assets/press-frontend.js"></script>""")
+      html should include(""""react": "https://esm.sh/react@19.3.1"""")
+      html should include(""""react-dom/client": "https://esm.sh/react-dom@19.3.1/client"""")
 
     Get("/assets/press-frontend.js") ~> route ~> check:
       status shouldBe StatusCodes.OK
-      responseAs[String].trim should not be empty
+      val js = responseAs[String]
+      js.trim should not be empty
+      js should include("""from "react"""")
+      js should include("""from "react-dom/client"""")
 
     Get("/favicon.ico") ~> route ~> check:
       status shouldBe StatusCodes.OK
