@@ -2,8 +2,11 @@ package press.backend.config
 
 import com.typesafe.config.Config
 
+import java.util.Properties
 import java.util.concurrent.TimeUnit
 import scala.concurrent.duration.FiniteDuration
+import scala.util.Try
+import scala.util.Using
 
 final class RefreshConfig(
   val enabled: Boolean,
@@ -99,7 +102,9 @@ final class AppConfig(val raw: Config):
     if raw.hasPath("press.demo-account-name") then
       Option(raw.getString("press.demo-account-name")).map(_.trim).filter(_.nonEmpty)
     else None
-  val appVersion: String = raw.getString("press.app-version")
+  val appVersion: String = AppConfig.resolveAppVersion(
+    if raw.hasPath("press.app-version") then Some(raw.getString("press.app-version")) else None
+  )
   val minimumPasswordLength: Int =
     if raw.hasPath("press.minimum-password-length") then raw.getInt("press.minimum-password-length") else 8
   val emailAddressRequired: Boolean =
@@ -124,4 +129,28 @@ final class AppConfig(val raw: Config):
     if raw.hasPath("press.logging.request.log-client-errors") then
       raw.getBoolean("press.logging.request.log-client-errors")
     else false
+
+object AppConfig:
+  private val VersionPlaceholder = "@press.app-version@"
+
+  private[backend] def resolveAppVersion(
+      configured: Option[String],
+      manifestVersion: => Option[String] = Option(getClass.getPackage).flatMap(p => Option(p.getImplementationVersion)),
+      resourceVersion: => Option[String] = readVersionProperty()
+  ): String =
+    configured
+      .map(_.trim)
+      .filter(v => v.nonEmpty && v != VersionPlaceholder)
+      .orElse(manifestVersion.map(_.trim).filter(_.nonEmpty))
+      .orElse(resourceVersion.map(_.trim).filter(_.nonEmpty))
+      .getOrElse("dev")
+
+  private def readVersionProperty(): Option[String] =
+    Option(getClass.getResourceAsStream("/version.properties")).flatMap: stream =>
+      Try(
+        Using.resource(stream): in =>
+          val props = new Properties()
+          props.load(in)
+          Option(props.getProperty("version")).map(_.trim).filter(_.nonEmpty)
+      ).toOption.flatten
 

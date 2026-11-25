@@ -18,10 +18,14 @@ plugins {
 apply plugin: 'scala'
 apply plugin: 'application'
 
+configurations {
+  replCompiler
+}
+
 dependencies {
   implementation project(':shared')
   implementation "org.scala-lang:scala3-library_${scalaMaj}:${scalaVer}"
-  implementation "org.scala-lang:scala3-compiler_${scalaMaj}:${scalaVer}"
+  replCompiler "org.scala-lang:scala3-compiler_${scalaMaj}:${scalaVer}"
   implementation 'ch.qos.logback:logback-classic:1.6.4'
   implementation "org.apache.pekko:pekko-actor_${scalaMaj}:${pekkoCore}"
   implementation "org.apache.pekko:pekko-stream_${scalaMaj}:${pekkoCore}"
@@ -44,6 +48,22 @@ dependencies {
 
 application {
   mainClass.set('press.backend.Main')
+  applicationDefaultJvmArgs = [
+    '--sun-misc-unsafe-memory-access=allow',
+    '--enable-native-access=ALL-UNNAMED',
+    '-XX:+UseCompactObjectHeaders',
+    '-XX:+UseSerialGC',
+    '-Xms64m',
+    '-Xmx512m',
+    '-XX:MaxNewSize=128m'
+  ]
+}
+
+tasks.register('repl', JavaExec) {
+  mainClass = 'scala.tools.nsc.MainGenericRunner'
+  classpath = sourceSets.main.runtimeClasspath + configurations.replCompiler
+  standardInput = System.in
+  args '-usejavacp'
 }
 
 tasks.named('run', JavaExec).configure {
@@ -107,7 +127,8 @@ tasks.register('generateFavicon') {
 
 processResources {
   duplicatesStrategy = DuplicatesStrategy.INCLUDE
-  dependsOn ':frontend:link'
+  inputs.property('appVersion', pressAppVersionForResources)
+  dependsOn ':frontend:link', generateFavicon
   filesMatching('application.conf') {
     filter { String line -> line.replace('@press.app-version@', pressAppVersionForResources) }
   }
@@ -133,35 +154,43 @@ sourceSets {
   }
 }
 
+def generatedResourcesDir = layout.buildDirectory.dir('generated-resources')
+
 tasks.register('mergeReferenceConf') {
   description = 'Merges reference.conf fragments from Pekko JARs'
+  def pekkoJars = configurations.runtimeClasspath.elements.map { files ->
+    files.collect { it.asFile }.findAll { it.name.contains('pekko') }
+  }
+  def resolvedVersion = project.version.toString()
+  def resolvedPekkoHttp = pekkoHttp.toString()
+  inputs.files(pekkoJars)
+  inputs.property('projectVersion', resolvedVersion)
+  inputs.property('pekkoHttp', resolvedPekkoHttp)
+  outputs.dir(generatedResourcesDir)
+
   doLast {
-    def outputDir = file("${layout.buildDirectory.get()}/generated-resources")
+    def outputDir = generatedResourcesDir.get().asFile
     outputDir.mkdirs()
     def referenceConf = new StringBuilder()
     def versionConf = new StringBuilder()
-    configurations.runtimeClasspath.each { jar ->
-      if (jar.name.contains('pekko')) {
-        def zipFile = new java.util.zip.ZipFile(jar)
-        try {
-          def refEntry = zipFile.getEntry('reference.conf')
-          if (refEntry) {
-            referenceConf.append(zipFile.getInputStream(refEntry).text).append('\n')
-          }
-          def verEntry = zipFile.getEntry('version.conf')
-          if (verEntry) {
-            versionConf.append(zipFile.getInputStream(verEntry).text).append('\n')
-          }
-        } finally {
-          zipFile.close()
+    pekkoJars.get().each { jar ->
+      new java.util.zip.ZipFile(jar).withCloseable { zipFile ->
+        def refEntry = zipFile.getEntry('reference.conf')
+        if (refEntry) {
+          referenceConf.append(zipFile.getInputStream(refEntry).text).append('\n')
+        }
+        def verEntry = zipFile.getEntry('version.conf')
+        if (verEntry) {
+          versionConf.append(zipFile.getInputStream(verEntry).text).append('\n')
         }
       }
     }
     if (versionConf.length() > 0)
       referenceConf.append('\n').append(versionConf.toString())
-    referenceConf.append('\n').append("pekko.http.version=${pekkoHttp}\n")
-    file("${outputDir}/reference.conf").text = referenceConf.toString()
-    file("${outputDir}/version.conf").text = versionConf.toString()
+    referenceConf.append('\n').append("pekko.http.version=${resolvedPekkoHttp}\n")
+    new File(outputDir, 'reference.conf').text = referenceConf.toString()
+    new File(outputDir, 'version.conf').text = versionConf.toString()
+    new File(outputDir, 'version.properties').text = "version=${resolvedVersion}\n"
   }
 }
 
@@ -359,16 +388,22 @@ tasks.register('crossRuntimeDbSmoke', Exec) {
   commandLine 'bash', 'scripts/cross-runtime-smoke.sh'
 }
 
-sourceSets.main.resources.srcDirs += "${layout.buildDirectory.get()}/generated-resources"
-processResources.dependsOn mergeReferenceConf, generateFavicon
+sourceSets.main.resources.srcDir(tasks.named('mergeReferenceConf'))
 
 shadowJar {
   archiveClassifier = ''
   archiveFileName = 'press.jar'
+  exclude '**/*.tasty'
+  filesMatching('META-INF/services/**') {
+    duplicatesStrategy = DuplicatesStrategy.INCLUDE
+  }
   mergeServiceFiles()
   manifest {
-    attributes 'Main-Class': 'press.backend.Main'
-    attributes 'App-Version': version
+    attributes(
+      'Main-Class': 'press.backend.Main',
+      'App-Version': version,
+      'Implementation-Version': version
+    )
   }
 }
 
@@ -400,6 +435,7 @@ nativeImage {
 
 test {
   useJUnit()
+  jvmArgs '--sun-misc-unsafe-memory-access=allow', '--enable-native-access=ALL-UNNAMED', '-XX:+UseCompactObjectHeaders'
   testLogging {
     events = ['passed', 'skipped', 'failed']
     showStandardStreams = false
@@ -410,7 +446,8 @@ test {
     void afterSuite(TestDescriptor suite, TestResult result) {
       if (suite.parent == null) {
         println "\nTest result: ${result.resultType}"
-        println "Tests: ${result.testCount}, succeeded: ${result.successfulTestCount}, failed: ${result.failedTestCount}"
+        println "Tests: ${result.testCount}, succeeded: ${result.successfulTestCount}, failed: ${result.failedTestCount}, skipped: ${result.skippedTestCount}"
+        println "Time: ${(result.endTime - result.startTime) / 1000.0} s"
       }
     }
     void beforeTest(TestDescriptor testDescriptor) {}
@@ -418,14 +455,19 @@ test {
   })
 }
 
-def javaMajor = Integer.parseInt("${JavaVersion.current().majorVersion}")
-def javaOutputVersion = Math.max(11, javaMajor)
+def javaOutputVersion = {
+  def v = JavaVersion.current()
+  if (v.isCompatibleWith(JavaVersion.VERSION_25)) return 25
+  if (v.isCompatibleWith(JavaVersion.VERSION_21)) return 21
+  if (v.isCompatibleWith(JavaVersion.VERSION_17)) return 17
+  if (v.isCompatibleWith(JavaVersion.VERSION_11)) return 11
+  return 11
+}()
 
 def scalaCompilerParamsBase = [
   '-feature',
   '-explain',
   '-language:noAutoTupling',
-  '-Wconf:msg=Implicit parameters should be provided with a `using` clause:s',
   '-Wnonunit-statement',
   '-Wsafe-init',
   '-Wunused:all',

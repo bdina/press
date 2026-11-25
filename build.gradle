@@ -1,15 +1,28 @@
+buildscript {
+  repositories {
+    mavenCentral()
+  }
+  dependencies {
+    constraints {
+      classpath('org.eclipse.jgit:org.eclipse.jgit:6.10.1.202505221210-r') {
+        because 'mitigate JGit CVEs while staying on pure-Java JGit (no git CLI in graalvm-dev)'
+      }
+      classpath('com.google.guava:guava:33.8.0-jre') {
+        because 'mitigate Guava CVEs pulled by git-version 1.0.0'
+      }
+    }
+  }
+}
+
 plugins {
   id 'base'
+  id 'com.palantir.git-version' version '1.0.0'
 }
 
 def pressGitVersion = {
   try {
-    def proc = ['git', 'describe', '--tags', '--always', '--dirty=-dirty'].execute(null, rootDir)
-    proc.waitFor()
-    if (proc.exitValue() != 0)
-      return null
-    def t = proc.text?.trim()
-    return (t != null && !t.isEmpty()) ? t : null
+    def v = gitVersion()?.toString()?.trim()
+    return (v != null && !v.isEmpty()) ? v : null
   } catch (Throwable ignored) {
     return null
   }

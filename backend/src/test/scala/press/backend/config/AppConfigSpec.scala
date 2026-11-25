@@ -1,0 +1,56 @@
+package press.backend.config
+
+import com.typesafe.config.ConfigFactory
+import org.junit.runner.RunWith
+import org.scalatest.funsuite.AnyFunSuite
+import org.scalatest.matchers.should.Matchers
+import org.scalatestplus.junit.JUnitRunner
+
+@RunWith(classOf[JUnitRunner])
+final class AppConfigSpec extends AnyFunSuite, Matchers:
+  test("resolveAppVersion prefers explicit configured version"):
+    AppConfig.resolveAppVersion(
+      configured = Some("1.2.3"),
+      manifestVersion = Some("9.9.9"),
+      resourceVersion = Some("8.8.8")
+    ) shouldBe "1.2.3"
+
+  test("resolveAppVersion falls back from unexpanded placeholder to manifest then version.properties"):
+    AppConfig.resolveAppVersion(
+      configured = Some("@press.app-version@"),
+      manifestVersion = Some("2.0.0-abc"),
+      resourceVersion = Some("1.9.9")
+    ) shouldBe "2.0.0-abc"
+
+    AppConfig.resolveAppVersion(
+      configured = Some("@press.app-version@"),
+      manifestVersion = None,
+      resourceVersion = Some("1.9.9-xyz")
+    ) shouldBe "1.9.9-xyz"
+
+  test("resolveAppVersion falls back to dev when no version metadata is available"):
+    AppConfig.resolveAppVersion(
+      configured = None,
+      manifestVersion = None,
+      resourceVersion = None
+    ) shouldBe "dev"
+
+  test("AppConfig resolves non-empty version from classpath version.properties when placeholder is unexpanded"):
+    val cfg = AppConfig(
+      ConfigFactory
+        .parseString("""press {
+          http.host = "127.0.0.1"
+          http.port = 8082
+          jdbc.url = "jdbc:h2:mem:appconfig;DB_CLOSE_DELAY=-1"
+          jdbc.user = "sa"
+          jdbc.password = ""
+          allow-registrations = false
+          image-proxy-enabled = false
+          demo-account-enabled = false
+          app-version = "@press.app-version@"
+        }""")
+        .resolve()
+    )
+    cfg.appVersion should not be empty
+    cfg.appVersion should not be "@press.app-version@"
+    cfg.appVersion should not be "dev"

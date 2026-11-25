@@ -41,7 +41,7 @@ import spray.json.enrichString
 
 @RunWith(classOf[JUnitRunner])
 final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
-  implicit val routeTestTimeout: RouteTestTimeout = RouteTestTimeout(15.seconds)
+  given routeTestTimeout: RouteTestTimeout = RouteTestTimeout(15.seconds)
 
   private def routeWithDs(memName: String): (Route, AppConfig, javax.sql.DataSource) =
     val cfg = AppConfig(

@@ -33,7 +33,7 @@ import scala.util.Using
 @RunWith(classOf[JUnitRunner])
 final class GReaderRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
 
-  implicit val routeTestTimeout: RouteTestTimeout = RouteTestTimeout(15.seconds)
+  given routeTestTimeout: RouteTestTimeout = RouteTestTimeout(15.seconds)
 
   private def routeWithDs(memName: String): Route =
     routeWithDataSource(memName)._1
