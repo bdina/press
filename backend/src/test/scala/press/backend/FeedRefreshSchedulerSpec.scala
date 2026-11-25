@@ -33,6 +33,7 @@ final class FeedRefreshSchedulerSpec
       Matchers,
       ScalatestRouteTest,
       Eventually:
+  given org.apache.pekko.http.scaladsl.testkit.RouteTestTimeout = PressRouteTestSupport.defaultRouteTestTimeout
 
   override implicit val patienceConfig: PatienceConfig =
     PatienceConfig(timeout = scaled(Span(15, Seconds)), interval = scaled(Span(100, Millis)))

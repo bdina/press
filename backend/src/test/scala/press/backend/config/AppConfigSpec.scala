@@ -55,6 +55,13 @@ final class AppConfigSpec extends AnyFunSuite, Matchers:
     cfg.appVersion should not be "@press.app-version@"
     cfg.appVersion should not be "dev"
 
+  test("generated Pekko reference.conf, version.conf, and version.properties are packaged on classpath"):
+    Option(getClass.getResourceAsStream("/reference.conf")) shouldBe defined
+    Option(getClass.getResourceAsStream("/version.conf")) shouldBe defined
+    Option(getClass.getResourceAsStream("/version.properties")) shouldBe defined
+    Option(getClass.getResourceAsStream("/public/assets/press-frontend.js")) shouldBe defined
+    Option(getClass.getResourceAsStream("/public/assets/main.js.map")) shouldBe None
+
   test("resolveJdbcUrl derives H2 path from press.data-dir when default jdbc url is active"):
     val raw = ConfigFactory
       .parseString("""press {

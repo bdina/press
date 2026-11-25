@@ -2,6 +2,7 @@ import java.nio.file.FileSystems
 import java.nio.file.Paths
 import org.eclipse.jgit.api.Git
 import org.eclipse.jgit.storage.file.FileRepositoryBuilder
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 
 buildscript {
   repositories {
@@ -54,6 +55,35 @@ subprojects {
       languageVersion = JavaLanguageVersion.of(25)
     }
   }
+  def resolveTask = tasks.register('resolveDependencies') {
+    group = 'build setup'
+    description = 'Resolves external non-test compile, runtime, and toolchain dependencies without compiling project sources'
+  }
+  afterEvaluate {
+    def externalViews = configurations
+      .toList()
+      .findAll { cfg ->
+        def n = cfg.name
+        cfg.canBeResolved && !n.toLowerCase().contains('test') && !n.contains('repl') && !n.contains('Incremental')
+      }
+      .collect { cfg ->
+        [
+          id  : "${project.path}:${cfg.name}".toString(),
+          view: cfg.incoming.artifactView {
+            lenient = true
+            componentFilter { id -> id instanceof ModuleComponentIdentifier }
+          }.files
+        ]
+      }
+    resolveTask.configure {
+      doLast {
+        externalViews.each { entry ->
+          def resolved = entry.view.files
+          logger.info("Resolved ${resolved.size()} external artifact(s) for ${entry.id}")
+        }
+      }
+    }
+  }
 }
 
 def subprojectTaskPaths = { List<String> taskNames ->
@@ -74,6 +104,12 @@ tasks.named('clean') {
 tasks.named('assemble') {
   description = 'Assembles all subprojects.'
   dependsOn(subprojectTaskPaths(['assemble']))
+}
+
+tasks.register('resolveDependencies') {
+  group = 'build setup'
+  description = 'Resolves external non-test compile, runtime, and Scala/Scala.js toolchain dependencies without compiling sources (for Docker layer caching)'
+  dependsOn(subprojectTaskPaths(['resolveDependencies']))
 }
 
 tasks.register('verifyDockerIgnore') {

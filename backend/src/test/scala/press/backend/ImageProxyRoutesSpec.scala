@@ -21,6 +21,7 @@ import press.backend.db.SchemaMigrationRunner
 
 @RunWith(classOf[JUnitRunner])
 final class ImageProxyRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
+  given org.apache.pekko.http.scaladsl.testkit.RouteTestTimeout = PressRouteTestSupport.defaultRouteTestTimeout
 
   private def routeProxyEnabled(memName: String): Route =
     val cfg = AppConfig(

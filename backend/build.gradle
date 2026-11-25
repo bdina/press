@@ -125,15 +125,21 @@ tasks.register('generateFavicon') {
   }
 }
 
+def includeFrontendSourceMaps = project.findProperty('press.frontend.sourceMaps')?.toString()?.toBoolean() ?: false
+
 processResources {
   duplicatesStrategy = DuplicatesStrategy.INCLUDE
   inputs.property('appVersion', pressAppVersionForResources)
+  inputs.property('includeFrontendSourceMaps', includeFrontendSourceMaps)
   dependsOn ':frontend:link', generateFavicon
   filesMatching('application.conf') {
     filter { String line -> line.replace('@press.app-version@', pressAppVersionForResources) }
   }
   from("${project(':frontend').layout.buildDirectory.get()}/tmp/link/js") {
     into 'public/assets'
+    if (!includeFrontendSourceMaps) {
+      exclude '**/*.map'
+    }
     rename { String n ->
       if (n.endsWith('.js') && !n.endsWith('.map')) 'press-frontend.js' else n
     }
@@ -154,22 +160,21 @@ sourceSets {
   }
 }
 
-def generatedResourcesDir = layout.buildDirectory.dir('generated-resources')
+def generatedPekkoConfDir = layout.buildDirectory.dir('generated-resources/pekko')
+def generatedVersionDir = layout.buildDirectory.dir('generated-resources/version')
 
 tasks.register('mergeReferenceConf') {
   description = 'Merges reference.conf fragments from Pekko JARs'
   def pekkoJars = configurations.runtimeClasspath.elements.map { files ->
     files.collect { it.asFile }.findAll { it.name.contains('pekko') }
   }
-  def resolvedVersion = project.version.toString()
   def resolvedPekkoHttp = pekkoHttp.toString()
   inputs.files(pekkoJars)
-  inputs.property('projectVersion', resolvedVersion)
   inputs.property('pekkoHttp', resolvedPekkoHttp)
-  outputs.dir(generatedResourcesDir)
+  outputs.dir(generatedPekkoConfDir)
 
   doLast {
-    def outputDir = generatedResourcesDir.get().asFile
+    def outputDir = generatedPekkoConfDir.get().asFile
     outputDir.mkdirs()
     def referenceConf = new StringBuilder()
     def versionConf = new StringBuilder()
@@ -190,6 +195,18 @@ tasks.register('mergeReferenceConf') {
     referenceConf.append('\n').append("pekko.http.version=${resolvedPekkoHttp}\n")
     new File(outputDir, 'reference.conf').text = referenceConf.toString()
     new File(outputDir, 'version.conf').text = versionConf.toString()
+  }
+}
+
+tasks.register('writeVersionProperties') {
+  description = 'Writes version.properties for runtime version fallback without re-merging Pekko reference.conf'
+  def resolvedVersion = project.version.toString()
+  inputs.property('projectVersion', resolvedVersion)
+  outputs.dir(generatedVersionDir)
+
+  doLast {
+    def outputDir = generatedVersionDir.get().asFile
+    outputDir.mkdirs()
     new File(outputDir, 'version.properties').text = "version=${resolvedVersion}\n"
   }
 }
@@ -439,11 +456,13 @@ tasks.register('crossRuntimeDbSmoke', Exec) {
 }
 
 sourceSets.main.resources.srcDir(tasks.named('mergeReferenceConf'))
+sourceSets.main.resources.srcDir(tasks.named('writeVersionProperties'))
 
 shadowJar {
   archiveClassifier = ''
   archiveFileName = 'press.jar'
   exclude '**/*.tasty'
+  exclude 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA'
   filesMatching('META-INF/services/**') {
     duplicatesStrategy = DuplicatesStrategy.INCLUDE
   }
@@ -470,6 +489,8 @@ nativeImage {
   minHeap = 64
   maxHeap = 256
   maxNew = 64
+  if (project.findProperty('press.native.parallelism'))
+    parallelism = project.findProperty('press.native.parallelism').toString().toInteger()
   if (project.findProperty('press.native.extraArgs'))
     extraArgs = project
       .findProperty('press.native.extraArgs')
@@ -477,15 +498,25 @@ nativeImage {
       .split(',')
       .collect { it.trim() }
       .findAll { !it.isEmpty() }
-  if (project.findProperty('press.native.staticMusl') == 'false')
-    parameters = []
-  else
-    parameters = [NativeImageTask.Option.STATIC, NativeImageTask.Option.MUSL, NativeImageTask.Option.CPU]
+  def nativeParams = project.findProperty('press.native.staticMusl') == 'false'
+    ? []
+    : [NativeImageTask.Option.STATIC, NativeImageTask.Option.MUSL, NativeImageTask.Option.CPU]
+  if (project.findProperty('press.native.quickBuild')?.toString()?.toBoolean())
+    nativeParams = nativeParams + [NativeImageTask.Option.QUICK_BUILD]
+  parameters = nativeParams
 }
+
+def configuredTestForks = project.findProperty('press.test.maxParallelForks')?.toString()?.toInteger()
+def defaultTestForks = Math.max(1, Runtime.runtime.availableProcessors().intdiv(2))
+def enableTestHtmlReport = project.findProperty('press.test.htmlReport')?.toString()?.toBoolean() ?: false
 
 test {
   useJUnit()
+  maxParallelForks = configuredTestForks ?: defaultTestForks
+  reports.html.required = enableTestHtmlReport
   jvmArgs '--sun-misc-unsafe-memory-access=allow', '--enable-native-access=ALL-UNNAMED', '-XX:+UseCompactObjectHeaders'
+  systemProperty 'pekko.test.timefactor', '5'
+  systemProperty 'pekko.http.testkit.test-timeout', '10s'
   testLogging {
     events = ['passed', 'skipped', 'failed']
     showStandardStreams = false

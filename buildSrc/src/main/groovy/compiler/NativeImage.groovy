@@ -22,7 +22,8 @@ class NativeImageTask extends DefaultTask {
     LINK_BUILD('--link-at-build-time'),
     G1GC('--gc=G1'),
     CPU('-march=native'),
-    PGO('--pgo')
+    PGO('--pgo'),
+    QUICK_BUILD('-Ob')
     final String arg
     private Option(String s) { this.arg = s }
   }
@@ -36,6 +37,9 @@ class NativeImageTask extends DefaultTask {
   Integer maxHeap = 32
   @Input
   Integer maxNew = 32
+
+  @Input
+  Integer parallelism = 0
 
   @Input
   List<String> extraArgs = []
@@ -90,8 +94,9 @@ class NativeImageTask extends DefaultTask {
       "-R:MaxNewSize=${maxNew}m"
     ]
     def jarPath = shadowJarArchive.get().asFile.absolutePath
+    def parallelismArgs = (parallelism != null && parallelism > 0) ? ["--parallelism=${parallelism}"] : []
     def source = ['-jar', jarPath, '-o', executableBaseName.get()]
-    def command = ([nativeImagePath] + parameters*.arg + heap + extraArgs + source)
+    def command = ([nativeImagePath] + parameters*.arg + heap + parallelismArgs + extraArgs + source)
       .collect { it.toString() }
     logger.lifecycle "Executing native-image command -> '${command.join(' ')}'"
 

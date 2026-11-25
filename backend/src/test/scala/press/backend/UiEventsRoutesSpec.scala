@@ -19,6 +19,7 @@ import press.backend.db.SchemaMigrationRunner
 
 @RunWith(classOf[JUnitRunner])
 final class UiEventsRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
+  given org.apache.pekko.http.scaladsl.testkit.RouteTestTimeout = PressRouteTestSupport.defaultRouteTestTimeout
 
   private def routeWithDs(memName: String): Route =
     val cfg = press.backend.config.AppConfig(

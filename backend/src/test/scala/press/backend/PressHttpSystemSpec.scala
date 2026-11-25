@@ -34,6 +34,7 @@ import scala.io.Source
 
 @RunWith(classOf[JUnitRunner])
 final class PressHttpSystemSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
+  given org.apache.pekko.http.scaladsl.testkit.RouteTestTimeout = PressRouteTestSupport.defaultRouteTestTimeout
 
   override def testConfig =
     ConfigFactory.parseString("pekko.loglevel = WARNING").withFallback(ConfigFactory.load())

@@ -23,6 +23,7 @@ import spray.json.*
 
 @RunWith(classOf[JUnitRunner])
 final class AdminUserRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
+  given org.apache.pekko.http.scaladsl.testkit.RouteTestTimeout = PressRouteTestSupport.defaultRouteTestTimeout
 
   private def routeWithDs(memName: String): (Route, javax.sql.DataSource) =
     val cfg = AppConfig(
