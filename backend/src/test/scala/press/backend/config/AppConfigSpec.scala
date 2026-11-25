@@ -54,3 +54,22 @@ final class AppConfigSpec extends AnyFunSuite, Matchers:
     cfg.appVersion should not be empty
     cfg.appVersion should not be "@press.app-version@"
     cfg.appVersion should not be "dev"
+
+  test("resolveJdbcUrl derives H2 path from press.data-dir when default jdbc url is active"):
+    val raw = ConfigFactory
+      .parseString("""press {
+        data-dir = "/app/data/"
+        jdbc.url = "jdbc:h2:./data/press;COMPRESS=TRUE;WRITE_DELAY=10000;TRACE_LEVEL_FILE=0;CACHE_SIZE=65536"
+      }""")
+      .resolve()
+    AppConfig.resolveJdbcUrl(raw) shouldBe
+      "jdbc:h2:/app/data/press;COMPRESS=TRUE;WRITE_DELAY=10000;TRACE_LEVEL_FILE=0;CACHE_SIZE=65536"
+
+  test("resolveJdbcUrl preserves explicit jdbc.url over press.data-dir"):
+    val raw = ConfigFactory
+      .parseString("""press {
+        data-dir = "/app/data"
+        jdbc.url = "jdbc:h2:/custom/press"
+      }""")
+      .resolve()
+    AppConfig.resolveJdbcUrl(raw) shouldBe "jdbc:h2:/custom/press"

@@ -1,9 +1,16 @@
 package press.backend
 
+import com.typesafe.config.ConfigFactory
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.nio.charset.StandardCharsets
+import org.apache.pekko.Done
 import org.apache.pekko.actor.ActorSystem
+import org.apache.pekko.actor.CoordinatedShutdown
 import org.apache.pekko.http.scaladsl.Http
 import org.apache.pekko.stream.Materializer
-import com.typesafe.config.ConfigFactory
 import org.slf4j.LoggerFactory
 import press.backend.api.PressRoutes
 import press.backend.config.AppConfig
@@ -13,13 +20,39 @@ import press.backend.logging.LoggingBootstrap
 import press.backend.refresh.FeedRefreshScheduler
 import scala.concurrent.Await
 import scala.concurrent.ExecutionContextExecutor
+import scala.concurrent.Future
+import scala.concurrent.duration.Duration
 import scala.concurrent.duration.DurationInt
+import scala.util.Try
 
 object Main:
   lazy val log = LoggerFactory.getLogger(getClass.getName.stripSuffix("$"))
 
+  private[backend] def checkHealth(host: String, port: Int, timeoutMs: Int = 2000): Boolean =
+    Try {
+      val targetHost = if host == "0.0.0.0" || host == "::" then "127.0.0.1" else host
+      val socket = new Socket()
+      try
+        socket.connect(new InetSocketAddress(targetHost, port), timeoutMs)
+        socket.setSoTimeout(timeoutMs)
+        val out = socket.getOutputStream
+        val req = s"GET /rest/server/get HTTP/1.1\r\nHost: $targetHost:$port\r\nConnection: close\r\n\r\n"
+        out.write(req.getBytes(StandardCharsets.US_ASCII))
+        out.flush()
+        val reader = new BufferedReader(new InputStreamReader(socket.getInputStream, StandardCharsets.US_ASCII))
+        val statusLine = Option(reader.readLine()).getOrElse("")
+        statusLine.startsWith("HTTP/1.1 200") || statusLine.startsWith("HTTP/1.0 200")
+      finally
+        val _ = Try(socket.close())
+    }.getOrElse(false)
+
   def main(args: Array[String]): Unit =
     val rawConfig = ConfigFactory.load()
+    if args.contains("--healthcheck") then
+      val cfg = AppConfig(rawConfig)
+      val ok = checkHealth(cfg.httpHost, cfg.httpPort)
+      System.exit(if ok then 0 else 1)
+
     LoggingBootstrap.install(rawConfig)
     val cfg = AppConfig(rawConfig)
     val ds = DataSourceBuilder.build(cfg)
@@ -43,15 +76,25 @@ object Main:
     )
     log.info("Open http://127.0.0.1:{}/ or http://localhost:{}/", port.toString, port.toString)
     log.info("Stop: Ctrl+C in this terminal.")
-    val _ = sys.addShutdownHook:
-      try
+
+    val shutdown = CoordinatedShutdown(system)
+    shutdown.addTask(CoordinatedShutdown.PhaseServiceUnbind, "unbind-http") { () =>
+      binding.unbind()
+    }
+    shutdown.addTask(CoordinatedShutdown.PhaseServiceRequestsDone, "stop-refresh-scheduler") { () =>
+      Future.successful {
         refreshJob.foreach(_.cancel())
-        val _ = Await.result(binding.unbind(), 10.seconds)
-        val _ = Await.result(system.terminate(), 10.seconds)
-      catch
-        case e: Exception =>
-          log.warn("shutdown hook error", e)
-    try Thread.sleep(Long.MaxValue)
-    catch
-      case _: InterruptedException =>
-        ()
+        Done
+      }
+    }
+    shutdown.addTask(CoordinatedShutdown.PhaseActorSystemTerminate, "close-datasource") { () =>
+      Future.successful {
+        ds match
+          case closeable: AutoCloseable =>
+            Try(closeable.close()).failed.foreach(e => log.warn("datasource close error", e))
+          case _ => ()
+        Done
+      }
+    }
+
+    val _ = Await.result(system.whenTerminated, Duration.Inf)

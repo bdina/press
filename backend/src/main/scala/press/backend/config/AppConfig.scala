@@ -89,7 +89,7 @@ final class AppConfig(val raw: Config):
 
   val httpHost: String = raw.getString("press.http.host")
   val httpPort: Int = raw.getInt("press.http.port")
-  val jdbcUrl: String = raw.getString("press.jdbc.url")
+  val jdbcUrl: String = AppConfig.resolveJdbcUrl(raw)
   val jdbcUser: String = raw.getString("press.jdbc.user")
   val jdbcPassword: String = raw.getString("press.jdbc.password")
   val allowRegistrations: Boolean = raw.getBoolean("press.allow-registrations")
@@ -132,6 +132,22 @@ final class AppConfig(val raw: Config):
 
 object AppConfig:
   private val VersionPlaceholder = "@press.app-version@"
+  private val DefaultJdbcUrl =
+    "jdbc:h2:./data/press;COMPRESS=TRUE;WRITE_DELAY=10000;TRACE_LEVEL_FILE=0;CACHE_SIZE=65536"
+
+  private[backend] def resolveJdbcUrl(raw: Config): String =
+    val configuredUrl =
+      if raw.hasPath("press.jdbc.url") then raw.getString("press.jdbc.url").trim
+      else ""
+    val dataDirOpt =
+      if raw.hasPath("press.data-dir") then Option(raw.getString("press.data-dir")).map(_.trim).filter(_.nonEmpty)
+      else None
+    dataDirOpt match
+      case Some(dir) if configuredUrl.isEmpty || configuredUrl == DefaultJdbcUrl =>
+        val normalized = dir.stripSuffix("/")
+        s"jdbc:h2:${normalized}/press;COMPRESS=TRUE;WRITE_DELAY=10000;TRACE_LEVEL_FILE=0;CACHE_SIZE=65536"
+      case _ if configuredUrl.nonEmpty => configuredUrl
+      case _ => DefaultJdbcUrl
 
   private[backend] def resolveAppVersion(
       configured: Option[String],
