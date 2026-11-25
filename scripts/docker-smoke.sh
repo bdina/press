@@ -2,15 +2,35 @@
 set -euo pipefail
 
 MEMORY="${MEMORY:-4gb}"
+TMPFS_SIZE="${TMPFS_SIZE:-2g}"
 GIT_PROJECT="${PWD##*/}"
 IMAGE="${IMAGE:-graalvm-dev}"
 TAG="${TAG:-latest}"
 PRESS_HTTP_PORT="${PRESS_HTTP_PORT:-8082}"
-mkdir -p "${PWD}/.gradle-docker" "${PWD}/.gradle-project-docker"
-GRADLE_USER_HOME_IN_CONTAINER="${GRADLE_USER_HOME_IN_CONTAINER:-/git/${GIT_PROJECT}/.gradle-docker}"
-GRADLE_PROJECT_CACHE_IN_CONTAINER="${GRADLE_PROJECT_CACHE_IN_CONTAINER:-/git/${GIT_PROJECT}/.gradle-project-docker}"
-DOCKER_GRADLE_OPTS="-Dorg.gradle.projectcachedir=${GRADLE_PROJECT_CACHE_IN_CONTAINER}"
 PRESS_REQUIRE_CLEAN_VERSION="${PRESS_REQUIRE_CLEAN_VERSION:-0}"
+PRESS_LOCAL_GRADLE_CACHE="${PRESS_LOCAL_GRADLE_CACHE:-0}"
+GRADLE_CACHE_VOLUME="${GRADLE_CACHE_VOLUME:-${GIT_PROJECT}-gradle-cache}"
+GRADLE_PROJECT_CACHE_VOLUME="${GRADLE_PROJECT_CACHE_VOLUME:-${GIT_PROJECT}-gradle-project-cache}"
+DAEMON_CONTAINER="${PRESS_DAEMON_CONTAINER:-${GIT_PROJECT}-dev-daemon}"
+
+if [ "${PRESS_LOCAL_GRADLE_CACHE}" != "1" ] && docker ps --format '{{.Names}}' | grep -qx "${DAEMON_CONTAINER}"; then
+  docker exec "${DAEMON_CONTAINER}" gradle --stop >/dev/null 2>&1 || true
+fi
+
+CACHE_FLAGS=()
+if [ "${PRESS_LOCAL_GRADLE_CACHE}" = "1" ]; then
+  mkdir -p "${PWD}/.gradle-docker" "${PWD}/.gradle-project-docker"
+  GRADLE_USER_HOME_IN_CONTAINER="${GRADLE_USER_HOME_IN_CONTAINER:-/git/${GIT_PROJECT}/.gradle-docker}"
+  GRADLE_PROJECT_CACHE_IN_CONTAINER="${GRADLE_PROJECT_CACHE_IN_CONTAINER:-/git/${GIT_PROJECT}/.gradle-project-docker}"
+else
+  GRADLE_USER_HOME_IN_CONTAINER="${GRADLE_USER_HOME_IN_CONTAINER:-/root/.gradle}"
+  GRADLE_PROJECT_CACHE_IN_CONTAINER="${GRADLE_PROJECT_CACHE_IN_CONTAINER:-/var/cache/gradle-project}"
+  CACHE_FLAGS=(
+    -v "${GRADLE_CACHE_VOLUME}:${GRADLE_USER_HOME_IN_CONTAINER}"
+    -v "${GRADLE_PROJECT_CACHE_VOLUME}:${GRADLE_PROJECT_CACHE_IN_CONTAINER}"
+  )
+fi
+DOCKER_GRADLE_OPTS="-Dorg.gradle.projectcachedir=${GRADLE_PROJECT_CACHE_IN_CONTAINER} -Dorg.gradle.vfs.watch=false"
 
 GITIGNORE_FLAGS=()
 HOST_GITIGNORE=""
@@ -27,12 +47,15 @@ fi
 docker run \
   -e JAVA_TOOL_OPTIONS="--sun-misc-unsafe-memory-access=allow --enable-native-access=ALL-UNNAMED" \
   -e NPM_CONFIG_UPDATE_NOTIFIER=false \
+  -e TMPDIR=/tmp \
   -e GRADLE_USER_HOME="${GRADLE_USER_HOME_IN_CONTAINER}" \
   -e GRADLE_OPTS="${DOCKER_GRADLE_OPTS}" \
   -e PRESS_REQUIRE_CLEAN_VERSION="${PRESS_REQUIRE_CLEAN_VERSION}" \
+  --tmpfs "/tmp:rw,exec,nosuid,nodev,size=${TMPFS_SIZE}" \
   -p "127.0.0.1:${PRESS_HTTP_PORT}:8082" \
   -i --rm \
   -v "${PWD}:/git/${GIT_PROJECT}/" \
+  "${CACHE_FLAGS[@]}" \
   "${GITIGNORE_FLAGS[@]}" \
   -w "/git/${GIT_PROJECT}" \
   --memory="${MEMORY}" \

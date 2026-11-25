@@ -2,25 +2,58 @@
 set -euo pipefail
 
 MEMORY="${MEMORY:-8gb}"
+TMPFS_SIZE="${TMPFS_SIZE:-2g}"
 GIT_PROJECT="${PWD##*/}"
 IMAGE="${IMAGE:-graalvm-dev}"
 TAG="${TAG:-latest}"
 HTTP_PORT="${PRESS_HTTP_PORT:-8082}"
 HOST_MAP="127.0.0.1:${HTTP_PORT}:8082"
+PRESS_DAEMON="${PRESS_DAEMON:-auto}"
+PRESS_LOCAL_GRADLE_CACHE="${PRESS_LOCAL_GRADLE_CACHE:-0}"
+DAEMON_CONTAINER="${PRESS_DAEMON_CONTAINER:-${GIT_PROJECT}-dev-daemon}"
+GRADLE_CACHE_VOLUME="${GRADLE_CACHE_VOLUME:-${GIT_PROJECT}-gradle-cache}"
+GRADLE_PROJECT_CACHE_VOLUME="${GRADLE_PROJECT_CACHE_VOLUME:-${GIT_PROJECT}-gradle-project-cache}"
 
-run_docker() {
-  local it_flags="$1"
-  local publish_mode="$2"
-  shift 2
-  local dri_flags=()
+daemon_is_running() {
+  docker ps --format '{{.Names}}' | grep -qx "${DAEMON_CONTAINER}"
+}
+
+build_common_flags() {
+  local publish_mode="$1"
+  local vfs_watch="$2"
+
+  COMMON_FLAGS=(
+    -e JAVA_TOOL_OPTIONS="--sun-misc-unsafe-memory-access=allow --enable-native-access=ALL-UNNAMED"
+    -e NPM_CONFIG_UPDATE_NOTIFIER=false
+    -e TMPDIR=/tmp
+    --tmpfs "/tmp:rw,exec,nosuid,nodev,size=${TMPFS_SIZE}"
+    -v "${PWD}:/git/${GIT_PROJECT}/"
+    -w "/git/${GIT_PROJECT}"
+    --memory="${MEMORY}"
+  )
+
+  if [ "${PRESS_LOCAL_GRADLE_CACHE}" = "1" ]; then
+    COMMON_FLAGS+=(
+      -e GRADLE_USER_HOME="/git/${GIT_PROJECT}/.gradle-docker"
+      -e GRADLE_OPTS="-Dorg.gradle.projectcachedir=/git/${GIT_PROJECT}/.gradle-project-docker -Dorg.gradle.vfs.watch=${vfs_watch}"
+    )
+  else
+    COMMON_FLAGS+=(
+      -e GRADLE_USER_HOME="/root/.gradle"
+      -e GRADLE_OPTS="-Dorg.gradle.projectcachedir=/var/cache/gradle-project -Dorg.gradle.vfs.watch=${vfs_watch}"
+      -v "${GRADLE_CACHE_VOLUME}:/root/.gradle"
+      -v "${GRADLE_PROJECT_CACHE_VOLUME}:/var/cache/gradle-project"
+    )
+  fi
+
   if [ -e /dev/dri ] && [ -r /dev/dri ]; then
-    dri_flags=(--device=/dev/dri:/dev/dri)
+    COMMON_FLAGS+=(--device=/dev/dri:/dev/dri)
   fi
-  local publish_flags=()
+
   if [ "$publish_mode" = "publish" ]; then
-    publish_flags=(-p "$HOST_MAP")
+    COMMON_FLAGS+=(-p "$HOST_MAP")
   fi
-  local gitignore_flags=()
+
   local host_gitignore=""
   if command -v git >/dev/null 2>&1; then
     host_gitignore=$(git config --path --get core.excludesfile 2>/dev/null || true)
@@ -29,33 +62,100 @@ run_docker() {
     host_gitignore="${XDG_CONFIG_HOME:-${HOME}/.config}/git/ignore"
   fi
   if [ -n "$host_gitignore" ] && [ -f "$host_gitignore" ] && [ -r "$host_gitignore" ]; then
-    gitignore_flags=(-v "${host_gitignore}:/root/.config/git/ignore:ro")
+    COMMON_FLAGS+=(-v "${host_gitignore}:/root/.config/git/ignore:ro")
   fi
-  docker run --name "${GIT_PROJECT}-build-$(date +%s)" \
-    -e JAVA_TOOL_OPTIONS="--sun-misc-unsafe-memory-access=allow --enable-native-access=ALL-UNNAMED" \
-    -e NPM_CONFIG_UPDATE_NOTIFIER=false \
-    -e GRADLE_USER_HOME="/git/${GIT_PROJECT}/.gradle-docker" \
-    -e GRADLE_OPTS="-Dorg.gradle.projectcachedir=/git/${GIT_PROJECT}/.gradle-project-docker" \
+}
+
+ensure_daemon() {
+  local publish_mode="$1"
+  if ! daemon_is_running; then
+    if docker ps -a --format '{{.Names}}' | grep -qx "${DAEMON_CONTAINER}"; then
+      docker rm -f "${DAEMON_CONTAINER}" >/dev/null
+    fi
+    build_common_flags "$publish_mode" "true"
+    docker run -d --name "${DAEMON_CONTAINER}" \
+      "${COMMON_FLAGS[@]}" \
+      "${IMAGE}:${TAG}" \
+      sleep infinity >/dev/null
+  fi
+}
+
+if [ "${1:-}" = "--start" ]; then
+  publish_mode="nopublish"
+  if [ "${PRESS_PUBLISH_HTTP_PORT:-0}" = "1" ]; then
+    publish_mode="publish"
+  fi
+  ensure_daemon "$publish_mode"
+  echo "${DAEMON_CONTAINER} is running"
+  exit 0
+fi
+
+if [ "${1:-}" = "--stop" ]; then
+  if docker ps -a --format '{{.Names}}' | grep -qx "${DAEMON_CONTAINER}"; then
+    docker exec "${DAEMON_CONTAINER}" gradle --stop >/dev/null 2>&1 || true
+    docker rm -f "${DAEMON_CONTAINER}" >/dev/null
+    echo "Stopped ${DAEMON_CONTAINER}"
+  else
+    echo "${DAEMON_CONTAINER} is not running"
+  fi
+  exit 0
+fi
+
+if [ "${1:-}" = "--status" ]; then
+  if daemon_is_running; then
+    echo "${DAEMON_CONTAINER} is running"
+  else
+    echo "${DAEMON_CONTAINER} is not running"
+  fi
+  exit 0
+fi
+
+run_docker() {
+  local it_flags="$1"
+  local publish_mode="$2"
+  shift 2
+  if daemon_is_running; then
+    docker exec "${DAEMON_CONTAINER}" gradle --stop >/dev/null 2>&1 || true
+  fi
+  build_common_flags "$publish_mode" "false"
+  docker run --name "${GIT_PROJECT}-build-$(date +%s)-$$" \
     ${it_flags} \
     --rm \
-    -v "${PWD}:/git/${GIT_PROJECT}/" \
-    "${gitignore_flags[@]}" \
-    -w "/git/${GIT_PROJECT}" \
-    --memory="${MEMORY}" \
-    "${publish_flags[@]}" \
-    "${dri_flags[@]}" \
+    "${COMMON_FLAGS[@]}" \
     "${IMAGE}:${TAG}" \
     "$@"
 }
 
+run_in_daemon() {
+  local it_flags="$1"
+  local publish_mode="$2"
+  shift 2
+  ensure_daemon "$publish_mode"
+  docker exec ${it_flags} -w "/git/${GIT_PROJECT}" "${DAEMON_CONTAINER}" "$@"
+}
+
+use_daemon=0
+if [ "${PRESS_DAEMON}" = "1" ]; then
+  use_daemon=1
+elif [ "${PRESS_DAEMON}" = "auto" ] && daemon_is_running; then
+  use_daemon=1
+fi
+
 if [ "$#" -eq 0 ]; then
-  run_docker "-it" "publish" bash
-else
-  if [ "${PRESS_PUBLISH_HTTP_PORT:-0}" = "1" ]; then
-    quoted=$(printf '%q ' "$@")
-    run_docker "-i" "publish" bash -lc "${quoted% }"
+  if [ "$use_daemon" = "1" ]; then
+    run_in_daemon "-it" "publish" bash
   else
-    quoted=$(printf '%q ' "$@")
-    run_docker "-i" "nopublish" bash -lc "${quoted% }"
+    run_docker "-it" "publish" bash
+  fi
+else
+  publish_mode="nopublish"
+  if [ "${PRESS_PUBLISH_HTTP_PORT:-0}" = "1" ]; then
+    publish_mode="publish"
+  fi
+  quoted=$(printf '%q ' "$@")
+  if [ "$use_daemon" = "1" ]; then
+    run_in_daemon "-i" "$publish_mode" bash -lc "${quoted% }"
+  else
+    run_docker "-i" "$publish_mode" bash -lc "${quoted% }"
   fi
 fi
