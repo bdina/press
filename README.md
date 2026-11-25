@@ -33,11 +33,26 @@ One-shot commands without an interactive TTY:
 ./scripts/docker-build gradle :backend:run
 ```
 
-Docker runs set `GRADLE_USER_HOME` and `org.gradle.projectcachedir` under **`.gradle-docker/`** and
-**`.gradle-project-docker/`** (gitignored) so a host Gradle daemon on the same tree does not fight for locks, and mount
+Docker runs store `GRADLE_USER_HOME` and `org.gradle.projectcachedir` in Docker named volumes (`press-gradle-cache` and
+`press-gradle-project-cache`; set `PRESS_LOCAL_GRADLE_CACHE=1` to fall back to repo-local `.gradle-docker/` and
+`.gradle-project-docker/`), mount `/tmp` on a RAM-backed `tmpfs` (`TMPFS_SIZE=2g`) to minimize disk writes, and mount
 the host's global gitignore (`core.excludesfile` / `~/.config/git/ignore`) read-only into `/root/.config/git/ignore` so
-`com.palantir.git-version` resolves clean commit versions without `.dirty`. Run `./scripts/docker-build gradle verifyDockerIgnore verifyCleanVersion`
-to verify that `.dockerignore` does not strip tracked files and that the resolved build version is clean.
+`com.palantir.git-version` resolves clean commit versions without `.dirty` (`1d5107e`, `aa9b543`).
+
+For fast iterative local builds without the container/JVM cold-start tax, start or opt into the persistent dev container
+(`aa9b543`):
+
+```bash
+./scripts/docker-build --start          # or pass PRESS_DAEMON=1 on any command
+./scripts/docker-build gradle :backend:shadowJar   # automatically reuses running press-dev-daemon
+./scripts/docker-build --stop           # stops Gradle daemon and removes press-dev-daemon
+```
+
+Useful Gradle optimization flags (`a6003b3`):
+- `org.gradle.parallel=true` and `org.gradle.caching=false` by default (relying on incremental `UP-TO-DATE` checks to avoid duplicate cache writes; pass `--build-cache` if needed).
+- Parallel `:backend:test` forks (`-Ppress.test.maxParallelForks=N`); HTML test reports are opt-in (`-Ppress.test.htmlReport=true`).
+- Frontend `main.js.map` is excluded from `press.jar` / native resources by default (`-Ppress.frontend.sourceMaps=true` to include).
+- Run `./scripts/docker-build gradle verifyDockerIgnore verifyCleanVersion` to verify `.dockerignore` does not strip tracked files and that the resolved build version is clean.
 
 Local JVM (if `java` is on your PATH):
 

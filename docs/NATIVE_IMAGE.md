@@ -10,8 +10,8 @@ then **`nativeImage`** Gradle task from `buildSrc` (`compiler.native-image` plug
 
 ## Build flow
 
-1. `gradle :backend:shadowJar` — fat jar with service descriptors merged (`META-INF/services/**` `DuplicatesStrategy.INCLUDE`), `**/*.tasty` excluded, `scala3-compiler` separated into `replCompiler`, and `version.properties` + manifest `Implementation-Version` populated (`dbcd348`).
-2. `gradle :backend:nativeImage` — invokes `native-image` with options from `NativeImageTask`. Default is **static `musl`** (`--static --libc=musl -march=native`, heap `64m`/`256m`/`64m`; `fbe39eb`), matching `tablo2hdhomerun` and validated end-to-end with H2, ROME, Logback, and outbound HTTPS TLS. Pass `-Ppress.native.staticMusl=false` to build a dynamic glibc binary if needed.
+1. `gradle :backend:shadowJar` — fat jar with service descriptors merged (`META-INF/services/**` `DuplicatesStrategy.INCLUDE`), `**/*.tasty` and `*.map` excluded by default (`-Ppress.frontend.sourceMaps=true` to include), `scala3-compiler` separated into `replCompiler`, and `mergeReferenceConf` decoupled from `writeVersionProperties` so Pekko `reference.conf` stays `UP-TO-DATE` across commits (`dbcd348`, `a6003b3`).
+2. `gradle :backend:nativeImage` — invokes `native-image` with options from `NativeImageTask`. Default is **static `musl`** (`--static --libc=musl -march=native`, heap `64m`/`256m`/`64m`; `fbe39eb`), matching `tablo2hdhomerun` and validated end-to-end with H2, ROME, Logback, and outbound HTTPS TLS. Pass `-Ppress.native.staticMusl=false` for dynamic glibc, `-Ppress.native.quickBuild=true` (`-Ob`) for faster local dev builds, or `-Ppress.native.parallelism=N` to control build threads (`a6003b3`).
 
 Bundled GraalVM 25 unified metadata is source-controlled under `backend/src/main/resources/META-INF/native-image/`
 (`press.backend/reachability-metadata.json`, `press.backend/native-image.properties`, and
@@ -109,8 +109,10 @@ required on the runner beyond Docker.
 ## Docker
 
 `Dockerfile.native` (74.8 MB static `musl` on `FROM scratch`) and `Dockerfile.jvm` (295 MB Temurin 25 Alpine with
-build-time AppCDS `app-cds.jsa` and `--healthcheck`) mirror `tablo2hdhomerun` (`98307f4`). Root `Dockerfile` also
-retains an opt-in `press-native-glibc` target (`-Ppress.native.staticMusl=false`) on `debian:bookworm-slim`.
+build-time AppCDS `app-cds.jsa` and `--healthcheck`) mirror `tablo2hdhomerun` (`98307f4`). All three Dockerfiles use a
+2-step `resolveDependencies` prefetch layer before `COPY .` and disable ephemeral Gradle build-cache / VFS watching
+(`--no-build-cache -Dorg.gradle.vfs.watch=false`) so source-only rebuilds skip dependency downloads and redundant disk
+writes (`2ceea6f`). Root `Dockerfile` also retains an opt-in `press-native-glibc` target (`-Ppress.native.staticMusl=false`) on `debian:bookworm-slim`.
 
 ## CommaFeed note
 
