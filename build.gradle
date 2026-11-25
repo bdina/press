@@ -39,7 +39,7 @@ subprojects {
   }
   ext {
     scalaMaj = '3'
-    scalaVer = '3.9.0'
+    scalaVer = '3.10.1'
     pekkoCore = '1.7.0'
     pekkoHttp = '1.4.0'
     scalaTestVer = '3.2.20'

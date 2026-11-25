@@ -8,6 +8,7 @@
     { "excludeClasses": "org.gradle.**" },
     { "excludeClasses": "worker.org.gradle.**" },
     { "excludeClasses": "okhttp3.mockwebserver.**" },
+    { "excludeClasses": "mockwebserver3.**" },
     { "excludeClasses": "press.backend.NativeAgentExercise" }
   ]
 }

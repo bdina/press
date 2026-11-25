@@ -8,6 +8,7 @@ import scala.concurrent.Future
 import scala.scalajs.js
 import scala.scalajs.js.URIUtils
 import scala.util.Try
+import scala.util.control.NonFatal
 import ujson.*
 
 object ApiClient:
@@ -228,4 +229,4 @@ object ApiClient:
           )
         )
     catch
-      case ex: Throwable => Left(ex.getMessage)
+      case NonFatal(ex) => Left(ex.getMessage)

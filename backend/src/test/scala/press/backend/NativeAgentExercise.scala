@@ -8,6 +8,7 @@ import java.net.http.HttpResponse
 import java.nio.charset.StandardCharsets
 import java.util.Base64
 import java.net.ServerSocket
+import scala.util.control.NonFatal
 
 object NativeAgentExercise:
   private val port = pickFreePort()
@@ -276,7 +277,7 @@ object NativeAgentExercise:
         val _ = get("/rest/server/get", Map.empty)
         ready = true
       catch
-        case _: Throwable =>
+        case NonFatal(_) =>
           Thread.sleep(1000)
     if !ready then throw RuntimeException("backend did not become ready in time")
 
