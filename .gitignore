@@ -6,3 +6,4 @@ gradlew
 .gradle-project-docker/**
 **/logs/**
 .press-data/**
+**/node_modules/**
