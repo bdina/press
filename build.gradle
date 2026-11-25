@@ -40,8 +40,8 @@ subprojects {
   ext {
     scalaMaj = '3'
     scalaVer = '3.10.1'
-    pekkoCore = '1.7.0'
-    pekkoHttp = '1.4.0'
+    pekkoCore = '2.0.0'
+    pekkoHttp = '2.0.0'
     scalaTestVer = '3.2.20'
   }
   plugins.withId('scala') {

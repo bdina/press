@@ -1,9 +1,8 @@
 package press.backend.realtime
 
 import org.apache.pekko.NotUsed
-import org.apache.pekko.stream.OverflowStrategy
+import org.apache.pekko.stream.BoundedSourceQueue
 import org.apache.pekko.stream.scaladsl.Source
-import org.apache.pekko.stream.scaladsl.SourceQueueWithComplete
 
 import java.security.SecureRandom
 import java.time.Instant
@@ -26,7 +25,7 @@ object UiUpdateNotifier:
 
   private val random = SecureRandom()
   private val tokenStore = ConcurrentHashMap[String, TokenState]()
-  private val subscribers = ConcurrentHashMap[Long, ConcurrentHashMap[Long, SourceQueueWithComplete[UiUpdateEvent]]]()
+  private val subscribers = ConcurrentHashMap[Long, ConcurrentHashMap[Long, BoundedSourceQueue[UiUpdateEvent]]]()
   private val subscriberIds = AtomicLong(0L)
 
   private val eventName = "ui-update"
@@ -87,15 +86,15 @@ object UiUpdateNotifier:
     val sid = subscriberIds.incrementAndGet()
     val queueSource =
       Source
-        .queue[UiUpdateEvent](64, OverflowStrategy.dropHead)
+        .queue[UiUpdateEvent](64)
         .mapMaterializedValue: q =>
-          val byUser = subscribers.computeIfAbsent(userId, _ => ConcurrentHashMap[Long, SourceQueueWithComplete[UiUpdateEvent]]())
+          val byUser = subscribers.computeIfAbsent(userId, _ => ConcurrentHashMap[Long, BoundedSourceQueue[UiUpdateEvent]]())
           byUser.put(sid, q)
           val _ = q.offer(connectedEvent)
           NotUsed
     queueSource
       .keepAlive(20.seconds, () => heartbeatEvent)
-      .watchTermination() { (_, done) =>
+      .watchTermination { (_, done) =>
         done.onComplete: _ =>
           Option(subscribers.get(userId)).foreach: byUser =>
             byUser.remove(sid)
