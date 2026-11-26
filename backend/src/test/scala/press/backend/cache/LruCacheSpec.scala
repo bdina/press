@@ -4,6 +4,8 @@ import org.junit.runner.RunWith
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 import org.scalatestplus.junit.JUnitRunner
+import press.backend.config.MetricsConfig
+import press.backend.metrics.PressMetrics
 import scala.concurrent.duration.*
 import java.util.concurrent.{Executors, TimeUnit}
 
@@ -86,3 +88,20 @@ final class LruCacheSpec extends AnyFunSuite, Matchers:
       cache.size should be <= 100
     finally
       val _ = pool.shutdownNow()
+
+  test("records hit, miss, eviction, and ttl expiration telemetry via CacheCounters"):
+    val m = new PressMetrics(MetricsConfig.default)
+    val cache = new LruCache[String, Int](maxEntries = 2, ttl = Some(40.millis), metrics = m.cacheEntryContent)
+    cache.get("missing") shouldBe None
+    cache.put("a", 1)
+    cache.put("b", 2)
+    cache.get("a") shouldBe Some(1)
+    cache.put("c", 3) // evicts "b"
+    Thread.sleep(60)
+    cache.get("a") shouldBe None // TTL expired -> ttlExpired + miss
+
+    val snap = m.registry.stats(reset = false)
+    snap("cache.entry_content.hits").longValue() shouldBe 1L
+    snap("cache.entry_content.misses").longValue() shouldBe 2L
+    snap("cache.entry_content.evictions").longValue() shouldBe 1L
+    snap("cache.entry_content.ttl_expired").longValue() shouldBe 1L

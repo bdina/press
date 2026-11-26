@@ -8,6 +8,7 @@ import org.apache.pekko.http.scaladsl.server.Directive1
 import org.apache.pekko.http.scaladsl.server.Directives.*
 import org.apache.pekko.http.scaladsl.server.directives.FutureDirectives.onSuccess
 import org.apache.pekko.http.scaladsl.server.directives.HeaderDirectives.optionalHeaderValueByName
+import press.backend.metrics.PressMetrics
 import press.backend.repository.jdbc.JdbcUserRepository
 import press.backend.security.Passwords
 import javax.sql.DataSource
@@ -23,14 +24,17 @@ object AuthDirectives:
       case Some(raw) =>
         val k = raw.trim
         if k.isEmpty then
+          PressMetrics.current.recordAuthFailure()
           log.warn("authFailure reason={}", "empty_api_key")
           reject(AuthenticationFailedRejection(CredentialsRejected, HttpChallenges.basic("press")))
         else
           onSuccess(RouteBlocking.run(apiKeyAuth(ds, k))(using blockingEc)).flatMap:
             case Some(u) =>
+              PressMetrics.current.recordAuthSuccess("api_key")
               log.info("authSuccess userId={} method={}", java.lang.Long.valueOf(u.userId), "api_key")
               provide(u)
             case None =>
+              PressMetrics.current.recordAuthFailure()
               log.warn("authFailure reason={}", "invalid_api_key")
               reject(AuthenticationFailedRejection(CredentialsRejected, HttpChallenges.basic("press")))
       case None =>
@@ -38,12 +42,15 @@ object AuthDirectives:
           case Some(BasicHttpCredentials(username, password)) =>
             onSuccess(RouteBlocking.run(basicAuth(ds, username, password))(using blockingEc)).flatMap:
               case Some(u) =>
+                PressMetrics.current.recordAuthSuccess("basic")
                 log.info("authSuccess userId={} method={}", java.lang.Long.valueOf(u.userId), "basic")
                 provide(u)
               case None =>
+                PressMetrics.current.recordAuthFailure()
                 log.warn("authFailure reason={}", "invalid_basic_credentials")
                 reject(AuthenticationFailedRejection(CredentialsRejected, HttpChallenges.basic("press")))
           case _ =>
+            PressMetrics.current.recordAuthFailure()
             log.warn("authFailure reason={}", "missing_credentials")
             reject(AuthenticationFailedRejection(CredentialsMissing, HttpChallenges.basic("press")))
 

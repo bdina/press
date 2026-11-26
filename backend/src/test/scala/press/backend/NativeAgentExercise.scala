@@ -42,6 +42,8 @@ object NativeAgentExercise:
     val _ = get("/rest/user/settings", Map("Authorization" -> basicAuth("admin", "secret12")))
     val _ = get("/rest/category/get", Map("Authorization" -> basicAuth("admin", "secret12")))
     val _ = get("/rest/entry/tags", Map("Authorization" -> basicAuth("admin", "secret12")))
+    val _ = get("/rest/admin/metrics", Map("Authorization" -> basicAuth("admin", "secret12")))
+    val _ = get("/rest/admin/metrics?format=logfmt", Map("Authorization" -> basicAuth("admin", "secret12")))
     val profile = postJson(
       "/rest/user/profile",
       """{"currentPassword":"secret12","generateReaderApiPassword":true}""",

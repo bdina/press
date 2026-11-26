@@ -174,3 +174,87 @@ final class AdminUserRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTes
       responseAs[UserModel].passwordChangeRequired shouldBe false
     Get("/rest/user/settings") ~> addCredentials(BasicHttpCredentials("leo", "freshpass99")) ~> route ~> check:
       status shouldBe StatusCodes.OK
+
+  test("admin metrics returns scalarometer telemetry in JSON and logfmt, enforces auth, and validates format"):
+    val cfg = AppConfig(
+      ConfigFactory
+        .parseString("""press {
+        http.host = "127.0.0.1"
+        http.port = 0
+        jdbc.url = "jdbc:h2:mem:press_admin_metrics_telemetry;DB_CLOSE_DELAY=-1"
+        jdbc.user = sa
+        jdbc.password = ""
+        allow-registrations = true
+        image-proxy-enabled = false
+        demo-account-enabled = false
+        app-version = "test"
+        metrics {
+          enabled = true
+          log-interval = 0s
+          log-format = "logfmt"
+          log-reset = true
+          histogram-max-snapshots = 64
+          jmx-enabled = false
+        }
+        }""")
+        .resolve()
+    )
+    val ds = DataSourceBuilder.build(cfg)
+    SchemaMigrationRunner.run(ds)
+    given org.apache.pekko.actor.ActorSystem = system
+    given scala.concurrent.ExecutionContext = system.dispatcher
+    val metrics = press.backend.metrics.PressMetrics.init(cfg.metrics)
+    val dbScope = metrics.registerDataSourceGauges(ds)
+    val rtScope = metrics.registerRuntimeGauges()
+    try
+      val route = PressRoutes.build(ds, cfg, PressRouteTestSupport.blockingDispatcher(using system), metrics)
+      Post(
+        "/rest/user/initialSetup",
+        HttpEntity(ContentTypes.`application/json`, """{"name":"adm","password":"secret12","email":"a@b.c"}""")
+      ) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      Post(
+        "/rest/user/register",
+        HttpEntity(ContentTypes.`application/json`, """{"name":"usr","password":"secret12","email":"u@b.c"}""")
+      ) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      Get("/rest/server/get") ~> route ~> check:
+        status shouldBe StatusCodes.OK
+
+      // Unauthenticated -> 401; non-admin -> 403
+      Get("/rest/admin/metrics") ~> route ~> check:
+        status shouldBe StatusCodes.Unauthorized
+      Get("/rest/admin/metrics") ~> addCredentials(BasicHttpCredentials("usr", "secret12")) ~> route ~> check:
+        status shouldBe StatusCodes.Forbidden
+
+      val adminCreds = BasicHttpCredentials("adm", "secret12")
+      Get("/rest/admin/metrics") ~> addCredentials(adminCreds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+        header("Cache-Control").map(_.value) shouldBe Some("no-store")
+        header("X-Content-Type-Options").map(_.value) shouldBe Some("nosniff")
+        val raw = responseAs[String]
+        val obj = raw.parseJson.asJsObject
+        obj.fields("users").convertTo[Long] shouldBe 2L
+        obj.fields("feeds").convertTo[Long] shouldBe 0L
+        val mObj = obj.fields("metrics").asJsObject
+        mObj.fields("http.requests.total").convertTo[Long] should be >= 2L
+        mObj.fields("http.healthcheck.requests").convertTo[Long] should be >= 1L
+        mObj.fields("auth.success.basic").convertTo[Long] should be >= 1L
+        mObj.fields.contains("db.pool.total") shouldBe true
+        mObj.fields.contains("runtime.uptime.seconds") shouldBe true
+        // Backward compatible with AdminMetricsSnapshot
+        raw.parseJson.convertTo[AdminMetricsSnapshot].users shouldBe 2L
+
+      Get("/rest/admin/metrics?format=logfmt") ~> addCredentials(adminCreds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+        contentType shouldBe ContentTypes.`text/plain(UTF-8)`
+        header("Cache-Control").map(_.value) shouldBe Some("no-store")
+        val body = responseAs[String]
+        body should startWith("users=2 feeds=0 ")
+        body should include("http.requests.total=")
+
+      Get("/rest/admin/metrics?format=xml") ~> addCredentials(adminCreds) ~> route ~> check:
+        status shouldBe StatusCodes.BadRequest
+    finally
+      dbScope.close()
+      rtScope.close()

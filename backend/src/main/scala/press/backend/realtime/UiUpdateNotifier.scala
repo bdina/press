@@ -2,7 +2,9 @@ package press.backend.realtime
 
 import org.apache.pekko.NotUsed
 import org.apache.pekko.stream.BoundedSourceQueue
+import org.apache.pekko.stream.QueueOfferResult
 import org.apache.pekko.stream.scaladsl.Source
+import press.backend.metrics.PressMetrics
 
 import java.security.SecureRandom
 import java.time.Instant
@@ -117,10 +119,19 @@ object UiUpdateNotifier:
       case '\r' => " "
       case c => c.toString
 
+  def activeSubscriberCount: Int =
+    var total = 0
+    val it = subscribers.values().iterator()
+    while it.hasNext do total += it.next().size()
+    total
+
+  def activeTokenCount: Int = tokenStore.size()
+
   private def publish(userId: Long, event: UiUpdateEvent): Unit =
     Option(subscribers.get(userId)).foreach: byUser =>
       byUser.values().asScala.foreach: q =>
-        val _ = q.offer(event)
+        val res = q.offer(event)
+        PressMetrics.current.recordSseEvent(delivered = res == QueueOfferResult.Enqueued)
 
   private def cleanupExpiredTokens(): Unit =
     val now = Instant.now().toEpochMilli

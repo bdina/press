@@ -3,6 +3,7 @@ package press.backend.cache
 import press.backend.api.AuthUser
 import press.backend.api.dto.Settings
 import press.backend.config.CacheConfig
+import press.backend.metrics.PressMetrics
 import press.backend.repository.jdbc.JdbcFeedCategoryRepository.CategoryRow
 
 final case class EntryContentPayload(
@@ -17,41 +18,48 @@ final case class FeedHttpState(
   contentHash: Option[String] = None
 )
 
-final class PressCache(val config: CacheConfig):
+final class PressCache(val config: CacheConfig, val metrics: PressMetrics = PressMetrics.current):
   val entryContent: LruCache[Long, EntryContentPayload] =
     new LruCache[Long, EntryContentPayload](
-      if config.enabled then config.entryContentMax else 0
+      if config.enabled then config.entryContentMax else 0,
+      metrics = metrics.cacheEntryContent
     )
 
   val entryGuid: LruCache[(Long, String), Long] =
     new LruCache[(Long, String), Long](
-      if config.enabled then config.entryGuidMax else 0
+      if config.enabled then config.entryGuidMax else 0,
+      metrics = metrics.cacheEntryGuid
     )
 
   val feedHttpState: LruCache[Long, FeedHttpState] =
     new LruCache[Long, FeedHttpState](
-      if config.enabled then 10000 else 0
+      if config.enabled then 10000 else 0,
+      metrics = metrics.cacheFeedHttpState
     )
 
   val userSettings: LruCache[Long, Settings] =
     new LruCache[Long, Settings](
-      if config.enabled then config.userSettingsMax else 0
+      if config.enabled then config.userSettingsMax else 0,
+      metrics = metrics.cacheUserSettings
     )
 
   val categoryTree: LruCache[Long, List[CategoryRow]] =
     new LruCache[Long, List[CategoryRow]](
-      if config.enabled then config.categoryTreeMax else 0
+      if config.enabled then config.categoryTreeMax else 0,
+      metrics = metrics.cacheCategoryTree
     )
 
   val userAuthBasic: LruCache[(String, String), AuthUser] =
     new LruCache[(String, String), AuthUser](
       if config.enabled then config.authCacheMax else 0,
-      ttl = Some(config.authCacheTtl)
+      ttl = Some(config.authCacheTtl),
+      metrics = metrics.cacheAuthBasic
     )
 
   val userAuthApiKey: LruCache[String, AuthUser] =
     new LruCache[String, AuthUser](
-      if config.enabled then config.authCacheMax else 0
+      if config.enabled then config.authCacheMax else 0,
+      metrics = metrics.cacheAuthApiKey
     )
 
   def invalidateUser(userId: Long): Unit =
@@ -84,8 +92,13 @@ object PressCache:
 
   def current: PressCache = currentInstance
 
-  def init(config: CacheConfig): Unit =
-    currentInstance = new PressCache(config)
+  def init(config: CacheConfig): PressCache =
+    init(config, PressMetrics.current)
+
+  def init(config: CacheConfig, metrics: PressMetrics): PressCache =
+    val next = new PressCache(config, metrics)
+    currentInstance = next
+    next
 
   def resetForTest(): Unit =
     currentInstance = new PressCache(

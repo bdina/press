@@ -12,6 +12,7 @@ import org.apache.pekko.http.scaladsl.server.Route
 import org.apache.pekko.http.scaladsl.model.headers.HttpChallenges
 import press.backend.greader.GReaderService
 import press.backend.greader.GReaderSessionStore
+import press.backend.metrics.PressMetrics
 import javax.sql.DataSource
 import org.slf4j.LoggerFactory
 import scala.concurrent.ExecutionContext
@@ -54,15 +55,19 @@ object GReaderRoutes:
     (extractRequest & optionalHeaderValueByName("Authorization")).tflatMap: (req, optHeader) =>
       optHeader match
         case None =>
+          PressMetrics.current.recordGReaderAuthFailure()
           log.warn("greaderAuthFailure reason={}", "missing_authorization")
           reject(AuthenticationFailedRejection(CredentialsMissing, HttpChallenges.basic("greader")))
         case Some(h) =>
           val key = googleAuthKey(h)
           onSuccess(RouteBlocking.run(sessions.userIdForAuth(key))(using blockingEc)).flatMap:
             case None =>
+              PressMetrics.current.recordGReaderAuthFailure()
               log.info("greaderAuthFailure reason={} path={}", "session_not_found", req.uri.path.toString)
               reject(AuthenticationFailedRejection(CredentialsRejected, HttpChallenges.basic("greader")))
-            case Some((uid, authKey)) => provide((uid, authKey))
+            case Some((uid, authKey)) =>
+              PressMetrics.current.recordGReaderAuthSuccess()
+              provide((uid, authKey))
 
   def build(ds: DataSource, sessions: GReaderSessionStore, blockingEc: ExecutionContext): Route =
     def rb[A](body: => A) = RouteBlocking.run(body)(using blockingEc)

@@ -13,10 +13,13 @@ import org.apache.pekko.http.scaladsl.Http
 import org.apache.pekko.stream.Materializer
 import org.slf4j.LoggerFactory
 import press.backend.api.PressRoutes
+import press.backend.cache.PressCache
 import press.backend.config.AppConfig
 import press.backend.db.DataSourceBuilder
 import press.backend.db.SchemaMigrationRunner
 import press.backend.logging.LoggingBootstrap
+import press.backend.metrics.PressMetrics
+import press.backend.realtime.UiUpdateNotifier
 import press.backend.refresh.FeedRefreshScheduler
 import scala.concurrent.Await
 import scala.concurrent.ExecutionContextExecutor
@@ -57,22 +60,44 @@ object Main:
     val cfg = AppConfig(rawConfig)
     val ds = DataSourceBuilder.build(cfg)
     SchemaMigrationRunner.run(ds)
-    press.backend.cache.PressCache.init(cfg.cache)
+    val metrics = PressMetrics.init(cfg.metrics)
+    val cache = PressCache.init(cfg.cache, metrics)
+    val gaugeScopes = List(
+      metrics.registerCacheSizeGauges(
+        entryContentSize = () => cache.entryContent.size,
+        entryGuidSize = () => cache.entryGuid.size,
+        feedHttpStateSize = () => cache.feedHttpState.size,
+        userSettingsSize = () => cache.userSettings.size,
+        categoryTreeSize = () => cache.categoryTree.size,
+        authBasicSize = () => cache.userAuthBasic.size,
+        authApiKeySize = () => cache.userAuthApiKey.size
+      ),
+      metrics.registerSseGauges(
+        activeSubscribers = () => UiUpdateNotifier.activeSubscriberCount,
+        activeTokens = () => UiUpdateNotifier.activeTokenCount
+      ),
+      metrics.registerDataSourceGauges(ds),
+      metrics.registerRuntimeGauges()
+    )
+    val _ = metrics.initializeJmxIfEnabled()
+    val metricsReporter = metrics.startReporter()
+
     given system: ActorSystem = ActorSystem("press", rawConfig)
     given ExecutionContextExecutor = system.dispatcher
     given Materializer = Materializer(system)
     val blockingEc = system.dispatchers.lookup("pekko.actor.press-blocking-dispatcher")
-    val route = PressRoutes.build(ds, cfg, blockingEc)
+    val route = PressRoutes.build(ds, cfg, blockingEc, metrics)
     val refreshJob = FeedRefreshScheduler.start(ds, cfg, blockingEc)
     val binding =
       Await.result(Http().newServerAt(cfg.httpHost, cfg.httpPort).bind(route), 60.seconds)
     val port = binding.localAddress.getPort
     log.info(
-      "PRESS {} listening on {}:{} refreshEnabled={}",
+      "PRESS {} listening on {}:{} refreshEnabled={} metricsEnabled={}",
       cfg.appVersion,
       cfg.httpHost,
       port.toString,
-      java.lang.Boolean.valueOf(cfg.refresh.enabled)
+      java.lang.Boolean.valueOf(cfg.refresh.enabled),
+      java.lang.Boolean.valueOf(cfg.metrics.enabled)
     )
     log.info("Open http://127.0.0.1:{}/ or http://localhost:{}/", port.toString, port.toString)
     log.info("Stop: Ctrl+C in this terminal.")
@@ -84,6 +109,14 @@ object Main:
     shutdown.addTask(CoordinatedShutdown.PhaseServiceRequestsDone, "stop-refresh-scheduler") { () =>
       Future.successful {
         refreshJob.foreach(_.cancel())
+        Done
+      }
+    }
+    shutdown.addTask(CoordinatedShutdown.PhaseServiceRequestsDone, "close-metrics-reporter") { () =>
+      Future.successful {
+        metricsReporter.foreach(r => Try(r.close()).failed.foreach(e => log.warn("metrics reporter close error", e)))
+        gaugeScopes.foreach(s => Try(s.close()).failed.foreach(e => log.warn("metrics gauge scope close error", e)))
+        Try(metrics.unregisterJmxIfEnabled()).failed.foreach(e => log.warn("metrics jmx unregister error", e))
         Done
       }
     }

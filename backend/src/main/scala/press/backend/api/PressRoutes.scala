@@ -6,6 +6,9 @@ import org.apache.pekko.http.scaladsl.model.HttpEntity
 import org.apache.pekko.http.scaladsl.model.MediaTypes
 import org.apache.pekko.http.scaladsl.model.StatusCodes
 import org.apache.pekko.http.scaladsl.model.ContentType
+import org.apache.pekko.http.scaladsl.model.headers.`Cache-Control`
+import org.apache.pekko.http.scaladsl.model.headers.CacheDirectives
+import org.apache.pekko.http.scaladsl.model.headers.RawHeader
 import org.apache.pekko.http.scaladsl.server.AuthenticationFailedRejection
 import org.apache.pekko.http.scaladsl.server.Directives.*
 import org.apache.pekko.http.scaladsl.server.RejectionHandler
@@ -48,6 +51,7 @@ import press.backend.service.UserProfileService
 import press.backend.service.ImageProxyService
 import press.backend.service.UserSettingsService
 import press.backend.greader.GReaderSessionStore
+import press.backend.metrics.PressMetrics
 import press.backend.realtime.UiUpdateNotifier
 import javax.sql.DataSource
 import scala.concurrent.ExecutionContext
@@ -63,8 +67,14 @@ object PressRoutes:
       ExecutionContext,
       Materializer
   ): Route =
+    build(ds, cfg, blockingEc, PressMetrics.init(cfg.metrics))
+
+  def build(ds: DataSource, cfg: AppConfig, blockingEc: ExecutionContext, metrics: PressMetrics)(using
+      ExecutionContext,
+      Materializer
+  ): Route =
     import JsonFormats.given
-    press.backend.cache.PressCache.init(cfg.cache)
+    val _ = press.backend.cache.PressCache.init(cfg.cache, metrics)
     def rb[A](body: => A) = RouteBlocking.run(body)(using blockingEc)
     val greaderSessions = GReaderSessionStore.create(ds)
     val authRejectionHandler =
@@ -77,7 +87,7 @@ object PressRoutes:
             )
         .result()
         .withFallback(RejectionHandler.default)
-    RequestLoggingDirectives.withRequestMdcAndAccessLog(cfg):
+    RequestLoggingDirectives.withRequestMdcAndAccessLog(cfg, metrics):
       handleRejections(authRejectionHandler):
         concat(
       pathPrefix("assets"):
@@ -629,7 +639,34 @@ object PressRoutes:
                     ),
                   get:
                     path("metrics"):
-                      onSuccess(rb(AdminUserService.metrics(ds)))(complete(_))
+                      parameters("format".?, "reset".as[Boolean].?): (fmtOpt, resetOpt) =>
+                        val reset = resetOpt.getOrElse(false)
+                        val fmt = fmtOpt.map(_.trim.toLowerCase).getOrElse("json")
+                        if fmt != "json" && fmt != "logfmt" then
+                          complete(
+                            (StatusCodes.BadRequest, ApiError("format must be 'json' or 'logfmt'", Some("BAD_REQUEST")))
+                          )
+                        else
+                          onSuccess(rb(AdminUserService.metrics(ds))): snap =>
+                            val headers = List(
+                              `Cache-Control`(CacheDirectives.`no-store`),
+                              RawHeader("X-Content-Type-Options", "nosniff")
+                            )
+                            respondWithHeaders(headers):
+                              if fmt == "logfmt" then
+                                complete(
+                                  HttpEntity(
+                                    ContentTypes.`text/plain(UTF-8)`,
+                                    metrics.formatAdminLogfmt(snap.users, snap.feeds, reset)
+                                  )
+                                )
+                              else
+                                complete(
+                                  HttpEntity(
+                                    ContentTypes.`application/json`,
+                                    metrics.formatAdminJson(snap.users, snap.feeds, reset)
+                                  )
+                                )
                 )
               )
           )

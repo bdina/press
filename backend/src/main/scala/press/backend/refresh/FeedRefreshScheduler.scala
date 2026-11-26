@@ -1,5 +1,6 @@
 package press.backend.refresh
 
+import com.scalarometer.statistics.StopWatch
 import org.apache.pekko.actor.ActorSystem
 import org.apache.pekko.actor.Cancellable
 import org.apache.pekko.stream.Materializer
@@ -8,6 +9,7 @@ import org.apache.pekko.stream.scaladsl.Sink
 import org.apache.pekko.stream.scaladsl.Source
 import org.slf4j.LoggerFactory
 import press.backend.config.AppConfig
+import press.backend.metrics.PressMetrics
 import press.backend.repository.jdbc.JdbcFeedRepository
 import press.backend.repository.jdbc.SubscribedFeedRow
 import press.backend.service.FeedService
@@ -76,6 +78,7 @@ object FeedRefreshScheduler:
   ): Unit =
     if !tickRunning.compareAndSet(false, true) then
       overlapSkipCount.incrementAndGet()
+      PressMetrics.current.recordRefreshTickOverlapSkipped()
       log.debug("feedRefreshTick skipped overlapping tick")
       return
     val _: Future[Unit] = Future {
@@ -86,7 +89,7 @@ object FeedRefreshScheduler:
   private def runTickBody(ds: DataSource, cfg: AppConfig, blockingEc: ExecutionContext)(using
       Materializer
   ): Unit =
-    val tickStartNs = System.nanoTime()
+    val tickStarted = StopWatch.Marker.now
     val now = Instant.now()
     val due =
       Using.resource(ds.getConnection): c =>
@@ -120,7 +123,8 @@ object FeedRefreshScheduler:
           .mergeSubstreams
           .runWith(Sink.ignore)
       (Await.result(done, Duration.Inf): Unit)
-      val durationMs = (System.nanoTime() - tickStartNs) / 1_000_000L
+      val durationMs = tickStarted.elapsed
+      PressMetrics.current.recordRefreshTickCompleted(due.size, durationMs)
       log.info(
         "feedRefreshTick dueCount={} ok={} failed={} durationMs={}",
         java.lang.Integer.valueOf(due.size),

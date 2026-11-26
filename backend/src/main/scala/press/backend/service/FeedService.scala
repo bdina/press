@@ -1,11 +1,14 @@
 package press.backend.service
 
+import com.scalarometer.statistics.StopWatch
 import press.backend.api.AuthUser
 import press.backend.api.dto.*
 import press.backend.feed.ImageHttpFetch
 import press.backend.feed.RssHttpFetch
 import press.backend.feed.RssParser
 import press.backend.feed.RssXmlBuilder
+import press.backend.metrics.FeedRefreshOutcome
+import press.backend.metrics.PressMetrics
 import press.backend.repository.jdbc.JdbcFeedCategoryRepository
 import press.backend.repository.jdbc.JdbcFeedEntryRepository
 import press.backend.repository.jdbc.JdbcFeedEntryRepository.EntryScope
@@ -224,6 +227,8 @@ object FeedService:
     refreshSingleFeed(ds, feedId, rssUrl, DefaultMaxFeedBytes)
 
   def refreshSingleFeed(ds: DataSource, feedId: Long, rssUrl: String, maxFeedBytes: Int): Boolean =
+    val started = StopWatch.Marker.now
+    val metrics = PressMetrics.current
     val cache = press.backend.cache.PressCache.current
     val httpState = cache.feedHttpState.get(feedId)
     val cachedEtag = httpState.flatMap(_.etag)
@@ -233,14 +238,17 @@ object FeedService:
       case Left(msg) =>
         Using.resource(ds.getConnection): c =>
           JdbcFeedRepository.recordFetchFailure(c, feedId, msg)
+        metrics.recordFeedRefresh(FeedRefreshOutcome.FetchFailed, started.elapsed)
         false
       case Right(RssHttpFetch.FetchResult.NotModified) =>
         val fetchedAt = Instant.now()
         Using.resource(ds.getConnection): c =>
           JdbcFeedRepository.recordFetchSuccessTimestamp(c, feedId, fetchedAt)
+        metrics.recordFeedRefresh(FeedRefreshOutcome.NotModified, started.elapsed)
         true
       case Right(RssHttpFetch.FetchResult.Modified(fetched)) =>
         val fetchedAt = Instant.now()
+        val fetchedBytes = fetched.bytes.length.toLong
         val newHash = sha256Hex(fetched.bytes)
         if cachedContentHash.contains(newHash) then
           cache.feedHttpState.put(
@@ -253,6 +261,7 @@ object FeedService:
           )
           Using.resource(ds.getConnection): c =>
             JdbcFeedRepository.recordFetchSuccessTimestamp(c, feedId, fetchedAt)
+          metrics.recordFeedRefresh(FeedRefreshOutcome.UnchangedHash, started.elapsed, bytes = fetchedBytes)
           true
         else
           cache.feedHttpState.put(
@@ -263,6 +272,7 @@ object FeedService:
             case Left(msg) =>
               Using.resource(ds.getConnection): c =>
                 JdbcFeedRepository.recordFetchFailure(c, feedId, msg)
+              metrics.recordFeedRefresh(FeedRefreshOutcome.ParseFailed, started.elapsed, bytes = fetchedBytes)
               false
             case Right((ft, fl, items)) =>
               Using.resource(ds.getConnection): c =>
@@ -271,10 +281,17 @@ object FeedService:
                   JdbcFeedRepository.updateAfterSuccessfulFetch(c, feedId, ft, fl, fetchedAt)
                   JdbcFeedEntryRepository.upsertFeedItems(c, feedId, items)
                   c.commit()
+                  metrics.recordFeedRefresh(
+                    FeedRefreshOutcome.Updated,
+                    started.elapsed,
+                    bytes = fetchedBytes,
+                    entriesUpserted = items.size
+                  )
                   true
                 catch
                   case e: Exception =>
                     c.rollback()
+                    metrics.recordFeedRefresh(FeedRefreshOutcome.DbFailed, started.elapsed, bytes = fetchedBytes)
                     log.error("refreshSingleFeed database error feedId={}", java.lang.Long.valueOf(feedId), e)
                     throw e
 

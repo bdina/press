@@ -1,5 +1,7 @@
 package press.backend.cache
 
+import press.backend.metrics.CacheMetricsHooks
+
 import java.util.LinkedHashMap
 import java.util.Map as JMap
 import scala.concurrent.duration.FiniteDuration
@@ -11,7 +13,8 @@ import scala.concurrent.duration.FiniteDuration
  */
 final class LruCache[K, V](
   val maxEntries: Int,
-  val ttl: Option[FiniteDuration] = None
+  val ttl: Option[FiniteDuration] = None,
+  val metrics: CacheMetricsHooks = CacheMetricsHooks.Noop
 ):
   private val ttlMs: Long = ttl.map(_.toMillis).getOrElse(0L)
 
@@ -20,18 +23,27 @@ final class LruCache[K, V](
   private val lock = new Object
   private val map = new LinkedHashMap[K, CacheEntry](16, 0.75f, true):
     override protected def removeEldestEntry(eldest: JMap.Entry[K, CacheEntry]): Boolean =
-      super.size() > maxEntries
+      if super.size() > maxEntries then
+        metrics.recordEviction()
+        true
+      else false
 
   def get(key: K): Option[V] =
     if maxEntries <= 0 then None
     else
       lock.synchronized:
         val entry = map.get(key)
-        if entry == null then None
+        if entry == null then
+          metrics.recordMiss()
+          None
         else if ttlMs > 0 && (System.currentTimeMillis() - entry.createdAt > ttlMs) then
           val _ = map.remove(key)
+          metrics.recordTtlExpired()
+          metrics.recordMiss()
           None
-        else Some(entry.value)
+        else
+          metrics.recordHit()
+          Some(entry.value)
 
   def put(key: K, value: V): Unit =
     if maxEntries > 0 then

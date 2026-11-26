@@ -9,6 +9,7 @@ import press.backend.repository.jdbc.JdbcUserRepository
 import press.backend.security.Passwords
 import press.backend.service.FeedService
 import press.backend.service.OpmlService
+import press.backend.metrics.PressMetrics
 import press.backend.realtime.UiUpdateNotifier
 import spray.json.*
 
@@ -32,17 +33,26 @@ object GReaderService:
   def clientLogin(ds: DataSource, sessions: GReaderSessionStore, email: String, passwd: String): String =
     val user = email.trim
     val p = passwd
-    if user.isEmpty || p.isEmpty then "Error=BadRequest\n"
+    if user.isEmpty || p.isEmpty then
+      PressMetrics.current.recordGReaderLogin(success = false)
+      "Error=BadRequest\n"
     else
       Using.resource(ds.getConnection): c =>
         JdbcUserRepository.findGReaderCredentials(c, user) match
-          case None => "Error=BadRequest\n"
+          case None =>
+            PressMetrics.current.recordGReaderLogin(success = false)
+            "Error=BadRequest\n"
           case Some(gc) =>
-            if gc.disabled then "Error=BadRequest\n"
-            else if !Passwords.verify(p, gc.readerPasswordHash, gc.readerSalt) then "Error=BadRequest\n"
+            if gc.disabled then
+              PressMetrics.current.recordGReaderLogin(success = false)
+              "Error=BadRequest\n"
+            else if !Passwords.verify(p, gc.readerPasswordHash, gc.readerSalt) then
+              PressMetrics.current.recordGReaderLogin(success = false)
+              "Error=BadRequest\n"
             else
               val authKey = sessions.createSession(gc.id, gc.name)
               val wireAuth = authKey.replace('|', '/')
+              PressMetrics.current.recordGReaderLogin(success = true)
               s"SID=$wireAuth\nLSID=null\nAuth=$wireAuth\n"
 
   def userInfoJson(ds: DataSource, userId: Long): String =
