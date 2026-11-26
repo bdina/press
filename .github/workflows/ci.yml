@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Shellcheck script syntax
-        run: bash -n scripts/docker-build && bash -n scripts/native-smoke.sh && bash -n scripts/cross-runtime-smoke.sh && bash -n scripts/press-run && bash -n scripts/docker-smoke.sh
+        run: bash -n docker-build-image.sh && bash -n scripts/docker-build && bash -n scripts/native-smoke.sh && bash -n scripts/cross-runtime-smoke.sh && bash -n scripts/press-run && bash -n scripts/docker-smoke.sh
       - name: Build toolchain image (GraalVM native-image + Gradle + Node)
         env:
           DOCKER_BUILDKIT: "1"
@@ -28,7 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Shellcheck script syntax
-        run: bash -n scripts/docker-build && bash -n scripts/native-smoke.sh && bash -n scripts/cross-runtime-smoke.sh && bash -n scripts/press-run && bash -n scripts/docker-smoke.sh
+        run: bash -n docker-build-image.sh && bash -n scripts/docker-build && bash -n scripts/native-smoke.sh && bash -n scripts/cross-runtime-smoke.sh && bash -n scripts/press-run && bash -n scripts/docker-smoke.sh
       - name: Build toolchain image (GraalVM native-image + Gradle + Node)
         env:
           DOCKER_BUILDKIT: "1"

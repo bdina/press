@@ -61,12 +61,14 @@ ENV JAVA_TOOL_OPTIONS="--sun-misc-unsafe-memory-access=allow --enable-native-acc
 
 WORKDIR /build
 
+COPY .m2-local /root/.m2/repository
 COPY gradle.properties settings.gradle build.gradle ./
 COPY buildSrc ./buildSrc
 COPY shared/build.gradle ./shared/
 COPY backend/build.gradle ./backend/
 COPY frontend/build.gradle frontend/gradle.properties frontend/package.json ./frontend/
-RUN ${GRADLE_HOME}/bin/gradle --no-daemon --no-build-cache -Dorg.gradle.vfs.watch=false resolveDependencies
+RUN test -d /root/.m2/repository/com/scalarometer || { echo "ERROR: .m2-local/com/scalarometer missing — run ./docker-build-image.sh first" >&2; exit 1; } \
+ && ${GRADLE_HOME}/bin/gradle --no-daemon --no-build-cache -Dorg.gradle.vfs.watch=false resolveDependencies
 
 COPY . /build
 

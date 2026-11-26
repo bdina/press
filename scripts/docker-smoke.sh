@@ -12,6 +12,12 @@ PRESS_LOCAL_GRADLE_CACHE="${PRESS_LOCAL_GRADLE_CACHE:-0}"
 GRADLE_CACHE_VOLUME="${GRADLE_CACHE_VOLUME:-${GIT_PROJECT}-gradle-cache}"
 GRADLE_PROJECT_CACHE_VOLUME="${GRADLE_PROJECT_CACHE_VOLUME:-${GIT_PROJECT}-gradle-project-cache}"
 DAEMON_CONTAINER="${PRESS_DAEMON_CONTAINER:-${GIT_PROJECT}-dev-daemon}"
+M2_DIR="${M2_DIR-${HOME}/.m2}"
+
+M2_FLAGS=()
+if [ -n "${M2_DIR}" ] && [ -d "${M2_DIR}/repository" ]; then
+  M2_FLAGS=(-v "${M2_DIR}:/root/.m2:ro")
+fi
 
 if [ "${PRESS_LOCAL_GRADLE_CACHE}" != "1" ] && docker ps --format '{{.Names}}' | grep -qx "${DAEMON_CONTAINER}"; then
   docker exec "${DAEMON_CONTAINER}" gradle --stop >/dev/null 2>&1 || true
@@ -56,6 +62,7 @@ docker run \
   -i --rm \
   -v "${PWD}:/git/${GIT_PROJECT}/" \
   "${CACHE_FLAGS[@]}" \
+  "${M2_FLAGS[@]}" \
   "${GITIGNORE_FLAGS[@]}" \
   -w "/git/${GIT_PROJECT}" \
   --memory="${MEMORY}" \

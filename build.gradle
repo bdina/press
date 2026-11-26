@@ -41,6 +41,11 @@ allprojects {
 
 subprojects {
   repositories {
+    mavenLocal {
+      content {
+        includeGroup 'com.scalarometer'
+      }
+    }
     mavenCentral()
   }
   ext {
@@ -49,6 +54,7 @@ subprojects {
     pekkoCore = '2.0.0'
     pekkoHttp = '2.0.0'
     scalaTestVer = '3.2.20'
+    scalarometerVer = '0.0.3'
   }
   plugins.withId('scala') {
     extensions.getByType(JavaPluginExtension).toolchain {

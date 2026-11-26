@@ -36,6 +36,7 @@ dependencies {
   implementation 'com.h2database:h2:2.5.252'
   implementation 'com.rometools:rome:2.1.0'
   implementation "org.scala-lang.modules:scala-xml_${scalaMaj}:2.5.0"
+  implementation "com.scalarometer:scalarometer_${scalaMaj}:${scalarometerVer}"
 
   testImplementation "org.scalatest:scalatest_${scalaMaj}:${scalaTestVer}"
   testImplementation "org.scalactic:scalactic_${scalaMaj}:${scalaTestVer}"

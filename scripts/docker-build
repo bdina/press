@@ -13,6 +13,7 @@ PRESS_LOCAL_GRADLE_CACHE="${PRESS_LOCAL_GRADLE_CACHE:-0}"
 DAEMON_CONTAINER="${PRESS_DAEMON_CONTAINER:-${GIT_PROJECT}-dev-daemon}"
 GRADLE_CACHE_VOLUME="${GRADLE_CACHE_VOLUME:-${GIT_PROJECT}-gradle-cache}"
 GRADLE_PROJECT_CACHE_VOLUME="${GRADLE_PROJECT_CACHE_VOLUME:-${GIT_PROJECT}-gradle-project-cache}"
+M2_DIR="${M2_DIR-${HOME}/.m2}"
 
 daemon_is_running() {
   docker ps --format '{{.Names}}' | grep -qx "${DAEMON_CONTAINER}"
@@ -44,6 +45,10 @@ build_common_flags() {
       -v "${GRADLE_CACHE_VOLUME}:/root/.gradle"
       -v "${GRADLE_PROJECT_CACHE_VOLUME}:/var/cache/gradle-project"
     )
+  fi
+
+  if [ -n "${M2_DIR}" ] && [ -d "${M2_DIR}/repository" ]; then
+    COMMON_FLAGS+=(-v "${M2_DIR}:/root/.m2:ro")
   fi
 
   if [ -e /dev/dri ] && [ -r /dev/dri ]; then
