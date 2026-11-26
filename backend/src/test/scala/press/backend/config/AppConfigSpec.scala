@@ -80,3 +80,21 @@ final class AppConfigSpec extends AnyFunSuite, Matchers:
       }""")
       .resolve()
     AppConfig.resolveJdbcUrl(raw) shouldBe "jdbc:h2:/custom/press"
+
+  test("MetricsConfig parses defaults and normalizes log format and bounds"):
+    val cfg = MetricsConfig.fromSubConfig(
+      ConfigFactory.parseString("""
+        enabled = true
+        log-interval = 3m
+        log-format = "JSON"
+        log-reset = false
+        histogram-max-snapshots = 4
+        jmx-enabled = true
+      """)
+    )
+    cfg.enabled shouldBe true
+    cfg.logInterval.toSeconds shouldBe 180L
+    cfg.logFormat shouldBe "json"
+    cfg.logReset shouldBe false
+    cfg.histogramMaxSnapshots shouldBe 16
+    cfg.jmxEnabled shouldBe true

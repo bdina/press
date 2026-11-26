@@ -1,5 +1,6 @@
 <configuration>
   <property name="PRESS_ROOT_LOG_LEVEL" value="${PRESS_ROOT_LOG_LEVEL:-INFO}"/>
+  <property name="PRESS_METRICS_LOG_LEVEL" value="${PRESS_METRICS_LOG_LEVEL:-INFO}"/>
   <property name="PRESS_LOG_DIR" value="${PRESS_LOG_DIR:-logs}"/>
   <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
     <encoder>
@@ -16,6 +17,9 @@
       <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level [%X{requestId:-}] %logger{36} - %msg%n</pattern>
     </encoder>
   </appender>
+  <logger name="press.backend.metrics" level="${PRESS_METRICS_LOG_LEVEL}" additivity="false">
+    <appender-ref ref="STDOUT"/>
+  </logger>
   <logger name="press.backend" level="${PRESS_ROOT_LOG_LEVEL}"/>
   <logger name="org.apache.pekko" level="WARN"/>
   <logger name="com.zaxxer.hikari" level="WARN"/>

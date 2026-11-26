@@ -84,6 +84,55 @@ object CacheConfig:
       authCacheTtl = finiteMs(c, "auth-cache-ttl", 300000L)
     )
 
+final class MetricsConfig(
+  val enabled: Boolean,
+  val logInterval: FiniteDuration,
+  val logFormat: String,
+  val logReset: Boolean,
+  val histogramMaxSnapshots: Int,
+  val jmxEnabled: Boolean
+)
+
+object MetricsConfig:
+  private def finiteMs(c: Config, path: String, defaultMs: Long): FiniteDuration =
+    val ms =
+      if c.hasPath(path) then c.getDuration(path).toMillis
+      else defaultMs
+    FiniteDuration(math.max(0L, ms), TimeUnit.MILLISECONDS)
+
+  val default: MetricsConfig =
+    new MetricsConfig(
+      enabled = true,
+      logInterval = FiniteDuration(5, TimeUnit.MINUTES),
+      logFormat = "logfmt",
+      logReset = true,
+      histogramMaxSnapshots = 128,
+      jmxEnabled = false
+    )
+
+  val disabled: MetricsConfig =
+    new MetricsConfig(
+      enabled = false,
+      logInterval = FiniteDuration(0, TimeUnit.MILLISECONDS),
+      logFormat = "logfmt",
+      logReset = true,
+      histogramMaxSnapshots = 128,
+      jmxEnabled = false
+    )
+
+  def fromSubConfig(c: Config): MetricsConfig =
+    val rawFmt = if c.hasPath("log-format") then c.getString("log-format").trim.toLowerCase else "logfmt"
+    val fmt = if rawFmt == "json" then "json" else "logfmt"
+    val maxSnaps = if c.hasPath("histogram-max-snapshots") then math.max(16, c.getInt("histogram-max-snapshots")) else 128
+    new MetricsConfig(
+      enabled = if c.hasPath("enabled") then c.getBoolean("enabled") else true,
+      logInterval = finiteMs(c, "log-interval", 300000L),
+      logFormat = fmt,
+      logReset = if c.hasPath("log-reset") then c.getBoolean("log-reset") else true,
+      histogramMaxSnapshots = maxSnaps,
+      jmxEnabled = if c.hasPath("jmx-enabled") then c.getBoolean("jmx-enabled") else false
+    )
+
 final class AppConfig(val raw: Config):
   def this() = this(com.typesafe.config.ConfigFactory.load())
 
@@ -116,6 +165,10 @@ final class AppConfig(val raw: Config):
   val cache: CacheConfig =
     if raw.hasPath("press.cache") then CacheConfig.fromSubConfig(raw.getConfig("press.cache"))
     else CacheConfig.fromSubConfig(com.typesafe.config.ConfigFactory.empty())
+
+  val metrics: MetricsConfig =
+    if raw.hasPath("press.metrics") then MetricsConfig.fromSubConfig(raw.getConfig("press.metrics"))
+    else MetricsConfig.disabled
 
   val treeReloadIntervalMs: Long =
     if raw.hasPath("press.ui.tree-reload-interval-ms") then raw.getLong("press.ui.tree-reload-interval-ms")
