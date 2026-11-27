@@ -61,16 +61,16 @@ object Main:
     val ds = DataSourceBuilder.build(cfg)
     SchemaMigrationRunner.run(ds)
     val metrics = PressMetrics.init(cfg.metrics)
-    val cache = PressCache.init(cfg.cache, metrics)
+    val _ = PressCache.init(cfg.cache, metrics)
     val gaugeScopes = List(
       metrics.registerCacheSizeGauges(
-        entryContentSize = () => cache.entryContent.size,
-        entryGuidSize = () => cache.entryGuid.size,
-        feedHttpStateSize = () => cache.feedHttpState.size,
-        userSettingsSize = () => cache.userSettings.size,
-        categoryTreeSize = () => cache.categoryTree.size,
-        authBasicSize = () => cache.userAuthBasic.size,
-        authApiKeySize = () => cache.userAuthApiKey.size
+        entryContentSize = () => PressCache.current.entryContent.size,
+        entryGuidSize = () => PressCache.current.entryGuid.size,
+        feedHttpStateSize = () => PressCache.current.feedHttpState.size,
+        userSettingsSize = () => PressCache.current.userSettings.size,
+        categoryTreeSize = () => PressCache.current.categoryTree.size,
+        authBasicSize = () => PressCache.current.userAuthBasic.size,
+        authApiKeySize = () => PressCache.current.userAuthApiKey.size
       ),
       metrics.registerSseGauges(
         activeSubscribers = () => UiUpdateNotifier.activeSubscriberCount,

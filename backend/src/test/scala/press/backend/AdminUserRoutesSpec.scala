@@ -204,6 +204,16 @@ final class AdminUserRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTes
     given org.apache.pekko.actor.ActorSystem = system
     given scala.concurrent.ExecutionContext = system.dispatcher
     val metrics = press.backend.metrics.PressMetrics.init(cfg.metrics)
+    val _ = press.backend.cache.PressCache.init(cfg.cache, metrics)
+    val cacheScope = metrics.registerCacheSizeGauges(
+      entryContentSize = () => press.backend.cache.PressCache.current.entryContent.size,
+      entryGuidSize = () => press.backend.cache.PressCache.current.entryGuid.size,
+      feedHttpStateSize = () => press.backend.cache.PressCache.current.feedHttpState.size,
+      userSettingsSize = () => press.backend.cache.PressCache.current.userSettings.size,
+      categoryTreeSize = () => press.backend.cache.PressCache.current.categoryTree.size,
+      authBasicSize = () => press.backend.cache.PressCache.current.userAuthBasic.size,
+      authApiKeySize = () => press.backend.cache.PressCache.current.userAuthApiKey.size
+    )
     val dbScope = metrics.registerDataSourceGauges(ds)
     val rtScope = metrics.registerRuntimeGauges()
     try
@@ -228,6 +238,8 @@ final class AdminUserRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTes
         status shouldBe StatusCodes.Forbidden
 
       val adminCreds = BasicHttpCredentials("adm", "secret12")
+      Get("/rest/user/settings") ~> addCredentials(adminCreds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
       Get("/rest/admin/metrics") ~> addCredentials(adminCreds) ~> route ~> check:
         status shouldBe StatusCodes.OK
         header("Cache-Control").map(_.value) shouldBe Some("no-store")
@@ -240,6 +252,8 @@ final class AdminUserRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTes
         mObj.fields("http.requests.total").convertTo[Long] should be >= 2L
         mObj.fields("http.healthcheck.requests").convertTo[Long] should be >= 1L
         mObj.fields("auth.success.basic").convertTo[Long] should be >= 1L
+        mObj.fields("cache.auth_basic.size").convertTo[Int] should be >= 1
+        mObj.fields("cache.user_settings.size").convertTo[Int] should be >= 1
         mObj.fields.contains("db.pool.total") shouldBe true
         mObj.fields.contains("runtime.uptime.seconds") shouldBe true
         // Backward compatible with AdminMetricsSnapshot
@@ -256,5 +270,6 @@ final class AdminUserRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTes
       Get("/rest/admin/metrics?format=xml") ~> addCredentials(adminCreds) ~> route ~> check:
         status shouldBe StatusCodes.BadRequest
     finally
+      cacheScope.close()
       dbScope.close()
       rtScope.close()

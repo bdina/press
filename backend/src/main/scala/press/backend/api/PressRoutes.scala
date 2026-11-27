@@ -67,14 +67,17 @@ object PressRoutes:
       ExecutionContext,
       Materializer
   ): Route =
-    build(ds, cfg, blockingEc, PressMetrics.init(cfg.metrics))
+    val metrics = PressMetrics.init(cfg.metrics)
+    val _ = press.backend.cache.PressCache.init(cfg.cache, metrics)
+    build(ds, cfg, blockingEc, metrics)
 
   def build(ds: DataSource, cfg: AppConfig, blockingEc: ExecutionContext, metrics: PressMetrics)(using
       ExecutionContext,
       Materializer
   ): Route =
     import JsonFormats.given
-    val _ = press.backend.cache.PressCache.init(cfg.cache, metrics)
+    if press.backend.cache.PressCache.current.metrics ne metrics then
+      val _ = press.backend.cache.PressCache.init(cfg.cache, metrics)
     def rb[A](body: => A) = RouteBlocking.run(body)(using blockingEc)
     val greaderSessions = GReaderSessionStore.create(ds)
     val authRejectionHandler =
