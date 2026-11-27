@@ -16,9 +16,12 @@ import press.backend.repository.jdbc.JdbcFeedRepository
 import press.backend.repository.jdbc.JdbcFeedSubscriptionRepository
 import press.backend.repository.jdbc.JdbcFeedSubscriptionRepository.SubscriptionRow
 import press.backend.realtime.UiUpdateNotifier
+import java.sql.Timestamp
 import java.time.Instant
 import javax.sql.DataSource
 import org.slf4j.LoggerFactory
+import scala.concurrent.duration.Duration
+import scala.concurrent.duration.FiniteDuration
 import scala.util.Using
 
 object FeedService:
@@ -233,10 +236,44 @@ object FeedService:
           )
           Right(RssXmlBuilder.build(sub.title, Some(sub.rssUrl), rows))
 
+  private[backend] def effectiveLastRefreshTs(
+      feedId: Long,
+      dbTs: Option[Timestamp]
+  ): Option[Timestamp] =
+    press.backend.cache.PressCache.current
+      .effectiveLastRefresh(feedId, dbTs.map(_.toInstant))
+      .map(Timestamp.from)
+
+  def flushPendingRefreshTimestamps(ds: DataSource): Int =
+    val dirty = press.backend.cache.PressCache.current.drainDirtyRefreshTimestamps()
+    if dirty.isEmpty then 0
+    else
+      Using.resource(ds.getConnection): c =>
+        JdbcFeedRepository.batchUpdateLastRefresh(c, dirty)
+
   def refreshSingleFeed(ds: DataSource, feedId: Long, rssUrl: String): Boolean =
     refreshSingleFeed(ds, feedId, rssUrl, DefaultMaxFeedBytes)
 
   def refreshSingleFeed(ds: DataSource, feedId: Long, rssUrl: String, maxFeedBytes: Int): Boolean =
+    refreshSingleFeed(
+      ds,
+      feedId,
+      rssUrl,
+      maxFeedBytes,
+      priorErrorCount = 1,
+      dbLastRefresh = None,
+      timestampPersistInterval = Duration.Zero
+    )
+
+  def refreshSingleFeed(
+      ds: DataSource,
+      feedId: Long,
+      rssUrl: String,
+      maxFeedBytes: Int,
+      priorErrorCount: Int,
+      dbLastRefresh: Option[Instant],
+      timestampPersistInterval: FiniteDuration
+  ): Boolean =
     val started = StopWatch.Marker.now
     val metrics = PressMetrics.current
     val cache = press.backend.cache.PressCache.current
@@ -244,16 +281,28 @@ object FeedService:
     val cachedEtag = httpState.flatMap(_.etag)
     val cachedLastMod = httpState.flatMap(_.lastModified)
     val cachedContentHash = httpState.flatMap(_.contentHash)
+
+    def shouldPersistTimestamp(fetchedAt: Instant): Boolean =
+      priorErrorCount > 0 ||
+        timestampPersistInterval.toMillis <= 0L ||
+        cache.lastPersistedRefresh(feedId, dbLastRefresh).forall: lastPersisted =>
+          java.time.Duration.between(lastPersisted, fetchedAt).toMillis >= timestampPersistInterval.toMillis
+
     RssHttpFetch.fetch(rssUrl, maxFeedBytes, cachedEtag, cachedLastMod) match
       case Left(msg) =>
+        val failedAt = Instant.now()
         Using.resource(ds.getConnection): c =>
           JdbcFeedRepository.recordFetchFailure(c, feedId, msg)
+        cache.recordFeedRefreshInMemory(feedId, failedAt, persistedToDb = true, Some(failedAt))
         metrics.recordFeedRefresh(FeedRefreshOutcome.FetchFailed, started.elapsed)
         false
       case Right(RssHttpFetch.FetchResult.NotModified) =>
         val fetchedAt = Instant.now()
-        Using.resource(ds.getConnection): c =>
-          JdbcFeedRepository.recordFetchSuccessTimestamp(c, feedId, fetchedAt)
+        val persist = shouldPersistTimestamp(fetchedAt)
+        if persist then
+          Using.resource(ds.getConnection): c =>
+            JdbcFeedRepository.recordFetchSuccessTimestamp(c, feedId, fetchedAt)
+        cache.recordFeedRefreshInMemory(feedId, fetchedAt, persistedToDb = persist, dbLastRefresh)
         metrics.recordFeedRefresh(FeedRefreshOutcome.NotModified, started.elapsed)
         true
       case Right(RssHttpFetch.FetchResult.Modified(fetched)) =>
@@ -269,8 +318,11 @@ object FeedService:
               Some(newHash)
             )
           )
-          Using.resource(ds.getConnection): c =>
-            JdbcFeedRepository.recordFetchSuccessTimestamp(c, feedId, fetchedAt)
+          val persist = shouldPersistTimestamp(fetchedAt)
+          if persist then
+            Using.resource(ds.getConnection): c =>
+              JdbcFeedRepository.recordFetchSuccessTimestamp(c, feedId, fetchedAt)
+          cache.recordFeedRefreshInMemory(feedId, fetchedAt, persistedToDb = persist, dbLastRefresh)
           metrics.recordFeedRefresh(FeedRefreshOutcome.UnchangedHash, started.elapsed, bytes = fetchedBytes)
           true
         else
@@ -280,8 +332,10 @@ object FeedService:
           )
           RssParser.parse(fetched.bytes) match
             case Left(msg) =>
+              val failedAt = Instant.now()
               Using.resource(ds.getConnection): c =>
                 JdbcFeedRepository.recordFetchFailure(c, feedId, msg)
+              cache.recordFeedRefreshInMemory(feedId, failedAt, persistedToDb = true, Some(failedAt))
               metrics.recordFeedRefresh(FeedRefreshOutcome.ParseFailed, started.elapsed, bytes = fetchedBytes)
               false
             case Right((ft, fl, items)) =>
@@ -294,6 +348,7 @@ object FeedService:
                     if summary.changed > 0 then JdbcFeedSubscriptionRepository.listUserIdsByFeed(c, feedId)
                     else Nil
                   c.commit()
+                  cache.recordFeedRefreshInMemory(feedId, fetchedAt, persistedToDb = true, Some(fetchedAt))
                   if affectedUsers.nonEmpty then
                     cache.invalidateUnreadStatsForUsers(affectedUsers)
                   metrics.recordFeedRefresh(
@@ -540,7 +595,7 @@ object FeedService:
       feedUrl = Some(s.rssUrl),
       message = s.feedMessage,
       errorCount = Some(s.errorCount),
-      lastRefresh = s.lastRefresh.map(JdbcFeedSubscriptionRepository.tsIso),
+      lastRefresh = effectiveLastRefreshTs(s.feedId, s.lastRefresh).map(JdbcFeedSubscriptionRepository.tsIso),
       lastForceRefresh = s.lastForceRefresh.map(JdbcFeedSubscriptionRepository.tsIso),
       unread = Some(unread),
       categoryId = s.categoryId.map(_.toString),

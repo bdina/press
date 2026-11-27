@@ -18,6 +18,12 @@ final case class FeedHttpState(
   contentHash: Option[String] = None
 )
 
+final case class FeedRefreshTimestamp(
+  lastRefresh: java.time.Instant,
+  lastPersistedAt: Option[java.time.Instant],
+  dirty: Boolean
+)
+
 final class PressCache(val config: CacheConfig, val metrics: PressMetrics = PressMetrics.current):
   val entryContent: LruCache[Long, EntryContentPayload] =
     new LruCache[Long, EntryContentPayload](
@@ -59,6 +65,7 @@ final class PressCache(val config: CacheConfig, val metrics: PressMetrics = Pres
   private val unreadStatsLock = new Object
   private var unreadStatsGlobalVersion: Long = 0L
   private val unreadStatsVersions = new java.util.HashMap[Long, Long]()
+  private val feedRefreshTimestamps = new java.util.concurrent.ConcurrentHashMap[Long, FeedRefreshTimestamp]()
 
   val userAuthBasic: LruCache[(String, String), AuthUser] =
     new LruCache[(String, String), AuthUser](
@@ -117,10 +124,62 @@ final class PressCache(val config: CacheConfig, val metrics: PressMetrics = Pres
   def invalidateCategoryTree(userId: Long): Unit =
     categoryTree.invalidate(userId)
 
+  def effectiveLastRefresh(feedId: Long, dbLastRefresh: Option[java.time.Instant]): Option[java.time.Instant] =
+    val mem = Option(feedRefreshTimestamps.get(feedId)).map(_.lastRefresh)
+    (dbLastRefresh, mem) match
+      case (Some(a), Some(b)) => Some(if b.isAfter(a) then b else a)
+      case (a, b) => a.orElse(b)
+
+  def lastPersistedRefresh(feedId: Long, dbLastRefresh: Option[java.time.Instant]): Option[java.time.Instant] =
+    val mem = Option(feedRefreshTimestamps.get(feedId)).flatMap(_.lastPersistedAt)
+    (dbLastRefresh, mem) match
+      case (Some(a), Some(b)) => Some(if b.isAfter(a) then b else a)
+      case (a, b) => a.orElse(b)
+
+  def recordFeedRefreshInMemory(
+    feedId: Long,
+    fetchedAt: java.time.Instant,
+    persistedToDb: Boolean,
+    dbLastRefresh: Option[java.time.Instant]
+  ): Unit =
+    val _ = feedRefreshTimestamps.compute(
+      feedId,
+      (_, prev) =>
+        val priorPersisted = Option(prev).flatMap(_.lastPersistedAt).orElse(dbLastRefresh)
+        if persistedToDb then FeedRefreshTimestamp(fetchedAt, Some(fetchedAt), dirty = false)
+        else FeedRefreshTimestamp(fetchedAt, priorPersisted, dirty = true)
+    )
+
+  def drainDirtyRefreshTimestamps(): List[(Long, java.time.Instant)] =
+    val out = List.newBuilder[(Long, java.time.Instant)]
+    val it = feedRefreshTimestamps.entrySet().iterator()
+    while it.hasNext do
+      val entry = it.next()
+      val v = entry.getValue
+      if v.dirty then
+        val fid = entry.getKey
+        val _ = feedRefreshTimestamps.computeIfPresent(
+          fid,
+          (_, cur) =>
+            if cur.dirty && !cur.lastRefresh.isAfter(v.lastRefresh) then
+              FeedRefreshTimestamp(cur.lastRefresh, Some(cur.lastRefresh), dirty = false)
+            else cur
+        )
+        out += (fid -> v.lastRefresh)
+    out.result()
+
+  def pendingDirtyRefreshCount: Int =
+    var n = 0
+    val it = feedRefreshTimestamps.values().iterator()
+    while it.hasNext do
+      if it.next().dirty then n += 1
+    n
+
   def clearAll(): Unit =
     entryContent.invalidateAll()
     entryGuid.invalidateAll()
     feedHttpState.invalidateAll()
+    feedRefreshTimestamps.clear()
     userSettings.invalidateAll()
     categoryTree.invalidateAll()
     unreadStatsLock.synchronized:

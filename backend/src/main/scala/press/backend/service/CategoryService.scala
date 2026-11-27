@@ -59,7 +59,7 @@ object CategoryService:
           feedUrl = Some(s.rssUrl),
           message = s.feedMessage,
           errorCount = Some(s.errorCount),
-          lastRefresh = s.lastRefresh.map(JdbcFeedSubscriptionRepository.tsIso),
+          lastRefresh = FeedService.effectiveLastRefreshTs(s.feedId, s.lastRefresh).map(JdbcFeedSubscriptionRepository.tsIso),
           lastForceRefresh = s.lastForceRefresh.map(JdbcFeedSubscriptionRepository.tsIso),
           unread = Some(unread.getOrElse(s.id, 0)),
           categoryId = s.categoryId.map(_.toString),

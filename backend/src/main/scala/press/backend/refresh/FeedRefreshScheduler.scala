@@ -62,7 +62,8 @@ object FeedRefreshScheduler:
         val p = math.min(row.errorCount, cfg.refresh.maxBackoffExponent)
         1 << p
     val gapMs = base.toMillis * mult.toLong
-    row.lastRefresh match
+    val effectiveLr = press.backend.cache.PressCache.current.effectiveLastRefresh(row.id, row.lastRefresh)
+    effectiveLr match
       case None => true
       case Some(t) =>
         val dueAt = t.plusMillis(gapMs)
@@ -108,7 +109,15 @@ object FeedRefreshScheduler:
           .throttle(1, r.perHostMinInterval, 1, ThrottleMode.shaping)
           .mapAsyncUnordered(r.parallelism): row =>
             (Future:
-              val success = FeedService.refreshSingleFeed(ds, row.id, row.rssUrl, cfg.maxFeedFetchBytes)
+              val success = FeedService.refreshSingleFeed(
+                ds,
+                row.id,
+                row.rssUrl,
+                cfg.maxFeedFetchBytes,
+                priorErrorCount = row.errorCount,
+                dbLastRefresh = row.lastRefresh,
+                timestampPersistInterval = r.timestampPersistInterval
+              )
               if success then okCount.incrementAndGet()
               else
                 failedCount.incrementAndGet()

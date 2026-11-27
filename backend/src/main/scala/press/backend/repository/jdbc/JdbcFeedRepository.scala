@@ -65,8 +65,27 @@ object JdbcFeedRepository:
     ): st =>
       st.setTimestamp(1, Timestamp.from(refreshedAt))
       st.setLong(2, feedId)
-      st.executeUpdate()
+      val _ = st.executeUpdate()
       ()
+
+  def batchUpdateLastRefresh(
+      c: Connection,
+      updates: Seq[(Long, Instant)]
+  ): Int =
+    if updates.isEmpty then 0
+    else
+      Using.resource(
+        c.prepareStatement(
+          """UPDATE feed SET last_refresh = ?
+            |WHERE id = ? AND error_count = 0""".stripMargin
+        )
+      ): st =>
+        var updated = 0
+        updates.foreach: (feedId, refreshedAt) =>
+          st.setTimestamp(1, Timestamp.from(refreshedAt))
+          st.setLong(2, feedId)
+          updated += st.executeUpdate()
+        updated
 
   def listSubscribedFeeds(c: Connection): Seq[SubscribedFeedRow] =
     Using.resource(

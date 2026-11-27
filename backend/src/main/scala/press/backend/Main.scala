@@ -21,6 +21,7 @@ import press.backend.logging.LoggingBootstrap
 import press.backend.metrics.PressMetrics
 import press.backend.realtime.UiUpdateNotifier
 import press.backend.refresh.FeedRefreshScheduler
+import press.backend.service.FeedService
 import scala.concurrent.Await
 import scala.concurrent.ExecutionContextExecutor
 import scala.concurrent.Future
@@ -118,6 +119,17 @@ object Main:
         metricsReporter.foreach(r => Try(r.close()).failed.foreach(e => log.warn("metrics reporter close error", e)))
         gaugeScopes.foreach(s => Try(s.close()).failed.foreach(e => log.warn("metrics gauge scope close error", e)))
         Try(metrics.unregisterJmxIfEnabled()).failed.foreach(e => log.warn("metrics jmx unregister error", e))
+        Done
+      }
+    }
+    shutdown.addTask(CoordinatedShutdown.PhaseBeforeActorSystemTerminate, "flush-refresh-timestamps") { () =>
+      Future.successful {
+        Try(FeedService.flushPendingRefreshTimestamps(ds)) match
+          case scala.util.Success(n) if n > 0 =>
+            log.info("flushed {} pending feed refresh timestamps before shutdown", Integer.valueOf(n))
+          case scala.util.Failure(e) =>
+            log.warn("flush pending feed refresh timestamps error", e)
+          case _ => ()
         Done
       }
     }

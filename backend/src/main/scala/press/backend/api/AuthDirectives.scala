@@ -31,7 +31,7 @@ object AuthDirectives:
           onSuccess(RouteBlocking.run(apiKeyAuth(ds, k))(using blockingEc)).flatMap:
             case Some(u) =>
               PressMetrics.current.recordAuthSuccess("api_key")
-              log.info("authSuccess userId={} method={}", java.lang.Long.valueOf(u.userId), "api_key")
+              log.debug("authSuccess userId={} method={}", java.lang.Long.valueOf(u.userId), "api_key")
               provide(u)
             case None =>
               PressMetrics.current.recordAuthFailure()
@@ -43,7 +43,7 @@ object AuthDirectives:
             onSuccess(RouteBlocking.run(basicAuth(ds, username, password))(using blockingEc)).flatMap:
               case Some(u) =>
                 PressMetrics.current.recordAuthSuccess("basic")
-                log.info("authSuccess userId={} method={}", java.lang.Long.valueOf(u.userId), "basic")
+                log.debug("authSuccess userId={} method={}", java.lang.Long.valueOf(u.userId), "basic")
                 provide(u)
               case None =>
                 PressMetrics.current.recordAuthFailure()

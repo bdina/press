@@ -14,7 +14,8 @@ final class RefreshConfig(
   val minIntervalPerFeed: FiniteDuration,
   val perHostMinInterval: FiniteDuration,
   val parallelism: Int,
-  val maxBackoffExponent: Int
+  val maxBackoffExponent: Int,
+  val timestampPersistInterval: FiniteDuration = FiniteDuration(3600000L, TimeUnit.MILLISECONDS)
 )
 
 object RefreshConfig:
@@ -31,7 +32,8 @@ object RefreshConfig:
       minIntervalPerFeed = FiniteDuration(5, TimeUnit.MINUTES),
       perHostMinInterval = FiniteDuration(2, TimeUnit.SECONDS),
       parallelism = 4,
-      maxBackoffExponent = 8
+      maxBackoffExponent = 8,
+      timestampPersistInterval = FiniteDuration(1, TimeUnit.HOURS)
     )
 
   def fromSubConfig(c: Config): RefreshConfig =
@@ -42,7 +44,8 @@ object RefreshConfig:
       perHostMinInterval = finiteMs(c, "per-host-min-interval", 2000L),
       parallelism = if c.hasPath("parallelism") then c.getInt("parallelism") else 4,
       maxBackoffExponent =
-        if c.hasPath("max-backoff-exponent") then c.getInt("max-backoff-exponent") else 8
+        if c.hasPath("max-backoff-exponent") then c.getInt("max-backoff-exponent") else 8,
+      timestampPersistInterval = finiteMs(c, "timestamp-persist-interval", 3600000L)
     )
 
 final class CacheConfig(

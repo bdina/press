@@ -438,3 +438,131 @@ final class FeedRefreshSchedulerSpec
     finally
       server.shutdown()
 
+  test("304 and unchanged-hash defer H2 last_refresh writes while keeping API fresh, flush on demand, and recover errors immediately"):
+    val server = MockWebServer()
+    server.enqueue(
+      MockResponse()
+        .setBody(rssFixture)
+        .addHeader("Content-Type", "application/rss+xml; charset=utf-8")
+        .addHeader("ETag", "\"defer-v1\"")
+    )
+    server.start()
+    val mem = "press_refresh_defer_ts"
+    val cfg = AppConfig(
+      ConfigFactory
+        .parseString(s"""press {
+        http.host = "127.0.0.1"
+        http.port = 0
+        jdbc.url = "jdbc:h2:mem:$mem;DB_CLOSE_DELAY=-1"
+        jdbc.user = sa
+        jdbc.password = ""
+        allow-registrations = true
+        image-proxy-enabled = false
+        demo-account-enabled = false
+        app-version = "test"
+        refresh {
+          enabled = true
+          tick-interval = 200ms
+          min-interval-per-feed = 50ms
+          per-host-min-interval = 20ms
+          parallelism = 2
+          max-backoff-exponent = 4
+          timestamp-persist-interval = 1h
+        }
+        }""")
+        .resolve()
+    )
+    val ds = DataSourceBuilder.build(cfg)
+    SchemaMigrationRunner.run(ds)
+    given org.apache.pekko.actor.ActorSystem = system
+    given scala.concurrent.ExecutionContext = system.dispatcher
+    val route = PressRoutes.build(ds, cfg, PressRouteTestSupport.blockingDispatcher(using system))
+    try
+      val feedUrl = server.url("/defer.xml").toString
+      Post(
+        "/rest/user/initialSetup",
+        HttpEntity(ContentTypes.`application/json`, """{"name":"deferuser","password":"secret12","email":"a@b.c"}""")
+      ) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      val creds = BasicHttpCredentials("deferuser", "secret12")
+      var subId = 0L
+      Post(
+        "/rest/feed/subscribe",
+        HttpEntity(ContentTypes.`application/json`, s"""{"title":"Defer Feed","url":"$feedUrl"}""")
+      ) ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+        subId = responseAs[Long]
+      val _ = server.takeRequest(1, TimeUnit.SECONDS)
+
+      val (feedId, initialDbTs) = scala.util.Using.resource(ds.getConnection): c =>
+        val row = press.backend.repository.jdbc.JdbcFeedRepository.listSubscribedFeeds(c).head
+        (row.id, row.lastRefresh.get)
+
+      Thread.sleep(25)
+      server.enqueue(MockResponse().setResponseCode(304))
+      val ok304 = press.backend.service.FeedService.refreshSingleFeed(
+        ds,
+        feedId,
+        feedUrl,
+        cfg.maxFeedFetchBytes,
+        priorErrorCount = 0,
+        dbLastRefresh = Some(initialDbTs),
+        timestampPersistInterval = cfg.refresh.timestampPersistInterval
+      )
+      ok304 shouldBe true
+
+      // DB last_refresh should NOT have been rewritten yet, while in-memory timestamp is newer and dirty
+      val afterDeferDbTs = scala.util.Using.resource(ds.getConnection): c =>
+        press.backend.repository.jdbc.JdbcFeedRepository.listSubscribedFeeds(c).head.lastRefresh.get
+      afterDeferDbTs shouldBe initialDbTs
+      press.backend.cache.PressCache.current.pendingDirtyRefreshCount shouldBe 1
+      val memTs = press.backend.cache.PressCache.current.effectiveLastRefresh(feedId, Some(initialDbTs)).get
+      memTs.isAfter(initialDbTs) shouldBe true
+
+      // API exposes live in-memory lastRefresh
+      Get(s"/rest/feed/get/$subId") ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+        val sub = responseAs[press.backend.api.dto.Subscription]
+        sub.lastRefresh shouldBe Some(
+          press.backend.repository.jdbc.JdbcFeedSubscriptionRepository.tsIso(java.sql.Timestamp.from(memTs))
+        )
+
+      // Shutdown flush persists dirty timestamp to H2 (H2 TIMESTAMP precision is microseconds)
+      val flushed = press.backend.service.FeedService.flushPendingRefreshTimestamps(ds)
+      flushed shouldBe 1
+      press.backend.cache.PressCache.current.pendingDirtyRefreshCount shouldBe 0
+      val afterFlushDbTs = scala.util.Using.resource(ds.getConnection): c =>
+        press.backend.repository.jdbc.JdbcFeedRepository.listSubscribedFeeds(c).head.lastRefresh.get
+      afterFlushDbTs.truncatedTo(java.time.temporal.ChronoUnit.MICROS) shouldBe
+        memTs.truncatedTo(java.time.temporal.ChronoUnit.MICROS)
+
+      // Error recovery: when priorErrorCount > 0, 304 MUST persist immediately and clear error_count
+      scala.util.Using.resource(ds.getConnection): c =>
+        press.backend.repository.jdbc.JdbcFeedRepository.recordFetchFailure(c, feedId, "temporary outage")
+      // Flush must not overwrite error_count > 0 rows
+      press.backend.cache.PressCache.current.recordFeedRefreshInMemory(
+        feedId,
+        java.time.Instant.now().plusSeconds(60),
+        persistedToDb = false,
+        Some(afterFlushDbTs)
+      )
+      press.backend.service.FeedService.flushPendingRefreshTimestamps(ds) shouldBe 0
+
+      server.enqueue(MockResponse().setResponseCode(304))
+      val okRecover = press.backend.service.FeedService.refreshSingleFeed(
+        ds,
+        feedId,
+        feedUrl,
+        cfg.maxFeedFetchBytes,
+        priorErrorCount = 1,
+        dbLastRefresh = Some(afterFlushDbTs),
+        timestampPersistInterval = cfg.refresh.timestampPersistInterval
+      )
+      okRecover shouldBe true
+      val recoveredRow = scala.util.Using.resource(ds.getConnection): c =>
+        press.backend.repository.jdbc.JdbcFeedRepository.listSubscribedFeeds(c).head
+      recoveredRow.errorCount shouldBe 0
+      press.backend.cache.PressCache.current.pendingDirtyRefreshCount shouldBe 0
+    finally
+      server.shutdown()
+

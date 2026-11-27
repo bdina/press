@@ -24,17 +24,31 @@ object RequestLoggingDirectives:
   private val log = LoggerFactory.getLogger("press.backend.request")
   private val requestIdKey = "requestId"
 
+  private val MaxRequestIdLength = 64
+
+  private def isSafeRequestId(v: String): Boolean =
+    v.nonEmpty && v.length <= MaxRequestIdLength && v.forall: c =>
+      (c >= 'A' && c <= 'Z') ||
+      (c >= 'a' && c <= 'z') ||
+      (c >= '0' && c <= '9') ||
+      c == '.' || c == '_' || c == '-'
+
   private[api] def requestIdFor(req: HttpRequest): String =
     req.headers.find(_.is("x-request-id")) match
       case Some(h) =>
         val v = h.value.trim
-        if v.isEmpty then UUID.randomUUID().toString else v
+        if isSafeRequestId(v) then v else UUID.randomUUID().toString
       case None =>
         UUID.randomUUID().toString
 
-  private[api] def accessLogLevel(status: Int, logClientErrors: Boolean): String =
+  private[api] def accessLogLevel(
+    status: Int,
+    logClientErrors: Boolean,
+    isHealthcheck: Boolean = false
+  ): String =
     if status >= 500 then "ERROR"
     else if status >= 400 then if logClientErrors then "INFO" else "DEBUG"
+    else if isHealthcheck then "DEBUG"
     else "INFO"
 
   private def routeStatus(rejections: List[Rejection]): Int =
@@ -61,7 +75,6 @@ object RequestLoggingDirectives:
         val isGreader = path.startsWith("/api/greader.php")
         val isSse = path == "/rest/ui/events"
         val rid = if cfg.loggingRequestEnabled then requestIdFor(req) else ""
-        if cfg.loggingRequestEnabled then MDC.put(requestIdKey, rid)
         val started = StopWatch.Marker.now
         metrics.recordHttpRequestStart()
         def clearMdc(): Unit =
@@ -74,12 +87,19 @@ object RequestLoggingDirectives:
             val method = req.method.value
             val msg =
               s"access method=$method path=$path status=$status durationMs=$durationMs requestId=$rid"
-            accessLogLevel(status, cfg.loggingRequestLogClientErrors) match
+            accessLogLevel(status, cfg.loggingRequestLogClientErrors, isHealthcheck) match
               case "ERROR" => log.error(msg)
               case "DEBUG" => log.debug(msg)
               case _ => log.info(msg)
-        inner(())(ctx).transformWith:
+        val innerFuture =
+          if cfg.loggingRequestEnabled then
+            MDC.put(requestIdKey, rid)
+            try inner(())(ctx)
+            finally clearMdc()
+          else inner(())(ctx)
+        innerFuture.transformWith:
           case Success(rr) =>
+            if cfg.loggingRequestEnabled then MDC.put(requestIdKey, rid)
             try recordCompletion(rr)
             finally clearMdc()
             Future.successful(rr)
@@ -87,10 +107,12 @@ object RequestLoggingDirectives:
             val durationMs = started.elapsed
             metrics.recordHttpRequestFailure(durationMs, isGreader, isHealthcheck)
             if cfg.loggingRequestEnabled then
-              log.error(
-                s"access failure method=${req.method.value} path=$path durationMs=$durationMs requestId=$rid",
-                e
-              )
-            clearMdc()
+              MDC.put(requestIdKey, rid)
+              try
+                log.error(
+                  s"access failure method=${req.method.value} path=$path durationMs=$durationMs requestId=$rid",
+                  e
+                )
+              finally clearMdc()
             Future.failed(e)
       }
