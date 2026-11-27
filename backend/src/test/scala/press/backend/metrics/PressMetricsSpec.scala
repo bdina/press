@@ -30,8 +30,8 @@ final class PressMetricsSpec extends AnyFunSuite, Matchers:
     m.recordGReaderLogin(success = true)
     m.recordGReaderLogin(success = false)
     m.recordRefreshTickOverlapSkipped()
-    m.recordRefreshTickCompleted(dueCount = 4, durationMs = 120L)
-    m.recordFeedRefresh(FeedRefreshOutcome.Updated, durationMs = 45L, bytes = 2048L, entriesUpserted = 3)
+    m.recordRefreshTickCompleted(dueCount = 4, durationMs = 120L, hadActivity = true)
+    m.recordFeedRefresh(FeedRefreshOutcome.Updated, durationMs = 45L, bytes = 2048L, entriesInserted = 2, entriesUpdated = 1)
     m.recordFeedRefresh(FeedRefreshOutcome.NotModified, durationMs = 10L)
     m.recordFeedRefresh(FeedRefreshOutcome.UnchangedHash, durationMs = 20L, bytes = 1024L)
     m.recordFeedRefresh(FeedRefreshOutcome.FetchFailed, durationMs = 30L)
@@ -43,6 +43,8 @@ final class PressMetricsSpec extends AnyFunSuite, Matchers:
     m.cacheEntryContent.recordMiss()
     m.cacheEntryContent.recordEviction()
     m.cacheEntryContent.recordTtlExpired()
+    m.cacheUnreadStats.recordHit()
+    m.cacheUnreadStats.recordMiss()
 
     val snap = m.registry.stats(reset = true)
     snap("http.inflight").intValue() shouldBe 0
@@ -69,6 +71,8 @@ final class PressMetricsSpec extends AnyFunSuite, Matchers:
     snap("refresh.feeds.fetch_failed").longValue() shouldBe 1L
     snap("refresh.feeds.parse_failed").longValue() shouldBe 1L
     snap("refresh.feeds.db_failed").longValue() shouldBe 1L
+    snap("refresh.entries.inserted").longValue() shouldBe 2L
+    snap("refresh.entries.updated").longValue() shouldBe 1L
     snap("refresh.entries.upserted").longValue() shouldBe 3L
     snap("refresh.feed.bytes.min").longValue() shouldBe 1024L
     snap("refresh.feed.bytes.max").longValue() shouldBe 2048L
@@ -78,6 +82,8 @@ final class PressMetricsSpec extends AnyFunSuite, Matchers:
     snap("cache.entry_content.misses").longValue() shouldBe 1L
     snap("cache.entry_content.evictions").longValue() shouldBe 1L
     snap("cache.entry_content.ttl_expired").longValue() shouldBe 1L
+    snap("cache.unread_stats.hits").longValue() shouldBe 1L
+    snap("cache.unread_stats.misses").longValue() shouldBe 1L
     snap("http.latency.ms.0.5").doubleValue() shouldBe 25.0
 
     val afterReset = m.registry.stats(reset = false)
@@ -99,14 +105,22 @@ final class PressMetricsSpec extends AnyFunSuite, Matchers:
     val lines = new CopyOnWriteArrayList[String]()
     val reporter = m.startReporter(flushOnClose = false, onLine = l => { val _ = lines.add(l) }).get
     try
-      // Healthchecks & zero-due ticks must NOT wake idle reporter
+      // Healthchecks, zero-due ticks, and unchanged 304/hash refreshes must NOT wake idle reporter
       m.recordHttpRequestStart()
       m.recordHttpRequestComplete(status = 200, durationMs = 2L, isGreader = false, isHealthcheck = true, isSse = false)
-      m.recordRefreshTickCompleted(dueCount = 0, durationMs = 1L)
+      m.recordRefreshTickCompleted(dueCount = 0, durationMs = 1L, hadActivity = false)
+      m.recordFeedRefresh(FeedRefreshOutcome.NotModified, durationMs = 8L)
+      m.recordFeedRefresh(FeedRefreshOutcome.UnchangedHash, durationMs = 14L, bytes = 512L)
+      m.recordFeedRefresh(FeedRefreshOutcome.Updated, durationMs = 20L, bytes = 1024L, entriesInserted = 0, entriesUpdated = 0)
+      m.recordRefreshTickCompleted(dueCount = 3, durationMs = 42L, hadActivity = false)
       val _ = reporter.reportOnce()
       lines.size() shouldBe 0
-      m.registry.stats(reset = false)("http.healthcheck.requests").longValue() shouldBe 1L
-      m.registry.stats(reset = false)("http.requests.total").longValue() shouldBe 0L
+      val idleStats = m.registry.stats(reset = false)
+      idleStats("http.healthcheck.requests").longValue() shouldBe 1L
+      idleStats("http.requests.total").longValue() shouldBe 0L
+      idleStats("refresh.ticks.total").longValue() shouldBe 1L
+      idleStats("refresh.feeds.not_modified").longValue() shouldBe 1L
+      idleStats("refresh.feeds.unchanged_hash").longValue() shouldBe 1L
 
       // Real request activity triggers a single logfmt summary, then goes idle again
       m.recordHttpRequestStart()
@@ -118,6 +132,18 @@ final class PressMetricsSpec extends AnyFunSuite, Matchers:
 
       val _ = reporter.reportOnce()
       lines.size() shouldBe 1
+
+      // Actual entry insert wakes reporter once
+      m.recordFeedRefresh(FeedRefreshOutcome.Updated, durationMs = 25L, bytes = 1024L, entriesInserted = 1)
+      val _ = reporter.reportOnce()
+      lines.size() shouldBe 2
+      lines.get(1) should include("refresh.entries.inserted=1")
+
+      // Fetch failure wakes reporter once
+      m.recordFeedRefresh(FeedRefreshOutcome.FetchFailed, durationMs = 30L)
+      val _ = reporter.reportOnce()
+      lines.size() shouldBe 3
+      lines.get(2) should include("refresh.feeds.fetch_failed=1")
     finally reporter.close()
 
   test("formats admin JSON and Logfmt payloads while preserving top-level users and feeds"):

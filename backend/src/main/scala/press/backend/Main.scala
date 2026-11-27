@@ -88,8 +88,9 @@ object Main:
     given ExecutionContextExecutor = system.dispatcher
     given Materializer = Materializer(system)
     val blockingEc = system.dispatchers.lookup("pekko.actor.press-blocking-dispatcher")
+    val refreshEc = system.dispatchers.lookup("pekko.actor.press-refresh-dispatcher")
     val route = PressRoutes.build(ds, cfg, blockingEc, metrics)
-    val refreshJob = FeedRefreshScheduler.start(ds, cfg, blockingEc)
+    val refreshJob = FeedRefreshScheduler.start(ds, cfg, refreshEc)
     val binding =
       Await.result(Http().newServerAt(cfg.httpHost, cfg.httpPort).bind(route), 60.seconds)
     val port = binding.localAddress.getPort

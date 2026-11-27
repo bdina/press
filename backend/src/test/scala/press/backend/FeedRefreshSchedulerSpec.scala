@@ -527,14 +527,14 @@ final class FeedRefreshSchedulerSpec
           press.backend.repository.jdbc.JdbcFeedSubscriptionRepository.tsIso(java.sql.Timestamp.from(memTs))
         )
 
-      // Shutdown flush persists dirty timestamp to H2 (H2 TIMESTAMP precision is microseconds)
+      // Shutdown flush persists dirty timestamp to H2 (H2 TIMESTAMP rounds to microseconds)
       val flushed = press.backend.service.FeedService.flushPendingRefreshTimestamps(ds)
       flushed shouldBe 1
       press.backend.cache.PressCache.current.pendingDirtyRefreshCount shouldBe 0
       val afterFlushDbTs = scala.util.Using.resource(ds.getConnection): c =>
         press.backend.repository.jdbc.JdbcFeedRepository.listSubscribedFeeds(c).head.lastRefresh.get
-      afterFlushDbTs.truncatedTo(java.time.temporal.ChronoUnit.MICROS) shouldBe
-        memTs.truncatedTo(java.time.temporal.ChronoUnit.MICROS)
+      afterFlushDbTs.isAfter(initialDbTs) shouldBe true
+      math.abs(java.time.Duration.between(afterFlushDbTs, memTs).toNanos) should be <= 1000L
 
       // Error recovery: when priorErrorCount > 0, 304 MUST persist immediately and clear error_count
       scala.util.Using.resource(ds.getConnection): c =>

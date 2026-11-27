@@ -88,6 +88,8 @@ final class PressMetrics(val config: MetricsConfig = MetricsConfig.default):
   val refreshFeedsFetchFailed: Counter = Counter("refresh.feeds.fetch_failed")
   val refreshFeedsParseFailed: Counter = Counter("refresh.feeds.parse_failed")
   val refreshFeedsDbFailed: Counter = Counter("refresh.feeds.db_failed")
+  val refreshEntriesInserted: Counter = Counter("refresh.entries.inserted")
+  val refreshEntriesUpdated: Counter = Counter("refresh.entries.updated")
   val refreshEntriesUpserted: Counter = Counter("refresh.entries.upserted")
 
   // Fixed lifetime SSE realtime counters
@@ -151,6 +153,8 @@ final class PressMetrics(val config: MetricsConfig = MetricsConfig.default):
     refreshFeedsFetchFailed,
     refreshFeedsParseFailed,
     refreshFeedsDbFailed,
+    refreshEntriesInserted,
+    refreshEntriesUpdated,
     refreshEntriesUpserted,
     sseEventsPublished,
     sseEventsDropped
@@ -253,18 +257,24 @@ final class PressMetrics(val config: MetricsConfig = MetricsConfig.default):
       inc(refreshTicksOverlapSkipped)
       markActivity()
 
-  def recordRefreshTickCompleted(dueCount: Int, durationMs: Long): Unit =
+  def recordRefreshTickCompleted(
+    dueCount: Int,
+    durationMs: Long,
+    hadActivity: Boolean = true
+  ): Unit =
     if config.enabled && dueCount > 0 then
       inc(refreshTicksTotal)
       recordAgg(refreshTicksDue, dueCount.toLong)
       if durationMs >= 0L then recordHist(refreshTickDurationMs, durationMs)
-      markActivity()
+      if hadActivity then markActivity()
 
   def recordFeedRefresh(
     outcome: FeedRefreshOutcome,
     durationMs: Long,
     bytes: Long = -1L,
-    entriesUpserted: Int = 0
+    entriesUpserted: Int = 0,
+    entriesInserted: Int = 0,
+    entriesUpdated: Int = 0
   ): Unit =
     if config.enabled then
       outcome match
@@ -284,9 +294,18 @@ final class PressMetrics(val config: MetricsConfig = MetricsConfig.default):
         case FeedRefreshOutcome.DbFailed =>
           inc(refreshFeedsDbFailed)
       if bytes >= 0L then recordAgg(refreshFeedBytes, bytes)
-      if entriesUpserted > 0 then incBy(refreshEntriesUpserted, entriesUpserted.toLong)
+      val actualChanged =
+        if entriesInserted > 0 || entriesUpdated > 0 then entriesInserted + entriesUpdated
+        else entriesUpserted
+      if entriesInserted > 0 then incBy(refreshEntriesInserted, entriesInserted.toLong)
+      if entriesUpdated > 0 then incBy(refreshEntriesUpdated, entriesUpdated.toLong)
+      if actualChanged > 0 then incBy(refreshEntriesUpserted, actualChanged.toLong)
       if durationMs >= 0L then recordHist(refreshFeedDurationMs, durationMs)
-      markActivity()
+      val isFailure = outcome match
+        case FeedRefreshOutcome.FetchFailed | FeedRefreshOutcome.ParseFailed | FeedRefreshOutcome.DbFailed => true
+        case _ => false
+      if isFailure || (outcome == FeedRefreshOutcome.Updated && actualChanged > 0) then
+        markActivity()
 
   def recordSseEvent(delivered: Boolean): Unit =
     if config.enabled then
