@@ -109,10 +109,11 @@ required on the runner beyond Docker.
 ## Docker
 
 `Dockerfile.native` (74.8 MB static `musl` on `FROM scratch`) and `Dockerfile.jvm` (295 MB Temurin 25 Alpine with
-build-time AppCDS `app-cds.jsa` and `--healthcheck`) mirror `tablo2hdhomerun` (`98307f4`). All three Dockerfiles use a
-2-step `resolveDependencies` prefetch layer before `COPY .` and disable ephemeral Gradle build-cache / VFS watching
-(`--no-build-cache -Dorg.gradle.vfs.watch=false`) so source-only rebuilds skip dependency downloads and redundant disk
-writes (`2ceea6f`). Root `Dockerfile` also retains an opt-in `press-native-glibc` target (`-Ppress.native.staticMusl=false`) on `debian:bookworm-slim`.
+build-time AppCDS `app-cds.jsa` and `--healthcheck`) mirror `tablo2hdhomerun` (`98307f4`). All three Dockerfiles stage local `~/.m2` dependencies (such as `com.scalarometer:scalarometer_3`) via `.m2-local/`
+(synced by `./docker-build-image.sh`; `bbb345c`) and use a 2-step `resolveDependencies` prefetch layer before `COPY .`
+and disable ephemeral Gradle build-cache / VFS watching (`--no-build-cache -Dorg.gradle.vfs.watch=false`) so source-only
+rebuilds skip dependency downloads and redundant disk writes (`2ceea6f`). Root `Dockerfile` also retains an opt-in
+`press-native-glibc` target (`-Ppress.native.staticMusl=false`) on `debian:bookworm-slim`.
 
 ## CommaFeed note
 

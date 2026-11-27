@@ -550,12 +550,24 @@ paths:
   /rest/admin/metrics:
     get:
       operationId: adminMetrics
+      parameters:
+        - name: format
+          in: query
+          schema:
+            type: string
+            enum: [json, logfmt]
+        - name: reset
+          in: query
+          schema: { type: boolean }
       responses:
         '200':
-          description: Metrics snapshot
+          description: Metrics snapshot (JSON with users, feeds, and Scalarometer metrics object, or text/plain logfmt)
           content:
             application/json:
               schema: { type: object, additionalProperties: true }
+            text/plain:
+              schema: { type: string }
+        '400': { description: Invalid format query parameter }
   /rest/category/get:
     get:
       operationId: getCategoryTree

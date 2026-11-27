@@ -245,8 +245,14 @@ To prevent write amplification on flash/SSD media and keep container I/O low:
 
 ## Observability
 
-- Structured logging (SLF4J) with optional `X-Request-Id`.
-- `/rest/admin/metrics` may return a simple JSON snapshot for MVP.
+- Structured logging (SLF4J + Logback) with optional `X-Request-Id`.
+- **Scalarometer telemetry (`press.backend.metrics.PressMetrics`; `bbb345c`, `c496c22`, `8ea415f`):**
+  - Embeds zero-dependency `com.scalarometer:scalarometer_3` (Scala 3 LTS, GraalVM Native Image safe with zero reflection config) tracking:
+    - **Fixed lifetime counters:** HTTP requests (`total`, `2xx`–`5xx`, `errors`, `healthcheck`, `greader`), authentication (`basic`, `api_key`, `failure`, `greader` auth & ClientLogin), feed refresh ticks & per-feed outcomes (`ok`, `not_modified`, `unchanged_hash`, `updated`, `fetch_failed`, `parse_failed`, `db_failed`, `entries.upserted`), SSE events (`published`, `dropped`), and all 7 in-memory LRU caches (`hits`, `misses`, `evictions`, `ttl_expired`).
+    - **Resettable interval distributions:** bounded-snapshot `Histogram`s (`http.latency.ms`, `refresh.tick.duration.ms`, `refresh.feed.duration.ms`, default 128 snapshots) and O(1) `AggregateCounter`s (`refresh.ticks.due`, `refresh.feed.bytes`). Healthcheck probes (`/rest/server/get`) and long-lived SSE streams (`/rest/ui/events`) are excluded from `http.latency.ms`.
+    - **Live fixed gauges:** `http.inflight`, all 7 LRU cache `.size` gauges, `sse.subscribers.active`, `sse.tokens.active`, HikariCP pool gauges (`db.pool.{active,idle,total,waiting}`), and runtime memory/uptime gauges.
+  - **Idle-gated periodic logging:** `PeriodicReporter` emits single-line `[press:metrics]` summaries (`logfmt` or `json`) every `5m` by default via dedicated `press.backend.metrics` Logback logger routed to `STDOUT` only (`additivity="false"`, preventing extra writes to `press.log`), and skips reporting entirely when no user/API/refresh activity occurred since the last emission (ignoring `/rest/server/get` healthchecks and zero-due refresh ticks). Flushes and closes cleanly in Pekko `CoordinatedShutdown`.
+  - **Admin HTTP endpoint (`GET /rest/admin/metrics`):** Admin-only with `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`; returns backward-compatible JSON (`{"users":...,"feeds":...,"metrics":{...}}`) or optional `?format=logfmt` and `?reset=true`. Optional JMX exposure (`press.metrics.jmx-enabled`) in JVM mode.
 
 ## Related documents
 

@@ -35,9 +35,11 @@ One-shot commands without an interactive TTY:
 
 Docker runs store `GRADLE_USER_HOME` and `org.gradle.projectcachedir` in Docker named volumes (`press-gradle-cache` and
 `press-gradle-project-cache`; set `PRESS_LOCAL_GRADLE_CACHE=1` to fall back to repo-local `.gradle-docker/` and
-`.gradle-project-docker/`), mount `/tmp` on a RAM-backed `tmpfs` (`TMPFS_SIZE=2g`) to minimize disk writes, and mount
-the host's global gitignore (`core.excludesfile` / `~/.config/git/ignore`) read-only into `/root/.config/git/ignore` so
-`com.palantir.git-version` resolves clean commit versions without `.dirty` (`1d5107e`, `aa9b543`).
+`.gradle-project-docker/`), mount `/tmp` on a RAM-backed `tmpfs` (`TMPFS_SIZE=2g`) to minimize disk writes, mount host
+`${M2_DIR:-${HOME}/.m2}` read-only at `/root/.m2` for locally published dependencies (`com.scalarometer:scalarometer_3`;
+`bbb345c`), and mount the host's global gitignore (`core.excludesfile` / `~/.config/git/ignore`) read-only into
+`/root/.config/git/ignore` so `com.palantir.git-version` resolves clean commit versions without `.dirty` (`1d5107e`,
+`aa9b543`).
 
 For fast iterative local builds without the container/JVM cold-start tax, start or opt into the persistent dev container
 (`aa9b543`):
@@ -158,12 +160,24 @@ unbind HTTP, stop scheduled refreshes, and close HikariCP/H2 cleanly. For local 
 use `./scripts/press-run native` (same defaults as `PRESS_DATA_DIR`/`press` under `./data`).
 
 **Direct `docker build` targets:** `press-jvm`, `press-native` (static `musl` on `scratch`), and `press-native-glibc`
-(see [`Dockerfile`](Dockerfile)). Or standalone:
+(see [`Dockerfile`](Dockerfile)). Because `com.scalarometer:scalarometer_3` is consumed from local `~/.m2`, use
+[`docker-build-image.sh`](docker-build-image.sh) (`bbb345c`) to diff-sync `~/.m2/repository/com/scalarometer` into
+gitignored `.m2-local/` (preserving Docker layer caches) before building:
 
 ```bash
-docker build -f Dockerfile.jvm -t press:jvm .
-docker build -f Dockerfile.native -t press:latest .
+./docker-build-image.sh jvm --tag press:jvm
+./docker-build-image.sh native --tag press:latest
+# Or sync once before docker compose / plain docker build:
+./docker-build-image.sh --sync-only && docker compose --profile native build
 ```
+
+**Telemetry (`scalarometer`):** Press embeds `com.scalarometer:scalarometer_3` (`c496c22`, `8ea415f`) for HTTP/auth,
+LRU cache, feed refresh, SSE, HikariCP pool, and runtime metrics. Query `GET /rest/admin/metrics` (admin-only;
+supports `?format=json|logfmt` and `?reset=true`). Periodic idle-gated `[press:metrics]` summaries log to `STDOUT`
+only (`press.backend.metrics` logger, avoiding extra writes to `press.log`) every `5m` by default when real user or
+refresh activity occurred (healthchecks and zero-due refresh ticks do not trigger logs). Configure via
+`PRESS_METRICS_ENABLED`, `PRESS_METRICS_LOG_INTERVAL` (`0s` disables), `PRESS_METRICS_LOG_FORMAT`,
+`PRESS_METRICS_LOG_RESET`, `PRESS_METRICS_LOG_LEVEL`, and `PRESS_METRICS_JMX_ENABLED`.
 
 **Bind-mounting a host directory for data:** the app user in the image is UID `10001`. The host directory must be
 writable by that user (for example `sudo chown -R 10001:10001 ./my-data` before `-v ./my-data:/app/data`), or use the

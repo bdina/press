@@ -72,7 +72,7 @@ Password reset endpoints are **optional** for MVP; include in OpenAPI only when 
 | GET | `/rest/admin/user/get/{id}` | admin | |
 | GET | `/rest/admin/user/getAll` | admin | |
 | POST | `/rest/admin/user/delete` | admin | Cannot delete self. |
-| GET | `/rest/admin/metrics` | admin | Implementation-defined JSON. |
+| GET | `/rest/admin/metrics` | admin | Backward-compatible JSON (`users`, `feeds`, plus Scalarometer `metrics` map); optional `?format=json\|logfmt` and `?reset=true` (`Cache-Control: no-store`). |
 
 ### Category (`/rest/category`)
 
