@@ -25,10 +25,29 @@ object JdbcFeedEntryRepository:
       contentMime: Option[String]
   )
 
-  def upsertFeedItems(c: Connection, feedId: Long, items: Seq[FeedItemUpsert]): Unit =
-    items.foreach(upsertOneFeedItem(c, feedId, _))
+  final case class UpsertSummary(
+      inserted: Int,
+      updated: Int,
+      unchanged: Int
+  ):
+    def changed: Int = inserted + updated
+    def total: Int = inserted + updated + unchanged
 
-  private def upsertOneFeedItem(c: Connection, feedId: Long, it: FeedItemUpsert): Unit =
+  private enum UpsertAction:
+    case Inserted, Updated, Unchanged
+
+  def upsertFeedItems(c: Connection, feedId: Long, items: Seq[FeedItemUpsert]): UpsertSummary =
+    var inserted = 0
+    var updated = 0
+    var unchanged = 0
+    items.foreach: it =>
+      upsertOneFeedItem(c, feedId, it) match
+        case UpsertAction.Inserted => inserted += 1
+        case UpsertAction.Updated => updated += 1
+        case UpsertAction.Unchanged => unchanged += 1
+    UpsertSummary(inserted = inserted, updated = updated, unchanged = unchanged)
+
+  private def upsertOneFeedItem(c: Connection, feedId: Long, it: FeedItemUpsert): UpsertAction =
     val cache = press.backend.cache.PressCache.current
     val existingId =
       cache.entryGuid.get((feedId, it.guid)).orElse:
@@ -104,6 +123,8 @@ object JdbcFeedEntryRepository:
             entryId,
             press.backend.cache.EntryContentPayload(it.title, it.content, it.contentMime)
           )
+          UpsertAction.Updated
+        else UpsertAction.Unchanged
       case None =>
         val entryId = Using.resource(
           c.prepareStatement(
@@ -140,6 +161,7 @@ object JdbcFeedEntryRepository:
           entryId,
           press.backend.cache.EntryContentPayload(it.title, it.content, it.contentMime)
         )
+        UpsertAction.Inserted
 
   def markEntryByStatusId(c: Connection, userId: Long, statusId: Long, read: Boolean): Boolean =
     Using.resource(
@@ -246,62 +268,110 @@ object JdbcFeedEntryRepository:
       tag: Option[String],
       includeContent: Boolean
   ): (List[Entry], Boolean) =
+    val safeLimit = fetchLimit.max(0)
+    val safeOffset = offset.max(0)
+    val scopeSubIds: Option[List[Long]] = scope match
+      case EntryScope.Category(ids) => Some(ids)
+      case _ => None
+    if safeLimit == 0 || scopeSubIds.contains(Nil) then return (Nil, false)
+
     val ignoredRead =
       scope == EntryScope.Starred || keywords.exists(_.trim.nonEmpty) || tag.exists(_.trim.nonEmpty)
     val ord = if order.equalsIgnoreCase("ASC") then "ASC" else "DESC"
     val kw = keywords.map(_.trim).filter(_.nonEmpty)
     val kwPat = kw.map(k => s"%${k.replace("%", "\\%").replace("_", "\\_")}%")
     val excl = excludedSubscriptionIds.filter(_.nonEmpty)
+    val hasSubFilter = JdbcFeedSubscriptionRepository.hasAnyFilter(c, userId, scopeSubIds)
+    val useDeferredContentJoin = !hasSubFilter && kwPat.isEmpty
     val contentSel = if includeContent then "fec.content" else "CAST(NULL AS CLOB)"
     val sql = StringBuilder()
-    sql.append(
-      s"""SELECT fe.id, fes.id, fe.guid, fec.title, fe.url,
-        |CASE WHEN fes.id IS NULL THEN FALSE ELSE fes.is_read END,
-        |CASE WHEN fes.id IS NULL THEN FALSE ELSE fes.starred END,
-        |fe.author, fe.published, fe.inserted_at, $contentSel, fs.title, f.rss_url, fs.id
-        |FROM feed_entry fe
-        |JOIN feed_subscription fs ON fs.feed_id = fe.feed_id
-        |JOIN feed f ON f.id = fs.feed_id
-        |LEFT JOIN feed_entry_content fec ON fec.entry_id = fe.id
-        |LEFT JOIN feed_entry_status fes
-        | ON fes.entry_id = fe.id AND fes.user_id = fs.user_id AND fes.subscription_id = fs.id
-        |WHERE fs.user_id = ? """.stripMargin
-    )
-    scope match
-      case EntryScope.All =>
-        ()
-      case EntryScope.Starred =>
-        sql.append(" AND fes.id IS NOT NULL AND fes.starred = TRUE ")
-      case EntryScope.Category(ids) =>
-        if ids.isEmpty then sql.append(" AND 1=0 ")
-        else sql.append(s" AND fs.id IN (${ids.mkString(",")}) ")
-    readType match
-      case "UNREAD" if !ignoredRead =>
-        sql.append(" AND (fes.id IS NULL OR fes.is_read = FALSE) ")
-      case "READ" if !ignoredRead =>
-        sql.append(" AND fes.id IS NOT NULL AND fes.is_read = TRUE ")
-      case _ =>
-        ()
-    sql.append(subscriptionFilterPredicate)
-    newerThan.foreach: _ =>
-      sql.append(" AND COALESCE(fe.published, fe.inserted_at) > ? ")
-    kwPat.foreach: _ =>
-      sql.append(" AND (fec.title LIKE ? ESCAPE '\\' OR fec.content LIKE ? ESCAPE '\\') ")
-    tag.foreach: _ =>
-      sql.append(
-        """ AND EXISTS (SELECT 1 FROM feed_entry_tag ft
-          |WHERE ft.user_id = ? AND ft.entry_id = fe.id AND ft.tag = ?) """.stripMargin
+
+    def appendWhereFilters(sb: StringBuilder): Unit =
+      scope match
+        case EntryScope.All =>
+          ()
+        case EntryScope.Starred =>
+          val _ = sb.append(" AND fes.id IS NOT NULL AND fes.starred = TRUE ")
+        case EntryScope.Category(ids) =>
+          val placeholders = List.fill(ids.size)("?").mkString(",")
+          val _ = sb.append(s" AND fs.id IN ($placeholders) ")
+      readType match
+        case "UNREAD" if !ignoredRead =>
+          val _ = sb.append(" AND (fes.id IS NULL OR fes.is_read = FALSE) ")
+        case "READ" if !ignoredRead =>
+          val _ = sb.append(" AND fes.id IS NOT NULL AND fes.is_read = TRUE ")
+        case _ =>
+          ()
+      if hasSubFilter then
+        val _ = sb.append(subscriptionFilterPredicate)
+      newerThan.foreach: _ =>
+        val _ = sb.append(" AND COALESCE(fe.published, fe.inserted_at) > ? ")
+      kwPat.foreach: _ =>
+        val _ = sb.append(" AND (fec.title LIKE ? ESCAPE '\\' OR fec.content LIKE ? ESCAPE '\\') ")
+      tag.foreach: _ =>
+        val _ = sb.append(
+          """ AND EXISTS (SELECT 1 FROM feed_entry_tag ft
+            |WHERE ft.user_id = ? AND ft.entry_id = fe.id AND ft.tag = ?) """.stripMargin
+        )
+      excl.foreach: xs =>
+        val placeholders = List.fill(xs.size)("?").mkString(",")
+        val _ = sb.append(s" AND fs.id NOT IN ($placeholders) ")
+
+    if useDeferredContentJoin then
+      val _ = sql.append(
+        s"""SELECT p.entry_id, p.status_id, p.guid, fec.title, p.url,
+          |p.is_read, p.starred, p.author, p.published, p.inserted_at,
+          |$contentSel, p.sub_title, p.rss_url, p.sub_id
+          |FROM (
+          |SELECT fe.id AS entry_id, fes.id AS status_id, fe.guid, fe.url,
+          |CASE WHEN fes.id IS NULL THEN FALSE ELSE fes.is_read END AS is_read,
+          |CASE WHEN fes.id IS NULL THEN FALSE ELSE fes.starred END AS starred,
+          |fe.author, fe.published, fe.inserted_at,
+          |COALESCE(fe.published, fe.inserted_at) AS sort_ts,
+          |fs.title AS sub_title, f.rss_url, fs.id AS sub_id
+          |FROM feed_entry fe
+          |JOIN feed_subscription fs ON fs.feed_id = fe.feed_id
+          |JOIN feed f ON f.id = fs.feed_id
+          |LEFT JOIN feed_entry_status fes
+          | ON fes.entry_id = fe.id AND fes.user_id = fs.user_id AND fes.subscription_id = fs.id
+          |WHERE fs.user_id = ? """.stripMargin
       )
-    excl.foreach: xs =>
-      sql.append(s" AND fs.id NOT IN (${xs.mkString(",")}) ")
-    val safeLimit = fetchLimit.max(0)
-    val safeOffset = offset.max(0)
-    sql.append(s" ORDER BY COALESCE(fe.published, fe.inserted_at) $ord, fe.id $ord ")
-    sql.append(s" LIMIT $safeLimit OFFSET $safeOffset ")
+      appendWhereFilters(sql)
+      val _ = sql.append(s" ORDER BY COALESCE(fe.published, fe.inserted_at) $ord, fe.id $ord ")
+      val _ = sql.append(" LIMIT ? OFFSET ? ")
+      val _ = sql.append(
+        s""") p
+          |LEFT JOIN feed_entry_content fec ON fec.entry_id = p.entry_id
+          |ORDER BY p.sort_ts $ord, p.entry_id $ord """.stripMargin
+      )
+    else
+      val _ = sql.append(
+        s"""SELECT fe.id, fes.id, fe.guid, fec.title, fe.url,
+          |CASE WHEN fes.id IS NULL THEN FALSE ELSE fes.is_read END,
+          |CASE WHEN fes.id IS NULL THEN FALSE ELSE fes.starred END,
+          |fe.author, fe.published, fe.inserted_at, $contentSel, fs.title, f.rss_url, fs.id
+          |FROM feed_entry fe
+          |JOIN feed_subscription fs ON fs.feed_id = fe.feed_id
+          |JOIN feed f ON f.id = fs.feed_id
+          |LEFT JOIN feed_entry_content fec ON fec.entry_id = fe.id
+          |LEFT JOIN feed_entry_status fes
+          | ON fes.entry_id = fe.id AND fes.user_id = fs.user_id AND fes.subscription_id = fs.id
+          |WHERE fs.user_id = ? """.stripMargin
+      )
+      appendWhereFilters(sql)
+      val _ = sql.append(s" ORDER BY COALESCE(fe.published, fe.inserted_at) $ord, fe.id $ord ")
+      val _ = sql.append(" LIMIT ? OFFSET ? ")
+
     Using.resource(c.prepareStatement(sql.toString)): st =>
       var i = 1
       st.setLong(i, userId)
       i += 1
+      scope match
+        case EntryScope.Category(ids) =>
+          ids.foreach: id =>
+            st.setLong(i, id)
+            i += 1
+        case _ => ()
       newerThan.foreach: millis =>
         st.setTimestamp(i, Timestamp.from(Instant.ofEpochMilli(millis)))
         i += 1
@@ -315,6 +385,13 @@ object JdbcFeedEntryRepository:
         i += 1
         st.setString(i, t)
         i += 1
+      excl.foreach: xs =>
+        xs.foreach: id =>
+          st.setLong(i, id)
+          i += 1
+      st.setInt(i, safeLimit)
+      i += 1
+      st.setInt(i, safeOffset)
       Using.resource(st.executeQuery()): rs =>
         val b = List.newBuilder[Entry]
         while rs.next() do
@@ -442,45 +519,51 @@ object JdbcFeedEntryRepository:
       case Some(xs) if xs.nonEmpty => subIds.filter(id => !xs.contains(id))
       case _ => subIds
     if filtered.isEmpty then return ()
-    val inList = filtered.mkString(",")
+    val placeholders = List.fill(filtered.size)("?").mkString(",")
     val kw = keywords.map(_.trim).filter(_.nonEmpty)
     val kwPat = kw.map(k => s"%${k.replace("%", "\\%").replace("_", "\\_")}%")
+    val hasSubFilter = JdbcFeedSubscriptionRepository.hasAnyFilter(c, userId, Some(filtered))
+    val needsContentJoin = hasSubFilter || kwPat.nonEmpty
+    val contentJoinSql =
+      if needsContentJoin then "LEFT JOIN feed_entry_content fec ON fec.entry_id = fe.id\n"
+      else ""
     val timeConds = StringBuilder()
     olderThan.foreach: _ =>
-      timeConds.append(" AND COALESCE(fe.published, fe.inserted_at) < ? ")
+      val _ = timeConds.append(" AND COALESCE(fe.published, fe.inserted_at) < ? ")
     insertedBefore.foreach: _ =>
-      timeConds.append(" AND fe.inserted_at < ? ")
+      val _ = timeConds.append(" AND fe.inserted_at < ? ")
     kwPat.foreach: _ =>
-      timeConds.append(" AND (fec.title LIKE ? ESCAPE '\\' OR fec.content LIKE ? ESCAPE '\\') ")
+      val _ = timeConds.append(" AND (fec.title LIKE ? ESCAPE '\\' OR fec.content LIKE ? ESCAPE '\\') ")
 
     def runInsert(): Unit =
       val ins = StringBuilder()
-      ins.append(
-        """INSERT INTO feed_entry_status (user_id, subscription_id, entry_id, is_read, starred)
+      val _ = ins.append(
+        s"""INSERT INTO feed_entry_status (user_id, subscription_id, entry_id, is_read, starred)
           |SELECT fs.user_id, fs.id, fe.id, ?, FALSE
           |FROM feed_subscription fs
           |JOIN feed_entry fe ON fe.feed_id = fs.feed_id
-          |LEFT JOIN feed_entry_content fec ON fec.entry_id = fe.id
-          |LEFT JOIN feed_entry_status fes
+          |${contentJoinSql}LEFT JOIN feed_entry_status fes
           | ON fes.user_id = fs.user_id AND fes.subscription_id = fs.id AND fes.entry_id = fe.id
           |WHERE fs.user_id = ?
-          |AND fs.id IN (""".stripMargin
+          |AND fs.id IN ($placeholders) AND fes.id IS NULL """.stripMargin
       )
-      ins.append(inList)
-      ins.append(") AND fes.id IS NULL ")
       scope match
         case EntryScope.Starred =>
-          ins.append(" AND 1=0 ")
+          val _ = ins.append(" AND 1=0 ")
         case _ =>
           ()
-      ins.append(subscriptionFilterPredicate)
-      ins.append(timeConds.toString)
+      if hasSubFilter then
+        val _ = ins.append(subscriptionFilterPredicate)
+      val _ = ins.append(timeConds.toString)
       Using.resource(c.prepareStatement(ins.toString)): st =>
         var i = 1
         st.setBoolean(i, read)
         i += 1
         st.setLong(i, userId)
         i += 1
+        filtered.foreach: sid =>
+          st.setLong(i, sid)
+          i += 1
         olderThan.foreach: millis =>
           st.setTimestamp(i, Timestamp.from(Instant.ofEpochMilli(millis)))
           i += 1
@@ -496,38 +579,40 @@ object JdbcFeedEntryRepository:
 
     def runUpdate(): Unit =
       val upd = StringBuilder()
-      upd.append(
-        """UPDATE feed_entry_status SET is_read = ?
+      val _ = upd.append(
+        s"""UPDATE feed_entry_status SET is_read = ?
           |WHERE user_id = ?
-          |AND subscription_id IN (""".stripMargin
+          |AND subscription_id IN ($placeholders) """.stripMargin
       )
-      upd.append(inList)
-      upd.append(") ")
       scope match
         case EntryScope.Starred =>
-          upd.append(" AND starred = TRUE ")
+          val _ = upd.append(" AND starred = TRUE ")
         case _ =>
           ()
-      upd.append(
-        """AND entry_id IN (
+      val _ = upd.append(
+        s"""AND entry_id IN (
           |SELECT fe.id FROM feed_entry fe
           |JOIN feed_subscription fs ON fs.feed_id = fe.feed_id
-          |LEFT JOIN feed_entry_content fec ON fec.entry_id = fe.id
-          |WHERE fs.user_id = ? AND fs.id IN (""".stripMargin
+          |${contentJoinSql}WHERE fs.user_id = ? AND fs.id IN ($placeholders) """.stripMargin
       )
-      upd.append(inList)
-      upd.append(") ")
-      upd.append(subscriptionFilterPredicate)
-      upd.append(timeConds.toString)
-      upd.append(")")
+      if hasSubFilter then
+        val _ = upd.append(subscriptionFilterPredicate)
+      val _ = upd.append(timeConds.toString)
+      val _ = upd.append(")")
       Using.resource(c.prepareStatement(upd.toString)): st =>
         var i = 1
         st.setBoolean(i, read)
         i += 1
         st.setLong(i, userId)
         i += 1
+        filtered.foreach: sid =>
+          st.setLong(i, sid)
+          i += 1
         st.setLong(i, userId)
         i += 1
+        filtered.foreach: sid =>
+          st.setLong(i, sid)
+          i += 1
         olderThan.foreach: millis =>
           st.setTimestamp(i, Timestamp.from(Instant.ofEpochMilli(millis)))
           i += 1
@@ -726,38 +811,53 @@ object JdbcFeedEntryRepository:
       offset: Int,
       fetchLimit: Int
   ): List[GreaderItemCandidate] =
+    val lim = fetchLimit.max(0)
+    val off = offset.max(0)
+    if lim == 0 || restrictSubscriptionIds.contains(Nil) then return Nil
+    val hasSubFilter = JdbcFeedSubscriptionRepository.hasAnyFilter(c, userId, restrictSubscriptionIds)
+    val contentJoin =
+      if hasSubFilter then "LEFT JOIN feed_entry_content fec ON fec.entry_id = fe.id\n"
+      else ""
     val sql = StringBuilder()
-    sql.append(
-      """SELECT fe.id, fs.id, fes.id
+    val _ = sql.append(
+      s"""SELECT fe.id, fs.id, fes.id
         |FROM feed_entry fe
         |JOIN feed_subscription fs ON fs.feed_id = fe.feed_id AND fs.user_id = ?
-        |LEFT JOIN feed_entry_content fec ON fec.entry_id = fe.id
-        |LEFT JOIN feed_entry_status fes
+        |${contentJoin}LEFT JOIN feed_entry_status fes
         | ON fes.entry_id = fe.id AND fes.user_id = fs.user_id AND fes.subscription_id = fs.id
         |WHERE fs.user_id = ? """.stripMargin
     )
     restrictSubscriptionIds match
-      case Some(ids) if ids.isEmpty => sql.append(" AND 1=0 ")
-      case Some(ids) => sql.append(s" AND fs.id IN (${ids.mkString(",")}) ")
+      case Some(ids) =>
+        val placeholders = List.fill(ids.size)("?").mkString(",")
+        val _ = sql.append(s" AND fs.id IN ($placeholders) ")
       case None => ()
-    if onlyStarred then sql.append(" AND fes.id IS NOT NULL AND fes.starred = TRUE ")
-    if excludeRead then sql.append(" AND (fes.id IS NULL OR fes.is_read = FALSE) ")
+    if onlyStarred then
+      val _ = sql.append(" AND fes.id IS NOT NULL AND fes.starred = TRUE ")
+    if excludeRead then
+      val _ = sql.append(" AND (fes.id IS NULL OR fes.is_read = FALSE) ")
     newerThanMs.foreach: _ =>
-      sql.append(" AND COALESCE(fe.published, fe.inserted_at) > ? ")
-    sql.append(subscriptionFilterPredicate)
-    sql.append(" ORDER BY COALESCE(fe.published, fe.inserted_at) DESC, fe.id DESC ")
-    val lim = fetchLimit.max(0)
-    val off = offset.max(0)
-    sql.append(s" LIMIT $lim OFFSET $off ")
+      val _ = sql.append(" AND COALESCE(fe.published, fe.inserted_at) > ? ")
+    if hasSubFilter then
+      val _ = sql.append(subscriptionFilterPredicate)
+    val _ = sql.append(" ORDER BY COALESCE(fe.published, fe.inserted_at) DESC, fe.id DESC ")
+    val _ = sql.append(" LIMIT ? OFFSET ? ")
     Using.resource(c.prepareStatement(sql.toString)): st =>
       var i = 1
       st.setLong(i, userId)
       i += 1
       st.setLong(i, userId)
       i += 1
+      restrictSubscriptionIds.foreach: ids =>
+        ids.foreach: id =>
+          st.setLong(i, id)
+          i += 1
       newerThanMs.foreach: ms =>
         st.setTimestamp(i, Timestamp.from(Instant.ofEpochMilli(ms)))
         i += 1
+      st.setInt(i, lim)
+      i += 1
+      st.setInt(i, off)
       Using.resource(st.executeQuery()): rs =>
         val b = List.newBuilder[GreaderItemCandidate]
         while rs.next() do

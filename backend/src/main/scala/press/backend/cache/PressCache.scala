@@ -49,6 +49,17 @@ final class PressCache(val config: CacheConfig, val metrics: PressMetrics = Pres
       metrics = metrics.cacheCategoryTree
     )
 
+  val unreadStats: LruCache[Long, Map[Long, (Int, Option[Long])]] =
+    new LruCache[Long, Map[Long, (Int, Option[Long])]](
+      if config.enabled then config.unreadStatsMax else 0,
+      ttl = Option.when(config.unreadStatsTtl.toMillis > 0L)(config.unreadStatsTtl),
+      metrics = metrics.cacheUnreadStats
+    )
+
+  private val unreadStatsLock = new Object
+  private var unreadStatsGlobalVersion: Long = 0L
+  private val unreadStatsVersions = new java.util.HashMap[Long, Long]()
+
   val userAuthBasic: LruCache[(String, String), AuthUser] =
     new LruCache[(String, String), AuthUser](
       if config.enabled then config.authCacheMax else 0,
@@ -62,9 +73,38 @@ final class PressCache(val config: CacheConfig, val metrics: PressMetrics = Pres
       metrics = metrics.cacheAuthApiKey
     )
 
+  def unreadStatsOrCompute(
+    userId: Long
+  )(compute: => Map[Long, (Int, Option[Long])]): Map[Long, (Int, Option[Long])] =
+    unreadStats.get(userId) match
+      case Some(cached) => cached
+      case None =>
+        val (globalBefore, userBefore) = unreadStatsLock.synchronized:
+          (unreadStatsGlobalVersion, unreadStatsVersions.getOrDefault(userId, 0L))
+        val computed = compute
+        unreadStatsLock.synchronized:
+          if unreadStatsGlobalVersion == globalBefore &&
+            unreadStatsVersions.getOrDefault(userId, 0L) == userBefore
+          then unreadStats.put(userId, computed)
+        computed
+
+  def invalidateUnreadStats(userId: Long): Unit =
+    unreadStatsLock.synchronized:
+      val next = unreadStatsVersions.getOrDefault(userId, 0L) + 1L
+      val _ = unreadStatsVersions.put(userId, next)
+      unreadStats.invalidate(userId)
+
+  def invalidateUnreadStatsForUsers(userIds: Iterable[Long]): Unit =
+    unreadStatsLock.synchronized:
+      userIds.foreach: uid =>
+        val next = unreadStatsVersions.getOrDefault(uid, 0L) + 1L
+        val _ = unreadStatsVersions.put(uid, next)
+        unreadStats.invalidate(uid)
+
   def invalidateUser(userId: Long): Unit =
     userSettings.invalidate(userId)
     categoryTree.invalidate(userId)
+    invalidateUnreadStats(userId)
     invalidateUserAuth(userId)
 
   def invalidateUserAuth(userId: Long): Unit =
@@ -83,6 +123,10 @@ final class PressCache(val config: CacheConfig, val metrics: PressMetrics = Pres
     feedHttpState.invalidateAll()
     userSettings.invalidateAll()
     categoryTree.invalidateAll()
+    unreadStatsLock.synchronized:
+      unreadStatsGlobalVersion += 1L
+      unreadStatsVersions.clear()
+      unreadStats.invalidateAll()
     userAuthBasic.invalidateAll()
     userAuthApiKey.invalidateAll()
 

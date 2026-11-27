@@ -213,20 +213,77 @@ object JdbcFeedSubscriptionRepository:
           )
         b.result()
 
+  def hasAnyFilter(
+      c: Connection,
+      userId: Long,
+      subscriptionIds: Option[List[Long]] = None
+  ): Boolean =
+    subscriptionIds match
+      case Some(Nil) => false
+      case Some(ids) =>
+        val placeholders = List.fill(ids.size)("?").mkString(",")
+        Using.resource(
+          c.prepareStatement(
+            s"""SELECT 1 FROM feed_subscription
+              |WHERE user_id = ? AND id IN ($placeholders) AND TRIM(COALESCE(filter, '')) <> ''
+              |LIMIT 1""".stripMargin
+          )
+        ): st =>
+          st.setLong(1, userId)
+          var i = 2
+          ids.foreach: id =>
+            st.setLong(i, id)
+            i += 1
+          Using.resource(st.executeQuery()): rs =>
+            rs.next()
+      case None =>
+        Using.resource(
+          c.prepareStatement(
+            """SELECT 1 FROM feed_subscription
+              |WHERE user_id = ? AND TRIM(COALESCE(filter, '')) <> ''
+              |LIMIT 1""".stripMargin
+          )
+        ): st =>
+          st.setLong(1, userId)
+          Using.resource(st.executeQuery()): rs =>
+            rs.next()
+
+  def listUserIdsByFeed(c: Connection, feedId: Long): List[Long] =
+    Using.resource(
+      c.prepareStatement("SELECT DISTINCT user_id FROM feed_subscription WHERE feed_id = ?")
+    ): st =>
+      st.setLong(1, feedId)
+      Using.resource(st.executeQuery()): rs =>
+        val b = List.newBuilder[Long]
+        while rs.next() do b += rs.getLong(1)
+        b.result()
+
   def unreadStatsBySubscription(c: Connection, userId: Long): Map[Long, (Int, Option[Long])] =
     val sql =
-      s"""SELECT fs.id,
-        |CAST(SUM(CASE WHEN (fes.id IS NULL OR fes.is_read = FALSE) AND $subscriptionTextFilterPredicate
-        |THEN 1 ELSE 0 END) AS INT) AS unread,
-        |MAX(CASE WHEN (fes.id IS NULL OR fes.is_read = FALSE) AND $subscriptionTextFilterPredicate
-        |THEN COALESCE(fe.published, fe.inserted_at) END) AS newest
-        |FROM feed_subscription fs
-        |JOIN feed_entry fe ON fe.feed_id = fs.feed_id
-        |LEFT JOIN feed_entry_content fec ON fec.entry_id = fe.id
-        |LEFT JOIN feed_entry_status fes
-        |  ON fes.entry_id = fe.id AND fes.user_id = fs.user_id AND fes.subscription_id = fs.id
-        |WHERE fs.user_id = ?
-        |GROUP BY fs.id""".stripMargin
+      if !hasAnyFilter(c, userId) then
+        """SELECT fs.id,
+          |CAST(COUNT(*) AS INT) AS unread,
+          |MAX(COALESCE(fe.published, fe.inserted_at)) AS newest
+          |FROM feed_subscription fs
+          |JOIN feed_entry fe ON fe.feed_id = fs.feed_id
+          |LEFT JOIN feed_entry_status fes
+          |  ON fes.entry_id = fe.id AND fes.user_id = fs.user_id AND fes.subscription_id = fs.id
+          |WHERE fs.user_id = ?
+          |  AND (fes.id IS NULL OR fes.is_read = FALSE)
+          |GROUP BY fs.id""".stripMargin
+      else
+        s"""SELECT fs.id,
+          |CAST(COUNT(*) AS INT) AS unread,
+          |MAX(COALESCE(fe.published, fe.inserted_at)) AS newest
+          |FROM feed_subscription fs
+          |JOIN feed_entry fe ON fe.feed_id = fs.feed_id
+          |LEFT JOIN feed_entry_status fes
+          |  ON fes.entry_id = fe.id AND fes.user_id = fs.user_id AND fes.subscription_id = fs.id
+          |LEFT JOIN feed_entry_content fec ON fec.entry_id = fe.id
+          |WHERE fs.user_id = ?
+          |  AND (fes.id IS NULL OR fes.is_read = FALSE)
+          |  AND $subscriptionTextFilterPredicate
+          |GROUP BY fs.id""".stripMargin
     Using.resource(c.prepareStatement(sql)): st =>
       st.setLong(1, userId)
       Using.resource(st.executeQuery()): rs =>

@@ -154,6 +154,19 @@ object JdbcFeedCategoryRepository:
       st.setLong(3, userId)
       st.executeUpdate() > 0
 
+  def subtreeIdsInMemory(cats: List[CategoryRow], rootCategoryId: Long): Set[Long] =
+    if !cats.exists(_.id == rootCategoryId) then Set.empty
+    else
+      val childrenByParent = cats.groupBy(_.parentId)
+      val visited = scala.collection.mutable.HashSet[Long](rootCategoryId)
+      val queue = scala.collection.mutable.ArrayDeque[Long](rootCategoryId)
+      while queue.nonEmpty do
+        val cur = queue.removeHead()
+        childrenByParent.get(Some(cur)).foreach: kids =>
+          kids.foreach: k =>
+            if visited.add(k.id) then queue.append(k.id)
+      visited.toSet
+
   def categorySubtreeIds(c: Connection, userId: Long, rootCategoryId: Long): List[Long] =
     Using.resource(
       c.prepareStatement(

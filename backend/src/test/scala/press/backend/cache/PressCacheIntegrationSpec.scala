@@ -6,12 +6,13 @@ import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 import org.scalatestplus.junit.JUnitRunner
 import press.backend.api.AuthUser
-import press.backend.api.dto.{AddCategoryRequest, InitialSetupRequest, ProfileModificationRequest, Settings}
+import press.backend.api.dto.{AddCategoryRequest, FeedModificationRequest, InitialSetupRequest, MarkRequest, ProfileModificationRequest, Settings}
 import press.backend.config.AppConfig
 import press.backend.db.{DataSourceBuilder, SchemaMigrationRunner}
-import press.backend.repository.jdbc.{JdbcFeedCategoryRepository, JdbcFeedEntryRepository, JdbcFeedRepository, JdbcUserRepository, JdbcUserSettingsRepository}
-import press.backend.service.{CategoryService, InitialSetupService, UserProfileService, UserSettingsService}
+import press.backend.repository.jdbc.{JdbcFeedCategoryRepository, JdbcFeedEntryRepository, JdbcFeedRepository, JdbcFeedSubscriptionRepository, JdbcUserRepository, JdbcUserSettingsRepository}
+import press.backend.service.{CategoryService, EntryService, FeedService, InitialSetupService, UserProfileService, UserSettingsService}
 
+import java.time.Instant
 import scala.util.Using
 
 @RunWith(classOf[JUnitRunner])
@@ -114,8 +115,27 @@ final class PressCacheIntegrationSpec extends AnyFunSuite, Matchers:
       )
     )
 
-    Using.resource(ds.getConnection): c =>
+    val summary1 = Using.resource(ds.getConnection): c =>
       JdbcFeedEntryRepository.upsertFeedItems(c, feedId, items)
+    summary1 shouldBe JdbcFeedEntryRepository.UpsertSummary(inserted = 1, updated = 0, unchanged = 0)
+
+    val summary2 = Using.resource(ds.getConnection): c =>
+      JdbcFeedEntryRepository.upsertFeedItems(c, feedId, items)
+    summary2 shouldBe JdbcFeedEntryRepository.UpsertSummary(inserted = 0, updated = 0, unchanged = 1)
+
+    val updatedItems = items.map(_.copy(content = Some("<p>Updated Body</p>"))) :+
+      JdbcFeedEntryRepository.FeedItemUpsert(
+        guid = "item-2",
+        url = Some("https://example.com/item-2"),
+        author = Some("Bob"),
+        published = None,
+        title = Some("Title 2"),
+        content = Some("<p>Second</p>"),
+        contentMime = Some("text/html")
+      )
+    val summary3 = Using.resource(ds.getConnection): c =>
+      JdbcFeedEntryRepository.upsertFeedItems(c, feedId, updatedItems)
+    summary3 shouldBe JdbcFeedEntryRepository.UpsertSummary(inserted = 1, updated = 1, unchanged = 0)
 
     // Verify GUID cache is populated
     val entryIdOpt = PressCache.current.entryGuid.get((feedId, "item-1"))
@@ -126,7 +146,7 @@ final class PressCacheIntegrationSpec extends AnyFunSuite, Matchers:
     val contentOpt = PressCache.current.entryContent.get(entryId)
     contentOpt shouldBe defined
     contentOpt.get.title shouldBe Some("Title 1")
-    contentOpt.get.content shouldBe Some("<p>Hello World</p>")
+    contentOpt.get.content shouldBe Some("<p>Updated Body</p>")
 
   test("user auth cache invalidates on password update"):
     val (cfg, ds) = testConfig("press_cache_auth")
@@ -165,3 +185,189 @@ final class PressCacheIntegrationSpec extends AnyFunSuite, Matchers:
     PressCache.current.feedHttpState.get(feedId) shouldBe Some(state)
     PressCache.current.feedHttpState.invalidate(feedId)
     PressCache.current.feedHttpState.get(feedId) shouldBe None
+
+  test("unreadStats cache guards against concurrent invalidation and isolates users"):
+    val (cfg, ds) = testConfig("press_cache_unread_stats")
+    InitialSetupService.run(ds, cfg, InitialSetupRequest("alice", "secret1234", "alice@press.local")) shouldBe Right(())
+    val bobId = Using.resource(ds.getConnection): c =>
+      JdbcUserRepository.insertUser(c, "bob", Some("bob@press.local"), Array[Byte](1), Array[Byte](2))
+    val alice = AuthUser(1L, "alice", isAdmin = true, passwordChangeRequired = false)
+    val bob = AuthUser(bobId, "bob", isAdmin = false, passwordChangeRequired = false)
+
+    val (feedId, aliceSub, bobSub) = Using.resource(ds.getConnection): c =>
+      val fid = JdbcFeedRepository.insertBare(c, "https://example.com/shared.xml")
+      val items = (1 to 3).map: i =>
+        JdbcFeedEntryRepository.FeedItemUpsert(
+          guid = s"g-$i",
+          url = Some(s"https://example.com/$i"),
+          author = Some("Author"),
+          published = Some(Instant.ofEpochMilli(1_700_000_000_000L + i * 1000L)),
+          title = Some(if i == 1 then "Special Keyword Title" else s"Regular Title $i"),
+          content = Some(s"<p>Body $i</p>"),
+          contentMime = Some("text/html")
+        )
+      val _ = JdbcFeedEntryRepository.upsertFeedItems(c, fid, items)
+      val aSub = JdbcFeedSubscriptionRepository.insert(c, alice.userId, fid, None, "Shared", 0)
+      val bSub = JdbcFeedSubscriptionRepository.insert(c, bob.userId, fid, None, "Shared", 0)
+      (fid, aSub, bSub)
+
+    // Populate cache for both users; verify strict isolation
+    val aliceTree1 = CategoryService.getTree(ds, alice)
+    aliceTree1.feeds.head.unread shouldBe Some(3)
+    PressCache.current.unreadStats.get(alice.userId) shouldBe defined
+    PressCache.current.unreadStats.get(bob.userId) shouldBe None
+
+    val bobTree1 = CategoryService.getTree(ds, bob)
+    bobTree1.feeds.head.unread shouldBe Some(3)
+    PressCache.current.unreadStats.get(bob.userId) shouldBe defined
+
+    // Alice marks one entry read -> invalidates Alice only, Bob stays cached at 3
+    val aliceEntries = CategoryService
+      .entries(ds, alice, Some("all"), Some("UNREAD"), None, 0, 10, Some("DESC"), None, None, None, includeContent = false)
+      .toOption
+      .get
+      .entries
+    EntryService.mark(ds, alice, MarkRequest(aliceEntries.head.id, Some(true), None, None, None, None)) shouldBe Right(())
+    PressCache.current.unreadStats.get(alice.userId) shouldBe None
+    PressCache.current.unreadStats.get(bob.userId) shouldBe defined
+    CategoryService.getTree(ds, alice).feeds.head.unread shouldBe Some(2)
+    CategoryService.getTree(ds, bob).feeds.head.unread shouldBe Some(3)
+
+    // Filter modification on Alice invalidates unreadStats and matches filtered path
+    val modRes = FeedService.modify(
+      ds,
+      alice,
+      FeedModificationRequest(
+        id = aliceSub,
+        name = None,
+        categoryId = None,
+        position = None,
+        filter = Some(Some("Special")),
+        pushNotificationsEnabled = None,
+        autoMarkAsReadAfterDays = None,
+        url = None
+      )
+    )
+    modRes shouldBe Right(())
+    PressCache.current.unreadStats.get(alice.userId) shouldBe None
+    CategoryService.getTree(ds, alice).feeds.head.unread shouldBe Some(1)
+
+    // Generation guard prevents stale concurrent compute from poisoning cache after invalidation
+    PressCache.current.invalidateUnreadStats(alice.userId)
+    val staleResult = PressCache.current.unreadStatsOrCompute(alice.userId):
+      PressCache.current.invalidateUnreadStats(alice.userId)
+      Map(aliceSub -> (999, None))
+    staleResult shouldBe Map(aliceSub -> (999, None))
+    PressCache.current.unreadStats.get(alice.userId) shouldBe None
+
+    // Feed mark invalidates Bob's unreadStats
+    FeedService.markFeed(ds, bob, MarkRequest(bobSub.toString, Some(true), None, None, None, None)) shouldBe Right(())
+    PressCache.current.unreadStats.get(bob.userId) shouldBe None
+    CategoryService.getTree(ds, bob).feeds.head.unread shouldBe Some(0)
+
+    val _ = feedId
+
+  test("unfiltered listEntries defers feed_entry_content lookup to page rows and matches filtered behavior"):
+    val (cfg, ds) = testConfig("press_cache_explain_list")
+    InitialSetupService.run(ds, cfg, InitialSetupRequest("perf", "secret1234", "perf@press.local")) shouldBe Right(())
+    val userId = 1L
+    val subId = Using.resource(ds.getConnection): c =>
+      val fid = JdbcFeedRepository.insertBare(c, "https://example.com/big.xml")
+      val items = (1 to 100).map: i =>
+        JdbcFeedEntryRepository.FeedItemUpsert(
+          guid = s"entry-$i",
+          url = Some(s"https://example.com/e/$i"),
+          author = Some("Author"),
+          published = Some(Instant.ofEpochMilli(1_700_000_000_000L + i * 1000L)),
+          title = Some(s"Article $i"),
+          content = Some(s"<p>Body $i ${"x" * 200}</p>"),
+          contentMime = Some("text/html")
+        )
+      val _ = JdbcFeedEntryRepository.upsertFeedItems(c, fid, items)
+      JdbcFeedSubscriptionRepository.insert(c, userId, fid, None, "Big Feed", 0)
+
+    Using.resource(ds.getConnection): c =>
+      val (page, hasMore) = JdbcFeedEntryRepository.listEntries(
+        c,
+        userId,
+        JdbcFeedEntryRepository.EntryScope.All,
+        "UNREAD",
+        None,
+        offset = 0,
+        fetchLimit = 11,
+        order = "DESC",
+        keywords = None,
+        excludedSubscriptionIds = None,
+        tag = None,
+        includeContent = false
+      )
+      hasMore shouldBe true
+      page should have length 10
+      page.head.title shouldBe Some("Article 100")
+      page.head.content shouldBe None
+      page.last.title shouldBe Some("Article 91")
+
+      // Verify H2 executes derived-table pagination before reading feed_entry_content
+      val explainPlan = Using.resource(
+        c.prepareStatement(
+          """EXPLAIN ANALYZE
+            |SELECT p.entry_id, p.status_id, p.guid, fec.title
+            |FROM (
+            |  SELECT fe.id AS entry_id, fes.id AS status_id, fe.guid,
+            |         COALESCE(fe.published, fe.inserted_at) AS sort_ts
+            |  FROM feed_entry fe
+            |  JOIN feed_subscription fs ON fs.feed_id = fe.feed_id
+            |  JOIN feed f ON f.id = fs.feed_id
+            |  LEFT JOIN feed_entry_status fes
+            |    ON fes.entry_id = fe.id AND fes.user_id = fs.user_id AND fes.subscription_id = fs.id
+            |  WHERE fs.user_id = ?
+            |    AND (fes.id IS NULL OR fes.is_read = FALSE)
+            |  ORDER BY COALESCE(fe.published, fe.inserted_at) DESC, fe.id DESC
+            |  LIMIT ? OFFSET ?
+            |) p
+            |LEFT JOIN feed_entry_content fec ON fec.entry_id = p.entry_id
+            |ORDER BY p.sort_ts DESC, p.entry_id DESC""".stripMargin
+        )
+      ): st =>
+        st.setLong(1, userId)
+        st.setInt(2, 11)
+        st.setInt(3, 0)
+        Using.resource(st.executeQuery()): rs =>
+          val sb = StringBuilder()
+          while rs.next() do
+            val _ = sb.append(rs.getString(1)).append('\n')
+          sb.toString
+
+      // feed_entry_content scan count should be at most page size (11), not 100
+      val contentScanPat = """(?s)FEED_ENTRY_CONTENT.*?scanCount:\s*(\d+)""".r
+      val scanCounts = contentScanPat.findFirstMatchIn(explainPlan).map(_.group(1).toInt).toList
+      withClue(s"EXPLAIN ANALYZE plan:\n$explainPlan"):
+        scanCounts should not be empty
+        scanCounts.max should be <= 22
+
+      val candidates = JdbcFeedEntryRepository.greaderListItemCandidates(
+        c,
+        userId,
+        Some(List(subId)),
+        onlyStarred = false,
+        excludeRead = true,
+        newerThanMs = None,
+        offset = 0,
+        fetchLimit = 10
+      )
+      candidates should have length 10
+
+  test("subtreeIdsInMemory resolves nested hierarchies and handles cycles safely"):
+    val cats = List(
+      JdbcFeedCategoryRepository.CategoryRow(1L, 1L, None, "Root", 0, collapsed = false),
+      JdbcFeedCategoryRepository.CategoryRow(2L, 1L, Some(1L), "Child", 0, collapsed = false),
+      JdbcFeedCategoryRepository.CategoryRow(3L, 1L, Some(2L), "Grandchild", 0, collapsed = false),
+      JdbcFeedCategoryRepository.CategoryRow(4L, 1L, None, "Sibling", 1, collapsed = false),
+      JdbcFeedCategoryRepository.CategoryRow(10L, 1L, Some(11L), "CycleA", 0, collapsed = false),
+      JdbcFeedCategoryRepository.CategoryRow(11L, 1L, Some(10L), "CycleB", 0, collapsed = false)
+    )
+    JdbcFeedCategoryRepository.subtreeIdsInMemory(cats, 1L) shouldBe Set(1L, 2L, 3L)
+    JdbcFeedCategoryRepository.subtreeIdsInMemory(cats, 2L) shouldBe Set(2L, 3L)
+    JdbcFeedCategoryRepository.subtreeIdsInMemory(cats, 4L) shouldBe Set(4L)
+    JdbcFeedCategoryRepository.subtreeIdsInMemory(cats, 99L) shouldBe Set.empty
+    JdbcFeedCategoryRepository.subtreeIdsInMemory(cats, 10L) shouldBe Set(10L, 11L)

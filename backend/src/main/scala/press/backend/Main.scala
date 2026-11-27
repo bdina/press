@@ -70,7 +70,8 @@ object Main:
         userSettingsSize = () => PressCache.current.userSettings.size,
         categoryTreeSize = () => PressCache.current.categoryTree.size,
         authBasicSize = () => PressCache.current.userAuthBasic.size,
-        authApiKeySize = () => PressCache.current.userAuthApiKey.size
+        authApiKeySize = () => PressCache.current.userAuthApiKey.size,
+        unreadStatsSize = () => PressCache.current.unreadStats.size
       ),
       metrics.registerSseGauges(
         activeSubscribers = () => UiUpdateNotifier.activeSubscriberCount,

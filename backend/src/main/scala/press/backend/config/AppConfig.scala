@@ -52,7 +52,9 @@ final class CacheConfig(
   val userSettingsMax: Int,
   val categoryTreeMax: Int,
   val authCacheMax: Int,
-  val authCacheTtl: FiniteDuration
+  val authCacheTtl: FiniteDuration,
+  val unreadStatsMax: Int = 1000,
+  val unreadStatsTtl: FiniteDuration = FiniteDuration(60000L, TimeUnit.MILLISECONDS)
 )
 
 object CacheConfig:
@@ -70,18 +72,23 @@ object CacheConfig:
       userSettingsMax = 0,
       categoryTreeMax = 0,
       authCacheMax = 0,
-      authCacheTtl = FiniteDuration(0, TimeUnit.MILLISECONDS)
+      authCacheTtl = FiniteDuration(0, TimeUnit.MILLISECONDS),
+      unreadStatsMax = 0,
+      unreadStatsTtl = FiniteDuration(0, TimeUnit.MILLISECONDS)
     )
 
   def fromSubConfig(c: Config): CacheConfig =
+    val catMax = if c.hasPath("category-tree-max") then c.getInt("category-tree-max") else 1000
     new CacheConfig(
       enabled = if c.hasPath("enabled") then c.getBoolean("enabled") else true,
       entryContentMax = if c.hasPath("entry-content-max") then c.getInt("entry-content-max") else 5000,
       entryGuidMax = if c.hasPath("entry-guid-max") then c.getInt("entry-guid-max") else 20000,
       userSettingsMax = if c.hasPath("user-settings-max") then c.getInt("user-settings-max") else 1000,
-      categoryTreeMax = if c.hasPath("category-tree-max") then c.getInt("category-tree-max") else 1000,
+      categoryTreeMax = catMax,
       authCacheMax = if c.hasPath("auth-cache-max") then c.getInt("auth-cache-max") else 1000,
-      authCacheTtl = finiteMs(c, "auth-cache-ttl", 300000L)
+      authCacheTtl = finiteMs(c, "auth-cache-ttl", 300000L),
+      unreadStatsMax = if c.hasPath("unread-stats-max") then c.getInt("unread-stats-max") else catMax,
+      unreadStatsTtl = finiteMs(c, "unread-stats-ttl", 60000L)
     )
 
 final class MetricsConfig(

@@ -108,6 +108,7 @@ final class CategoryRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest
         st.setLong(3, entryId)
         st.executeUpdate()
       (c.commit(): Unit)
+    press.backend.cache.PressCache.current.invalidateUnreadStats(userId)
 
   private def insertFeedSubscriptionInCategory(ds: javax.sql.DataSource, userId: Long, categoryId: Long): Unit =
     Using.resource(ds.getConnection): c =>

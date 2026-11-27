@@ -103,16 +103,21 @@ object FeedService:
                       Left(ApiError("already subscribed", Some("BAD_REQUEST")))
                     else
                       JdbcFeedRepository.updateAfterSuccessfulFetch(c, feedId, ft, fl, fetchedAt)
-                      JdbcFeedEntryRepository.upsertFeedItems(c, feedId, items)
+                      val upsertSummary = JdbcFeedEntryRepository.upsertFeedItems(c, feedId, items)
                       val pos = JdbcFeedSubscriptionRepository.nextPosition(c, auth.userId, catOpt)
                       val subId =
                         JdbcFeedSubscriptionRepository.insert(c, auth.userId, feedId, catOpt, title, pos)
+                      val affectedUsers =
+                        if upsertSummary.changed > 0 then
+                          (JdbcFeedSubscriptionRepository.listUserIdsByFeed(c, feedId) :+ auth.userId).distinct
+                        else List(auth.userId)
                       c.commit()
                       press.backend.cache.PressCache.current.feedHttpState.put(
                         feedId,
                         press.backend.cache.FeedHttpState(etagOpt, lmOpt, Some(bodyHash))
                       )
                       press.backend.cache.PressCache.current.invalidateCategoryTree(auth.userId)
+                      press.backend.cache.PressCache.current.invalidateUnreadStatsForUsers(affectedUsers)
                       UiUpdateNotifier.publishTreeAndEntries(auth.userId, "feed.subscribe")
                       Right(subId)
                 catch
@@ -125,6 +130,7 @@ object FeedService:
       val feedIdOpt = JdbcFeedSubscriptionRepository.findByIdForUser(c, auth.userId, subscriptionId).map(_.feedId)
       if JdbcFeedSubscriptionRepository.delete(c, auth.userId, subscriptionId) then
         press.backend.cache.PressCache.current.invalidateCategoryTree(auth.userId)
+        press.backend.cache.PressCache.current.invalidateUnreadStats(auth.userId)
         feedIdOpt.foreach(fid => press.backend.cache.PressCache.current.feedHttpState.invalidate(fid))
         UiUpdateNotifier.publishTreeAndEntries(auth.userId, "feed.unsubscribe")
         Right(())
@@ -135,7 +141,11 @@ object FeedService:
       JdbcFeedSubscriptionRepository.findByIdForUser(c, auth.userId, subscriptionId) match
         case None => Left(ApiError("subscription not found", Some("NOT_FOUND")))
         case Some(row) =>
-          val unread = JdbcFeedSubscriptionRepository.unreadCountBySubscription(c, auth.userId)
+          val unread = press.backend.cache.PressCache.current
+            .unreadStatsOrCompute(auth.userId)(
+              JdbcFeedSubscriptionRepository.unreadStatsBySubscription(c, auth.userId)
+            )
+            .map { case (k, v) => k -> v._1 }
           Right(rowToSubscription(row, unread.getOrElse(subscriptionId, 0)))
 
   def entries(
@@ -279,8 +289,13 @@ object FeedService:
                 c.setAutoCommit(false)
                 try
                   JdbcFeedRepository.updateAfterSuccessfulFetch(c, feedId, ft, fl, fetchedAt)
-                  JdbcFeedEntryRepository.upsertFeedItems(c, feedId, items)
+                  val summary = JdbcFeedEntryRepository.upsertFeedItems(c, feedId, items)
+                  val affectedUsers =
+                    if summary.changed > 0 then JdbcFeedSubscriptionRepository.listUserIdsByFeed(c, feedId)
+                    else Nil
                   c.commit()
+                  if affectedUsers.nonEmpty then
+                    cache.invalidateUnreadStatsForUsers(affectedUsers)
                   metrics.recordFeedRefresh(
                     FeedRefreshOutcome.Updated,
                     started.elapsed,
@@ -359,6 +374,7 @@ object FeedService:
               req.keywords,
               req.excludedSubscriptions.filter(_.nonEmpty)
             )
+            press.backend.cache.PressCache.current.invalidateUnreadStats(auth.userId)
             UiUpdateNotifier.publishTreeAndEntries(auth.userId, "feed.mark")
             Right(())
 
@@ -420,7 +436,7 @@ object FeedService:
                         Left(ApiError("subscription not found", Some("NOT_FOUND")))
                       else
                         val sn = subNow.get
-                        val urlStep: Either[ApiError, Option[(Long, Option[String], Option[String], String)]] = urlOp match
+                        val urlStep: Either[ApiError, Option[(Long, Option[String], Option[String], String, List[Long])]] = urlOp match
                           case None => Right(None)
                           case Some((newUrl, (ft, fl, items), fetchedAt, etagOpt, lmOpt, bodyHash)) =>
                             val feedId =
@@ -435,7 +451,7 @@ object FeedService:
                             then Left(ApiError("already subscribed", Some("BAD_REQUEST")))
                             else
                               JdbcFeedRepository.updateAfterSuccessfulFetch(c, feedId, ft, fl, fetchedAt)
-                              JdbcFeedEntryRepository.upsertFeedItems(c, feedId, items)
+                              val summary = JdbcFeedEntryRepository.upsertFeedItems(c, feedId, items)
                               if feedId != sn.feedId then
                                 JdbcFeedEntryRepository.deleteStatusesForSubscription(c, body.id)
                                 if !JdbcFeedSubscriptionRepository.updateFeedId(
@@ -445,8 +461,16 @@ object FeedService:
                                     feedId
                                   )
                                 then Left(ApiError("subscription not found", Some("NOT_FOUND")))
-                                else Right(Some((feedId, etagOpt, lmOpt, bodyHash)))
-                              else Right(Some((feedId, etagOpt, lmOpt, bodyHash)))
+                                else
+                                  val affected =
+                                    if summary.changed > 0 then JdbcFeedSubscriptionRepository.listUserIdsByFeed(c, feedId)
+                                    else Nil
+                                  Right(Some((feedId, etagOpt, lmOpt, bodyHash, affected)))
+                              else
+                                val affected =
+                                  if summary.changed > 0 then JdbcFeedSubscriptionRepository.listUserIdsByFeed(c, feedId)
+                                  else Nil
+                                Right(Some((feedId, etagOpt, lmOpt, bodyHash, affected)))
                         urlStep match
                           case Left(e) =>
                             c.rollback()
@@ -459,12 +483,15 @@ object FeedService:
                                 Left(e)
                               case Right(()) =>
                                 c.commit()
-                                cachedInfoOpt.foreach: (fid, etagOpt, lmOpt, bHash) =>
+                                cachedInfoOpt.foreach: (fid, etagOpt, lmOpt, bHash, affectedUsers) =>
                                   press.backend.cache.PressCache.current.feedHttpState.put(
                                     fid,
                                     press.backend.cache.FeedHttpState(etagOpt, lmOpt, Some(bHash))
                                   )
+                                  if affectedUsers.nonEmpty then
+                                    press.backend.cache.PressCache.current.invalidateUnreadStatsForUsers(affectedUsers)
                                 press.backend.cache.PressCache.current.invalidateCategoryTree(auth.userId)
+                                press.backend.cache.PressCache.current.invalidateUnreadStats(auth.userId)
                                 if urlOp.isDefined then
                                   UiUpdateNotifier.publishTreeAndEntries(auth.userId, "feed.modify")
                                 else UiUpdateNotifier.publishTree(auth.userId, "feed.modify")

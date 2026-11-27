@@ -100,6 +100,7 @@ final class PressMetrics(val config: MetricsConfig = MetricsConfig.default):
   val cacheFeedHttpState: CacheCounters = registerCacheCounters("feed_http_state")
   val cacheUserSettings: CacheCounters = registerCacheCounters("user_settings")
   val cacheCategoryTree: CacheCounters = registerCacheCounters("category_tree")
+  val cacheUnreadStats: CacheCounters = registerCacheCounters("unread_stats")
   val cacheAuthBasic: CacheCounters = registerCacheCounters("auth_basic")
   val cacheAuthApiKey: CacheCounters = registerCacheCounters("auth_api_key")
 
@@ -300,7 +301,8 @@ final class PressMetrics(val config: MetricsConfig = MetricsConfig.default):
     userSettingsSize: () => Int,
     categoryTreeSize: () => Int,
     authBasicSize: () => Int,
-    authApiKeySize: () => Int
+    authApiKeySize: () => Int,
+    unreadStatsSize: () => Int = () => 0
   ): MetricScope =
     registry.scoped(
       Gauge.int("cache.entry_content.size")(entryContentSize()),
@@ -308,6 +310,7 @@ final class PressMetrics(val config: MetricsConfig = MetricsConfig.default):
       Gauge.int("cache.feed_http_state.size")(feedHttpStateSize()),
       Gauge.int("cache.user_settings.size")(userSettingsSize()),
       Gauge.int("cache.category_tree.size")(categoryTreeSize()),
+      Gauge.int("cache.unread_stats.size")(unreadStatsSize()),
       Gauge.int("cache.auth_basic.size")(authBasicSize()),
       Gauge.int("cache.auth_api_key.size")(authApiKeySize())
     )

@@ -128,6 +128,7 @@ object EntryService:
           (entStr.toLongOption, subStr.toLongOption) match
             case (Some(entryId), Some(subId)) =>
               if JdbcFeedEntryRepository.markEntryByEntryAndSubscription(c, auth.userId, subId, entryId, read) then
+                press.backend.cache.PressCache.current.invalidateUnreadStats(auth.userId)
                 UiUpdateNotifier.publishTreeAndEntries(auth.userId, "entry.mark")
                 Right(())
               else Left(ApiError("entry not found", Some("NOT_FOUND")))
@@ -137,6 +138,7 @@ object EntryService:
             case None => Left(ApiError("invalid entry id", Some("BAD_REQUEST")))
             case Some(statusId) =>
               if JdbcFeedEntryRepository.markEntryByStatusId(c, auth.userId, statusId, read) then
+                press.backend.cache.PressCache.current.invalidateUnreadStats(auth.userId)
                 UiUpdateNotifier.publishTreeAndEntries(auth.userId, "entry.mark")
                 Right(())
               else Left(ApiError("entry not found", Some("NOT_FOUND")))

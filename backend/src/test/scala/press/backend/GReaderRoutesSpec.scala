@@ -320,6 +320,7 @@ final class GReaderRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
         st.setLong(2, unreadStatusId)
         st.executeUpdate()
       c.commit()
+    press.backend.cache.PressCache.current.invalidateUnreadStats(1L)
     Get("/api/greader.php/reader/api/0/unread-count?output=json") ~> addHeader(authH) ~> route ~> check:
       status shouldBe StatusCodes.OK
       responseAs[String].parseJson.asJsObject.fields("max").asInstanceOf[JsNumber].value.toInt shouldBe 0

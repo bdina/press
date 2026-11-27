@@ -30,17 +30,25 @@ object CategoryService:
           .filter(_.nonEmpty)
           .getOrElse("Press")
 
+  private def cachedCategories(c: Connection, userId: Long): List[CategoryRow] =
+    press.backend.cache.PressCache.current.categoryTree.get(userId) match
+      case Some(cs) => cs
+      case None =>
+        val cs = JdbcFeedCategoryRepository.listByUser(c, userId)
+        press.backend.cache.PressCache.current.categoryTree.put(userId, cs)
+        cs
+
+  private def cachedUnreadCounts(c: Connection, userId: Long): Map[Long, Int] =
+    press.backend.cache.PressCache.current
+      .unreadStatsOrCompute(userId)(JdbcFeedSubscriptionRepository.unreadStatsBySubscription(c, userId))
+      .map { case (k, v) => k -> v._1 }
+
   def getTree(ds: DataSource, auth: AuthUser): Category =
     Using.resource(ds.getConnection): c =>
       val rootLabel = resolvedTreeRootLabel(c, auth.userId)
-      val cats = press.backend.cache.PressCache.current.categoryTree.get(auth.userId) match
-        case Some(cs) => cs
-        case None =>
-          val cs = JdbcFeedCategoryRepository.listByUser(c, auth.userId)
-          press.backend.cache.PressCache.current.categoryTree.put(auth.userId, cs)
-          cs
+      val cats = cachedCategories(c, auth.userId)
       val subs = JdbcFeedSubscriptionRepository.listByUser(c, auth.userId)
-      val unread = JdbcFeedSubscriptionRepository.unreadCountBySubscription(c, auth.userId)
+      val unread = cachedUnreadCounts(c, auth.userId)
       val catById = cats.map(x => x.id -> x).toMap
       def parentName(pid: Option[Long]): Option[String] =
         pid.flatMap(catById.get).map(_.name)
@@ -92,12 +100,10 @@ object CategoryService:
   def unreadCounts(ds: DataSource, auth: AuthUser): List[UnreadCount] =
     Using.resource(ds.getConnection): c =>
       val subs = JdbcFeedSubscriptionRepository.listByUser(c, auth.userId)
-      val unread = JdbcFeedSubscriptionRepository.unreadCountBySubscription(c, auth.userId)
-      val cats = JdbcFeedCategoryRepository.listByUser(c, auth.userId)
-      def subtreeCatIds(rootId: Long): Set[Long] =
-        JdbcFeedCategoryRepository.categorySubtreeIds(c, auth.userId, rootId).toSet
+      val unread = cachedUnreadCounts(c, auth.userId)
+      val cats = cachedCategories(c, auth.userId)
       def unreadSumForCategoryFolder(catId: Long): Int =
-        val sids = subtreeCatIds(catId)
+        val sids = JdbcFeedCategoryRepository.subtreeIdsInMemory(cats, catId)
         subs.filter(s => s.categoryId.exists(sids.contains)).map(s => unread.getOrElse(s.id, 0)).sum
       val subCounts = subs.map(s => UnreadCount(s.id, unread.getOrElse(s.id, 0)))
       val catCounts = cats.map(cat => UnreadCount(cat.id, unreadSumForCategoryFolder(cat.id)))
@@ -228,6 +234,7 @@ object CategoryService:
             req.keywords,
             excl
           )
+          press.backend.cache.PressCache.current.invalidateUnreadStats(auth.userId)
           UiUpdateNotifier.publishTreeAndEntries(auth.userId, "category.mark")
           Right(())
 
@@ -317,16 +324,14 @@ object CategoryService:
         s.toLongOption match
           case None => Left(ApiError("invalid category id", Some("BAD_REQUEST")))
           case Some(cid) =>
-            if JdbcFeedCategoryRepository.findByIdForUser(c, userId, cid).isEmpty then
+            val cats = cachedCategories(c, userId)
+            if !cats.exists(_.id == cid) then
               Left(ApiError("category not found", Some("NOT_FOUND")))
             else
-              val subIds = subscriptionsInCategorySubtree(c, userId, cid)
+              val tree = JdbcFeedCategoryRepository.subtreeIdsInMemory(cats, cid)
+              val subs = JdbcFeedSubscriptionRepository.listByUser(c, userId)
+              val subIds = subs.filter(sub => sub.categoryId.exists(tree.contains)).map(_.id)
               Right(EntryScope.Category(subIds))
 
   private def resolveMarkScope(c: java.sql.Connection, userId: Long, id: String): Either[ApiError, EntryScope] =
     resolveEntryScope(c, userId, id)
-
-  private def subscriptionsInCategorySubtree(c: java.sql.Connection, userId: Long, categoryId: Long): List[Long] =
-    val tree = JdbcFeedCategoryRepository.categorySubtreeIds(c, userId, categoryId).toSet
-    val subs = JdbcFeedSubscriptionRepository.listByUser(c, userId)
-    subs.filter(s => s.categoryId.exists(tree.contains)).map(_.id)

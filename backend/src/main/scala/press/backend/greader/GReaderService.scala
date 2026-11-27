@@ -147,6 +147,14 @@ object GReaderService:
         )
       JsObject("tags" -> JsArray((system ++ folders).toVector)).compactPrint
 
+  private def cachedCategories(c: java.sql.Connection, userId: Long): List[JdbcFeedCategoryRepository.CategoryRow] =
+    press.backend.cache.PressCache.current.categoryTree.get(userId) match
+      case Some(cs) => cs
+      case None =>
+        val cs = JdbcFeedCategoryRepository.listByUser(c, userId)
+        press.backend.cache.PressCache.current.categoryTree.put(userId, cs)
+        cs
+
   def unreadCountJson(ds: DataSource, userId: Long, allParam: Option[String]): String =
     val includeZero =
       allParam.exists: a =>
@@ -154,8 +162,10 @@ object GReaderService:
         t == "1" || t.equalsIgnoreCase("true")
     Using.resource(ds.getConnection): c =>
       val subs = JdbcFeedSubscriptionRepository.listByUser(c, userId)
-      val stats = JdbcFeedSubscriptionRepository.unreadStatsBySubscription(c, userId)
-      val cats = JdbcFeedCategoryRepository.listByUser(c, userId)
+      val stats = press.backend.cache.PressCache.current.unreadStatsOrCompute(userId)(
+        JdbcFeedSubscriptionRepository.unreadStatsBySubscription(c, userId)
+      )
+      val cats = cachedCategories(c, userId)
       def unreadForSub(sid: Long): Int = stats.get(sid).map(_._1).getOrElse(0)
       def newestMsForSub(sid: Long): Option[Long] = stats.get(sid).flatMap(_._2)
       val out = List.newBuilder[JsObject]
@@ -170,7 +180,7 @@ object GReaderService:
             "newestItemTimestampUsec" -> usec
           )
       cats.foreach: cat =>
-        val tree = JdbcFeedCategoryRepository.categorySubtreeIds(c, userId, cat.id).toSet
+        val tree = JdbcFeedCategoryRepository.subtreeIdsInMemory(cats, cat.id)
         val inCat = subs.filter(s => s.categoryId.exists(tree.contains))
         val cnt = inCat.map(s => unreadForSub(s.id)).sum
         if includeZero || cnt > 0 then
@@ -369,7 +379,10 @@ object GReaderService:
           if remStar then
             markStarForStatus(c, userId, sid, starred = false)
             ok = true
-        if ok then UiUpdateNotifier.publishTreeAndEntries(userId, "greader.editTag")
+        if ok then
+          if markRead || markUnread then
+            press.backend.cache.PressCache.current.invalidateUnreadStats(userId)
+          UiUpdateNotifier.publishTreeAndEntries(userId, "greader.editTag")
         ok
 
   private def markStarForStatus(c: java.sql.Connection, userId: Long, statusId: Long, starred: Boolean): Unit =
@@ -440,6 +453,7 @@ object GReaderService:
               val remLab = postFields.get("r").flatMap(parseLabelStream)
               (addLab, remLab) match
                 case (None, None) =>
+                  press.backend.cache.PressCache.current.invalidateCategoryTree(userId)
                   UiUpdateNotifier.publishTree(userId, "greader.subscriptionEdit")
                   true
                 case _ =>
@@ -470,7 +484,9 @@ object GReaderService:
                           position = None,
                           filter = None
                         )
-                        if ok then UiUpdateNotifier.publishTreeAndEntries(userId, "greader.subscriptionEdit")
+                        if ok then
+                          press.backend.cache.PressCache.current.invalidateCategoryTree(userId)
+                          UiUpdateNotifier.publishTreeAndEntries(userId, "greader.subscriptionEdit")
                         ok
             case _ => false
         case _ => false
@@ -493,7 +509,9 @@ object GReaderService:
                 parentId = None,
                 position = None
               )
-              if ok then UiUpdateNotifier.publishTree(userId, "greader.renameTag")
+              if ok then
+                press.backend.cache.PressCache.current.invalidateCategoryTree(userId)
+                UiUpdateNotifier.publishTree(userId, "greader.renameTag")
               ok
       case _ => false
 
@@ -507,7 +525,9 @@ object GReaderService:
             case None => false
             case Some(row) =>
               val ok = JdbcFeedCategoryRepository.delete(c, userId, row.id)
-              if ok then UiUpdateNotifier.publishTreeAndEntries(userId, "greader.disableTag")
+              if ok then
+                press.backend.cache.PressCache.current.invalidateCategoryTree(userId)
+                UiUpdateNotifier.publishTreeAndEntries(userId, "greader.disableTag")
               ok
 
 
