@@ -471,3 +471,89 @@ final class PressCacheIntegrationSpec extends AnyFunSuite, Matchers:
         explainPlan should include("PRIMARY_KEY_")
         scanCounts should not be empty
         scanCounts.max should be <= 2
+
+  test("starred entry queries drive from idx_fes_user_starred instead of scanning feed_entry"):
+    val (cfg, ds) = testConfig("press_cache_starred_idx")
+    InitialSetupService.run(ds, cfg, InitialSetupRequest("staruser", "secret1234", "s@press.local")) shouldBe Right(())
+    val userId = 1L
+
+    val (subId, starredIds) = Using.resource(ds.getConnection): c =>
+      val fid = JdbcFeedRepository.insertBare(c, "https://example.com/starred.xml")
+      val items = (1 to 100).map: i =>
+        JdbcFeedEntryRepository.FeedItemUpsert(
+          guid = s"star-$i",
+          url = Some(s"https://example.com/s/$i"),
+          author = Some("Author"),
+          published = Some(Instant.ofEpochMilli(1_700_000_000_000L + i * 1000L)),
+          title = Some(s"Star Article $i"),
+          content = Some(s"<p>Body $i</p>"),
+          contentMime = Some("text/html")
+        )
+      val _ = JdbcFeedEntryRepository.upsertFeedItems(c, fid, items)
+      val sid = JdbcFeedSubscriptionRepository.insert(c, userId, fid, None, "Star Feed", 0)
+      val eid1 = PressCache.current.entryGuid.get((fid, "star-10")).get
+      val eid2 = PressCache.current.entryGuid.get((fid, "star-90")).get
+      JdbcFeedEntryRepository.setStarredForUserSubEntry(c, userId, sid, eid1, starred = true) shouldBe true
+      JdbcFeedEntryRepository.setStarredForUserSubEntry(c, userId, sid, eid2, starred = true) shouldBe true
+      (sid, Set(eid1, eid2))
+
+    Using.resource(ds.getConnection): c =>
+      val (starredList, hasMore) = JdbcFeedEntryRepository.listEntries(
+        c,
+        userId,
+        JdbcFeedEntryRepository.EntryScope.Starred,
+        "ALL",
+        None,
+        offset = 0,
+        fetchLimit = 21,
+        order = "DESC",
+        keywords = None,
+        excludedSubscriptionIds = None,
+        tag = None,
+        includeContent = false
+      )
+      hasMore shouldBe false
+      starredList.map(_.title) shouldBe List(Some("Star Article 90"), Some("Star Article 10"))
+
+      val greaderStarred = JdbcFeedEntryRepository.greaderListItemCandidates(
+        c,
+        userId,
+        restrictSubscriptionIds = None,
+        onlyStarred = true,
+        excludeRead = false,
+        newerThanMs = None,
+        offset = 0,
+        fetchLimit = 50
+      )
+      greaderStarred.map(_.entryId).toSet shouldBe starredIds
+      greaderStarred.forall(_.statusIdOpt.isDefined) shouldBe true
+
+      // Verify H2 drives starred query from IDX_FES_USER_STARRED with bounded scanCount
+      val explainPlan = Using.resource(
+        c.prepareStatement(
+          """EXPLAIN ANALYZE
+            |SELECT fe.id, fs.id, fes.id
+            |FROM feed_entry_status fes
+            |JOIN feed_entry fe ON fe.id = fes.entry_id
+            |JOIN feed_subscription fs ON fs.id = fes.subscription_id AND fs.user_id = fes.user_id
+            |WHERE fes.user_id = ? AND fes.starred = TRUE
+            |ORDER BY COALESCE(fe.published, fe.inserted_at) DESC, fe.id DESC
+            |LIMIT ? OFFSET ?""".stripMargin
+        )
+      ): st =>
+        st.setLong(1, userId)
+        st.setInt(2, 50)
+        st.setInt(3, 0)
+        Using.resource(st.executeQuery()): rs =>
+          val sb = StringBuilder()
+          while rs.next() do
+            val _ = sb.append(rs.getString(1)).append('\n')
+          sb.toString
+
+      val entryScanPat = """(?s)"?FEED_ENTRY"?\s+"?FE"?.*?scanCount:\s*(\d+)""".r
+      val scanCounts = entryScanPat.findFirstMatchIn(explainPlan).map(_.group(1).toInt).toList
+      withClue(s"EXPLAIN ANALYZE plan:\n$explainPlan"):
+        explainPlan should include("IDX_FES_USER_STARRED")
+        scanCounts should not be empty
+        scanCounts.max should be <= 4
+      val _ = subId

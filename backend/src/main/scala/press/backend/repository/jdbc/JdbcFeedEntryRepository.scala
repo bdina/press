@@ -277,6 +277,8 @@ object JdbcFeedEntryRepository:
 
     val ignoredRead =
       scope == EntryScope.Starred || keywords.exists(_.trim.nonEmpty) || tag.exists(_.trim.nonEmpty)
+    val isStarred = scope == EntryScope.Starred
+    val isReadOnly = !isStarred && readType == "READ" && !ignoredRead
     val ord = if order.equalsIgnoreCase("ASC") then "ASC" else "DESC"
     val kw = keywords.map(_.trim).filter(_.nonEmpty)
     val kwPat = kw.map(k => s"%${k.replace("%", "\\%").replace("_", "\\_")}%")
@@ -288,10 +290,8 @@ object JdbcFeedEntryRepository:
 
     def appendWhereFilters(sb: StringBuilder): Unit =
       scope match
-        case EntryScope.All =>
+        case EntryScope.All | EntryScope.Starred =>
           ()
-        case EntryScope.Starred =>
-          val _ = sb.append(" AND fes.id IS NOT NULL AND fes.starred = TRUE ")
         case EntryScope.Category(ids) =>
           val placeholders = List.fill(ids.size)("?").mkString(",")
           val _ = sb.append(s" AND fs.id IN ($placeholders) ")
@@ -299,7 +299,7 @@ object JdbcFeedEntryRepository:
         case "UNREAD" if !ignoredRead =>
           val _ = sb.append(" AND (fes.id IS NULL OR fes.is_read = FALSE) ")
         case "READ" if !ignoredRead =>
-          val _ = sb.append(" AND fes.id IS NOT NULL AND fes.is_read = TRUE ")
+          val _ = sb.append(" AND fes.is_read = TRUE ")
         case _ =>
           ()
       if hasSubFilter then
@@ -317,6 +317,39 @@ object JdbcFeedEntryRepository:
         val placeholders = List.fill(xs.size)("?").mkString(",")
         val _ = sb.append(s" AND fs.id NOT IN ($placeholders) ")
 
+    val statusJoinKind = if isReadOnly then "JOIN" else "LEFT JOIN"
+    val fromWhereInner =
+      if isStarred then
+        """FROM feed_entry_status fes
+          |JOIN feed_entry fe ON fe.id = fes.entry_id
+          |JOIN feed_subscription fs ON fs.id = fes.subscription_id AND fs.user_id = fes.user_id
+          |JOIN feed f ON f.id = fs.feed_id
+          |WHERE fes.user_id = ? AND fes.starred = TRUE """.stripMargin
+      else
+        s"""FROM feed_entry fe
+          |JOIN feed_subscription fs ON fs.feed_id = fe.feed_id
+          |JOIN feed f ON f.id = fs.feed_id
+          |$statusJoinKind feed_entry_status fes
+          | ON fes.entry_id = fe.id AND fes.user_id = fs.user_id AND fes.subscription_id = fs.id
+          |WHERE fs.user_id = ? """.stripMargin
+
+    val fromWhereWithContent =
+      if isStarred then
+        """FROM feed_entry_status fes
+          |JOIN feed_entry fe ON fe.id = fes.entry_id
+          |JOIN feed_subscription fs ON fs.id = fes.subscription_id AND fs.user_id = fes.user_id
+          |JOIN feed f ON f.id = fs.feed_id
+          |LEFT JOIN feed_entry_content fec ON fec.entry_id = fe.id
+          |WHERE fes.user_id = ? AND fes.starred = TRUE """.stripMargin
+      else
+        s"""FROM feed_entry fe
+          |JOIN feed_subscription fs ON fs.feed_id = fe.feed_id
+          |JOIN feed f ON f.id = fs.feed_id
+          |LEFT JOIN feed_entry_content fec ON fec.entry_id = fe.id
+          |$statusJoinKind feed_entry_status fes
+          | ON fes.entry_id = fe.id AND fes.user_id = fs.user_id AND fes.subscription_id = fs.id
+          |WHERE fs.user_id = ? """.stripMargin
+
     if useDeferredContentJoin then
       val _ = sql.append(
         s"""SELECT p.entry_id, p.status_id, p.guid, fec.title, p.url,
@@ -329,12 +362,7 @@ object JdbcFeedEntryRepository:
           |fe.author, fe.published, fe.inserted_at,
           |COALESCE(fe.published, fe.inserted_at) AS sort_ts,
           |fs.title AS sub_title, f.rss_url, fs.id AS sub_id
-          |FROM feed_entry fe
-          |JOIN feed_subscription fs ON fs.feed_id = fe.feed_id
-          |JOIN feed f ON f.id = fs.feed_id
-          |LEFT JOIN feed_entry_status fes
-          | ON fes.entry_id = fe.id AND fes.user_id = fs.user_id AND fes.subscription_id = fs.id
-          |WHERE fs.user_id = ? """.stripMargin
+          |$fromWhereInner""".stripMargin
       )
       appendWhereFilters(sql)
       val _ = sql.append(s" ORDER BY COALESCE(fe.published, fe.inserted_at) $ord, fe.id $ord ")
@@ -350,13 +378,7 @@ object JdbcFeedEntryRepository:
           |CASE WHEN fes.id IS NULL THEN FALSE ELSE fes.is_read END,
           |CASE WHEN fes.id IS NULL THEN FALSE ELSE fes.starred END,
           |fe.author, fe.published, fe.inserted_at, $contentSel, fs.title, f.rss_url, fs.id
-          |FROM feed_entry fe
-          |JOIN feed_subscription fs ON fs.feed_id = fe.feed_id
-          |JOIN feed f ON f.id = fs.feed_id
-          |LEFT JOIN feed_entry_content fec ON fec.entry_id = fe.id
-          |LEFT JOIN feed_entry_status fes
-          | ON fes.entry_id = fe.id AND fes.user_id = fs.user_id AND fes.subscription_id = fs.id
-          |WHERE fs.user_id = ? """.stripMargin
+          |$fromWhereWithContent""".stripMargin
       )
       appendWhereFilters(sql)
       val _ = sql.append(s" ORDER BY COALESCE(fe.published, fe.inserted_at) $ord, fe.id $ord ")
@@ -849,23 +871,33 @@ object JdbcFeedEntryRepository:
       if hasSubFilter then "LEFT JOIN feed_entry_content fec ON fec.entry_id = fe.id\n"
       else ""
     val sql = StringBuilder()
-    val _ = sql.append(
-      s"""SELECT fe.id, fs.id, fes.id
-        |FROM feed_entry fe
-        |JOIN feed_subscription fs ON fs.feed_id = fe.feed_id AND fs.user_id = ?
-        |${contentJoin}LEFT JOIN feed_entry_status fes
-        | ON fes.entry_id = fe.id AND fes.user_id = fs.user_id AND fes.subscription_id = fs.id
-        |WHERE fs.user_id = ? """.stripMargin
-    )
+    if onlyStarred then
+      val _ = sql.append(
+        s"""SELECT fe.id, fs.id, fes.id
+          |FROM feed_entry_status fes
+          |JOIN feed_entry fe ON fe.id = fes.entry_id
+          |JOIN feed_subscription fs ON fs.id = fes.subscription_id AND fs.user_id = fes.user_id
+          |${contentJoin}WHERE fes.user_id = ? AND fes.starred = TRUE """.stripMargin
+      )
+    else
+      val _ = sql.append(
+        s"""SELECT fe.id, fs.id, fes.id
+          |FROM feed_entry fe
+          |JOIN feed_subscription fs ON fs.feed_id = fe.feed_id AND fs.user_id = ?
+          |${contentJoin}LEFT JOIN feed_entry_status fes
+          | ON fes.entry_id = fe.id AND fes.user_id = fs.user_id AND fes.subscription_id = fs.id
+          |WHERE fs.user_id = ? """.stripMargin
+      )
     restrictSubscriptionIds match
       case Some(ids) =>
         val placeholders = List.fill(ids.size)("?").mkString(",")
         val _ = sql.append(s" AND fs.id IN ($placeholders) ")
       case None => ()
-    if onlyStarred then
-      val _ = sql.append(" AND fes.id IS NOT NULL AND fes.starred = TRUE ")
     if excludeRead then
-      val _ = sql.append(" AND (fes.id IS NULL OR fes.is_read = FALSE) ")
+      val _ = sql.append(
+        if onlyStarred then " AND fes.is_read = FALSE "
+        else " AND (fes.id IS NULL OR fes.is_read = FALSE) "
+      )
     newerThanMs.foreach: _ =>
       val _ = sql.append(" AND COALESCE(fe.published, fe.inserted_at) > ? ")
     if hasSubFilter then
@@ -876,8 +908,9 @@ object JdbcFeedEntryRepository:
       var i = 1
       st.setLong(i, userId)
       i += 1
-      st.setLong(i, userId)
-      i += 1
+      if !onlyStarred then
+        st.setLong(i, userId)
+        i += 1
       restrictSubscriptionIds.foreach: ids =>
         ids.foreach: id =>
           st.setLong(i, id)
