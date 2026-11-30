@@ -57,7 +57,7 @@ final class CacheConfig(
   val authCacheMax: Int,
   val authCacheTtl: FiniteDuration,
   val unreadStatsMax: Int = 5000,
-  val unreadStatsTtl: FiniteDuration = FiniteDuration(60000L, TimeUnit.MILLISECONDS)
+  val unreadStatsTtl: FiniteDuration = FiniteDuration(300000L, TimeUnit.MILLISECONDS)
 )
 
 object CacheConfig:
@@ -91,7 +91,7 @@ object CacheConfig:
       authCacheMax = if c.hasPath("auth-cache-max") then c.getInt("auth-cache-max") else 1000,
       authCacheTtl = finiteMs(c, "auth-cache-ttl", 300000L),
       unreadStatsMax = if c.hasPath("unread-stats-max") then c.getInt("unread-stats-max") else 5000,
-      unreadStatsTtl = finiteMs(c, "unread-stats-ttl", 60000L)
+      unreadStatsTtl = finiteMs(c, "unread-stats-ttl", 300000L)
     )
 
 final class MetricsConfig(

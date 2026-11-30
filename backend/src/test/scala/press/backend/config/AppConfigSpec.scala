@@ -98,3 +98,12 @@ final class AppConfigSpec extends AnyFunSuite, Matchers:
     cfg.logReset shouldBe false
     cfg.histogramMaxSnapshots shouldBe 16
     cfg.jmxEnabled shouldBe true
+
+  test("CacheConfig defaults unread-stats-ttl to 5m in code and application.conf"):
+    val emptyDefaults = CacheConfig.fromSubConfig(ConfigFactory.empty())
+    emptyDefaults.unreadStatsMax shouldBe 5000
+    emptyDefaults.unreadStatsTtl.toMinutes shouldBe 5L
+
+    val loaded = AppConfig(ConfigFactory.load())
+    loaded.cache.unreadStatsMax shouldBe 5000
+    loaded.cache.unreadStatsTtl.toMinutes shouldBe 5L
