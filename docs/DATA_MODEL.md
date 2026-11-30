@@ -250,7 +250,7 @@ High-throughput read/write paths, active polling cycles, and user reading workfl
 |----------------|------------|------------------------|
 | `feed_entry_status` | `is_read`, `starred`, `(user_id, subscription_id, entry_id, inserted_at)` | **Highest write throughput**: flipped continuously as user scrolls, marks entries read, or marks all read. New rows batch-inserted on every incoming feed refresh. |
 | `feed_entry_tag` | `tag` | Added, modified, or removed dynamically as users tag/untag articles. |
-| `feed` | `last_refresh`, `message`, `error_count` | Polled periodically by `FeedRefreshScheduler`; timestamps and error diagnostics updated on every fetch tick. |
+| `feed` | `last_refresh`, `message`, `error_count` | Polled periodically by `FeedRefreshScheduler`; updated immediately on content changes, errors, or error recovery, while healthy `304`/`UnchangedHash` `last_refresh` writes are coalesced in memory up to `press.refresh.timestamp-persist-interval` (default `1h`) and flushed on shutdown (`b2ffa9c`). |
 | `feed_subscription` | `last_force_refresh` | Updated whenever a user clicks force refresh on a subscription. |
 | `press_user` | `last_login`, `last_force_refresh`, `password_change_required` | Session login tracking, global feed refresh throttling, and password reset challenge flags. |
 | `greader_session` | `auth_key`, `created_at`, `action_token` | Ephemeral Google Reader client sessions; continuously created and purged by TTL checks. |

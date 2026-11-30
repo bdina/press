@@ -31,11 +31,12 @@ final class CachingDocSpec extends AnyFunSuite, Matchers:
     assert(content.contains("entryGuid"), "ARCHITECTURE.md should document entryGuid cache")
     assert(content.contains("userSettings"), "ARCHITECTURE.md should document userSettings cache")
     assert(content.contains("categoryTree"), "ARCHITECTURE.md should document categoryTree cache")
+    assert(content.contains("unreadStats"), "ARCHITECTURE.md should document unreadStats cache")
     assert(content.contains("userAuthBasic"), "ARCHITECTURE.md should document userAuthBasic cache")
     assert(content.contains("userAuthApiKey"), "ARCHITECTURE.md should document userAuthApiKey cache")
     assert(content.contains("feedHttpState"), "ARCHITECTURE.md should document feedHttpState cache")
     assert(content.contains("press.cache"), "ARCHITECTURE.md should document press.cache configuration")
-    assert(content.contains("Database Write Optimization (H2 MVStore)"), "ARCHITECTURE.md should document H2 write optimization")
+    assert(content.contains("H2 MVStore"), "ARCHITECTURE.md should document H2 write optimization")
     assert(content.contains("COMPRESS=TRUE"), "ARCHITECTURE.md should document COMPRESS=TRUE")
     assert(content.contains("WRITE_DELAY=10000"), "ARCHITECTURE.md should document WRITE_DELAY=10000")
 

@@ -218,13 +218,16 @@ To optimize read latencies and bypass expensive operations (such as repeated PBK
 
 #### 2. Slow-Moving Data (Rarely Changes)
 - **`userSettings`**: Caches decoded `UserSettings` keyed by `userId: Long`. Read on almost every UI page load; invalidated immediately when the user saves preferences in `UserSettingsService`.
-- **`categoryTree`**: Caches `CategoryTree` structures keyed by `userId: Long`. Invalidated on any category creation, rename, move, deletion, collapse toggle, or subscription feed assignment.
+- **`categoryTree`**: Caches `CategoryTree` structures keyed by `userId: Long`. Invalidated on any category creation, rename, move, deletion, collapse toggle, or subscription feed assignment (both REST and GReader routes). Subtree resolution (`subtreeIdsInMemory`) runs in memory against cached rows rather than issuing per-folder recursive queries (`9e8f9d3`).
+- **`unreadStats`**: Caches per-user subscription unread counts and newest unread timestamps (`Map[Long, (Int, Option[Long])]`) keyed by `userId: Long` (`press.cache.unread-stats-max`, default `1000`, with a `60s` safety TTL `press.cache.unread-stats-ttl`) (`9e8f9d3`). Uses per-user version-guarded cache-aside (`unreadStatsOrCompute`) to prevent stale-read races during concurrent mutations, and invalidates immediately on read-status marks, subscription edits/filter changes, and shared-feed entry inserts/updates across REST, GReader, and background refresh.
 - **`userAuthBasic`**: Caches authenticated `AuthUser` tuples keyed by `(username, rawPassword)` with a bounded 5-minute TTL. Shields the server from repeated 310,000-iteration PBKDF2 computations on high-frequency API polling while invalidating immediately upon password changes, profile edits, or user deletions.
 - **`userAuthApiKey`**: Caches `AuthUser` keyed by API key string; invalidated on user edits, API key regeneration, or account deletion.
 - **`feedHttpState`**: Caches HTTP conditional header state (`etag` and `lastModified`) along with SHA-256 response body hash (`contentHash`) keyed by `feedId: Long`. Used during periodic feed refresh to send `If-None-Match` and `If-Modified-Since` headers (yielding `304 Not Modified`), and to identify identical unchanged bodies on `200 OK` responses from servers lacking conditional header support, bypassing XML parsing and database entry updates completely.
 
-### Database Write Optimization (H2 MVStore)
-To prevent write amplification on flash/SSD media and keep container I/O low:
+### Database Query & Write Optimization (H2 MVStore)
+To avoid unnecessary CLOB scans and prevent write amplification on flash/SSD media:
+- **Deferred `feed_entry_content` joins (`9e8f9d3`):** Unfiltered unread aggregations (`unreadStatsBySubscription`), entry pagination (`listEntries`), GReader ID listings (`greaderListItemCandidates`), and bulk mark operations (`markScope`) check whether scoped subscriptions define a text filter first; when unfiltered and without keyword search, queries skip or defer joining `feed_entry_content` until after `LIMIT`/`OFFSET` pagination (derived-table fast path).
+- **Deferred `feed.last_refresh` persistence (`b2ffa9c`):** Healthy feeds (`error_count == 0`) returning `304 Not Modified` or `UnchangedHash` keep their latest `last_refresh` timestamp in memory and only persist to H2 at most once per `press.refresh.timestamp-persist-interval` (default `1h`, `0s` disables) or on graceful `CoordinatedShutdown` (`PhaseBeforeActorSystemTerminate`), while content updates, failures, error recoveries, and manual refreshes write through immediately.
 - **`COMPRESS=TRUE`**: Page/chunk compression in MVStore reduces physical write footprint by ~60-70%.
 - **`WRITE_DELAY=10000`**: MVStore dirty chunk flushes are coalesced into 10-second batches instead of the default 500ms sync frequency.
 - **`TRACE_LEVEL_FILE=0`**: Disables `.trace.db` transaction logging to avoid unnecessary file I/O.
@@ -233,25 +236,26 @@ To prevent write amplification on flash/SSD media and keep container I/O low:
 
 ## Concurrency and transactions
 
-- One **HikariCP** pool; JDBC work runs on **`blocking`** execution context or Pekko `blocking` dispatcher.
+- One **HikariCP** pool (`maximumPoolSize = 8`); interactive JDBC route work runs on **`press-blocking-dispatcher`** (`fixed-pool-size = 8`, `allow-core-timeout = off`), while background outbound RSS polling runs on an isolated **`press-refresh-dispatcher`** (`fixed-pool-size = 4`, `allow-core-timeout = off`) (`824402f`). All Pekko thread-pool dispatchers (`default-dispatcher`, `internal-dispatcher`, `press-blocking-dispatcher`, `press-refresh-dispatcher`) set `allow-core-timeout = off` to eliminate idle OS thread teardown/respawn churn.
 - **One transaction per command** for MVP: `DbTx.withTransaction(ds)(f)`.
-- **Refresh scheduler**: single coordinator; avoid unbounded fan-out to DB.
+- **Refresh scheduler**: single non-blocking coordinator (`FeedRefreshScheduler` tracks in-flight ticks asynchronously via `Future.onComplete` without parking a thread in `Await.result`; `824402f`).
 
 ## Security notes
 
 - Store **PBKDF2** outputs only (see [DATA_MODEL.md](DATA_MODEL.md)); never log secrets.
 - **Initial setup**: single-use when `press_user` count is zero; return 400 afterward (CommaFeed behavior).
 - **Admin** routes require `ADMIN` role.
+- **Request ID hygiene (`b2ffa9c`):** Incoming `X-Request-ID` headers are validated (`<= 64` `[A-Za-z0-9._-]` characters, otherwise replaced with a fresh UUID) and strictly scoped via `try`/`finally` across `RequestLoggingDirectives` and `RouteBlocking.run` to prevent log injection and cross-request MDC leakage.
 
 ## Observability
 
-- Structured logging (SLF4J + Logback) with optional `X-Request-Id`.
-- **Scalarometer telemetry (`press.backend.metrics.PressMetrics`; `bbb345c`, `c496c22`, `8ea415f`):**
+- Structured logging (SLF4J + Logback) with sanitized `X-Request-Id` propagated across async boundaries (`b2ffa9c`). Routine healthy `/rest/server/get` healthcheck access logs, `authSuccess` logs (`b2ffa9c`), and zero-change/zero-error `feedRefreshTick` summaries (`824402f`) log at `DEBUG` to keep `press.log` quiet while idle (failures and `5xx` responses remain `WARN`/`ERROR`).
+- **Scalarometer telemetry (`press.backend.metrics.PressMetrics`; `bbb345c`, `c496c22`, `8ea415f`, `824402f`):**
   - Embeds zero-dependency `com.scalarometer:scalarometer_3` (Scala 3 LTS, GraalVM Native Image safe with zero reflection config) tracking:
-    - **Fixed lifetime counters:** HTTP requests (`total`, `2xx`–`5xx`, `errors`, `healthcheck`, `greader`), authentication (`basic`, `api_key`, `failure`, `greader` auth & ClientLogin), feed refresh ticks & per-feed outcomes (`ok`, `not_modified`, `unchanged_hash`, `updated`, `fetch_failed`, `parse_failed`, `db_failed`, `entries.upserted`), SSE events (`published`, `dropped`), and all 7 in-memory LRU caches (`hits`, `misses`, `evictions`, `ttl_expired`).
+    - **Fixed lifetime counters:** HTTP requests (`total`, `2xx`–`5xx`, `errors`, `healthcheck`, `greader`), authentication (`basic`, `api_key`, `failure`, `greader` auth & ClientLogin), feed refresh ticks & per-feed outcomes (`ok`, `not_modified`, `unchanged_hash`, `updated`, `fetch_failed`, `parse_failed`, `db_failed`, `entries.inserted`, `entries.updated`, and `entries.upserted` reflecting actual DB mutations `inserted + updated` rather than raw RSS item counts), SSE events (`published`, `dropped`), and all 8 in-memory LRU caches (`hits`, `misses`, `evictions`, `ttl_expired`).
     - **Resettable interval distributions:** bounded-snapshot `Histogram`s (`http.latency.ms`, `refresh.tick.duration.ms`, `refresh.feed.duration.ms`, default 128 snapshots) and O(1) `AggregateCounter`s (`refresh.ticks.due`, `refresh.feed.bytes`). Healthcheck probes (`/rest/server/get`) and long-lived SSE streams (`/rest/ui/events`) are excluded from `http.latency.ms`.
-    - **Live fixed gauges:** `http.inflight`, all 7 LRU cache `.size` gauges, `sse.subscribers.active`, `sse.tokens.active`, HikariCP pool gauges (`db.pool.{active,idle,total,waiting}`), and runtime memory/uptime gauges.
-  - **Idle-gated periodic logging:** `PeriodicReporter` emits single-line `[press:metrics]` summaries (`logfmt` or `json`) every `5m` by default via dedicated `press.backend.metrics` Logback logger routed to `STDOUT` only (`additivity="false"`, preventing extra writes to `press.log`), and skips reporting entirely when no user/API/refresh activity occurred since the last emission (ignoring `/rest/server/get` healthchecks and zero-due refresh ticks). Flushes and closes cleanly in Pekko `CoordinatedShutdown`.
+    - **Live fixed gauges:** `http.inflight`, all 8 LRU cache `.size` gauges, `sse.subscribers.active`, `sse.tokens.active`, HikariCP pool gauges (`db.pool.{active,idle,total,waiting}`), and runtime memory/uptime gauges.
+  - **Idle-gated periodic logging:** `PeriodicReporter` emits single-line `[press:metrics]` summaries (`logfmt` or `json`) every `5m` by default via dedicated `press.backend.metrics` Logback logger routed to `STDOUT` only (`additivity="false"`, preventing extra writes to `press.log`), and skips reporting entirely when no user/API requests, actual feed entry changes, auth/SSE events, or refresh failures occurred since the last emission (ignoring `/rest/server/get` healthchecks, zero-due ticks, and `304`/`UnchangedHash`-only refresh ticks; `824402f`). Flushes and closes cleanly in Pekko `CoordinatedShutdown`.
   - **Admin HTTP endpoint (`GET /rest/admin/metrics`):** Admin-only with `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`; returns backward-compatible JSON (`{"users":...,"feeds":...,"metrics":{...}}`) or optional `?format=logfmt` and `?reset=true`. Optional JMX exposure (`press.metrics.jmx-enabled`) in JVM mode.
 
 ## Related documents

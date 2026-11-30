@@ -171,11 +171,12 @@ gitignored `.m2-local/` (preserving Docker layer caches) before building:
 ./docker-build-image.sh --sync-only && docker compose --profile native build
 ```
 
-**Telemetry (`scalarometer`):** Press embeds `com.scalarometer:scalarometer_3` (`c496c22`, `8ea415f`) for HTTP/auth,
-LRU cache, feed refresh, SSE, HikariCP pool, and runtime metrics. Query `GET /rest/admin/metrics` (admin-only;
-supports `?format=json|logfmt` and `?reset=true`). Periodic idle-gated `[press:metrics]` summaries log to `STDOUT`
-only (`press.backend.metrics` logger, avoiding extra writes to `press.log`) every `5m` by default when real user or
-refresh activity occurred (healthchecks and zero-due refresh ticks do not trigger logs). Configure via
+**Telemetry (`scalarometer`):** Press embeds `com.scalarometer:scalarometer_3` (`c496c22`, `8ea415f`, `824402f`) for HTTP/auth,
+LRU cache, feed refresh (including actual `refresh.entries.{inserted,updated,upserted}` counts), SSE, HikariCP pool, and
+runtime metrics. Query `GET /rest/admin/metrics` (admin-only; supports `?format=json|logfmt` and `?reset=true`). Periodic
+idle-gated `[press:metrics]` summaries log to `STDOUT` only (`press.backend.metrics` logger, avoiding extra writes to
+`press.log`) every `5m` by default when real user requests, actual feed entry updates, or refresh failures occurred
+(healthchecks, zero-due ticks, and `304`/`UnchangedHash`-only refresh ticks do not trigger logs). Configure via
 `PRESS_METRICS_ENABLED`, `PRESS_METRICS_LOG_INTERVAL` (`0s` disables), `PRESS_METRICS_LOG_FORMAT`,
 `PRESS_METRICS_LOG_RESET`, `PRESS_METRICS_LOG_LEVEL`, and `PRESS_METRICS_JMX_ENABLED`.
 
