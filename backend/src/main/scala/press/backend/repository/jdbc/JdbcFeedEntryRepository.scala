@@ -426,6 +426,27 @@ object JdbcFeedEntryRepository:
         val trimmed = if hasMore then rows.dropRight(1) else rows
         (trimmed, hasMore)
 
+  private def resolveEntryContent(
+      c: Connection,
+      entryId: Long
+  ): Option[press.backend.cache.EntryContentPayload] =
+    val cache = press.backend.cache.PressCache.current
+    cache.entryContent.get(entryId).orElse:
+      Using.resource(
+        c.prepareStatement("SELECT title, content, content_mime FROM feed_entry_content WHERE entry_id = ?")
+      ): st =>
+        st.setLong(1, entryId)
+        Using.resource(st.executeQuery()): rs =>
+          if rs.next() then
+            val payload = press.backend.cache.EntryContentPayload(
+              Option(rs.getString(1)),
+              Option(rs.getString(2)),
+              Option(rs.getString(3))
+            )
+            cache.entryContent.put(entryId, payload)
+            Some(payload)
+          else None
+
   def findEntryForUser(c: Connection, userId: Long, rawId: String): Option[Entry] =
     val t = rawId.trim
     val synthetic = """^e-(\d+)-(\d+)$""".r
@@ -433,52 +454,49 @@ object JdbcFeedEntryRepository:
       val entryId = rs.getLong(1)
       val statusId = rs.getLong(2)
       val hasStatus = !rs.wasNull()
-      val published = Option(rs.getTimestamp(9)).orElse(Option(rs.getTimestamp(10))).map(_.toInstant.toEpochMilli)
-      val rssUrl = rs.getString(13)
-      val subId = rs.getLong(14)
+      val published = Option(rs.getTimestamp(8)).orElse(Option(rs.getTimestamp(9))).map(_.toInstant.toEpochMilli)
+      val rssUrl = rs.getString(11)
+      val subId = rs.getLong(12)
       val idStr =
         if hasStatus then statusId.toString
         else s"e-${entryId}-${subId}"
+      val payload = resolveEntryContent(c, entryId)
       Entry(
         id = idStr,
         guid = Option(rs.getString(3)).filter(_.nonEmpty),
-        title = Option(rs.getString(4)).filter(_.nonEmpty),
-        url = Option(rs.getString(5)).filter(_.nonEmpty),
-        read = rs.getBoolean(6),
-        starred = rs.getBoolean(7),
+        title = payload.flatMap(_.title).filter(_.nonEmpty),
+        url = Option(rs.getString(4)).filter(_.nonEmpty),
+        read = rs.getBoolean(5),
+        starred = rs.getBoolean(6),
         published = published,
         updated = None,
         tags = Nil,
-        content = Option(rs.getString(11)).filter(_.nonEmpty),
-        author = Option(rs.getString(8)).filter(_.nonEmpty),
-        feedName = Option(rs.getString(12)).filter(_.nonEmpty),
+        content = payload.flatMap(_.content).filter(_.nonEmpty),
+        author = Option(rs.getString(7)).filter(_.nonEmpty),
+        feedName = Option(rs.getString(10)).filter(_.nonEmpty),
         feedUrl = Option(rssUrl).filter(_.nonEmpty),
         feedId = Some(subId),
         iconUrl = None
       )
-    val baseFrom =
-      """FROM feed_entry fe
-        |JOIN feed_subscription fs ON fs.feed_id = fe.feed_id
-        |JOIN feed f ON f.id = fs.feed_id
-        |LEFT JOIN feed_entry_content fec ON fec.entry_id = fe.id
-        |LEFT JOIN feed_entry_status fes
-        | ON fes.entry_id = fe.id AND fes.user_id = fs.user_id AND fes.subscription_id = fs.id
-        |""".stripMargin
     t match
       case synthetic(entStr, subStr) =>
         (entStr.toLongOption, subStr.toLongOption) match
           case (Some(entryId), Some(subId)) =>
             val sql =
-              s"""SELECT fe.id, fes.id, fe.guid, fec.title, fe.url,
+              """SELECT fe.id, fes.id, fe.guid, fe.url,
                 |CASE WHEN fes.id IS NULL THEN FALSE ELSE fes.is_read END,
                 |CASE WHEN fes.id IS NULL THEN FALSE ELSE fes.starred END,
-                |fe.author, fe.published, fe.inserted_at, fec.content, fs.title, f.rss_url, fs.id
-                |$baseFrom
-                |WHERE fs.user_id = ? AND fe.id = ? AND fs.id = ? """.stripMargin
+                |fe.author, fe.published, fe.inserted_at, fs.title, f.rss_url, fs.id
+                |FROM feed_entry fe
+                |JOIN feed_subscription fs ON fs.feed_id = fe.feed_id AND fs.id = ? AND fs.user_id = ?
+                |JOIN feed f ON f.id = fs.feed_id
+                |LEFT JOIN feed_entry_status fes
+                | ON fes.entry_id = fe.id AND fes.user_id = fs.user_id AND fes.subscription_id = fs.id
+                |WHERE fe.id = ? """.stripMargin
             Using.resource(c.prepareStatement(sql)): st =>
-              st.setLong(1, userId)
-              st.setLong(2, entryId)
-              st.setLong(3, subId)
+              st.setLong(1, subId)
+              st.setLong(2, userId)
+              st.setLong(3, entryId)
               Using.resource(st.executeQuery()): rs =>
                 if rs.next() then Some(mapRow(rs)) else None
           case _ => None
@@ -486,16 +504,17 @@ object JdbcFeedEntryRepository:
         digits.toLongOption match
           case Some(statusId) =>
             val sql =
-              s"""SELECT fe.id, fes.id, fe.guid, fec.title, fe.url,
-                |CASE WHEN fes.id IS NULL THEN FALSE ELSE fes.is_read END,
-                |CASE WHEN fes.id IS NULL THEN FALSE ELSE fes.starred END,
-                |fe.author, fe.published, fe.inserted_at, fec.content, fs.title, f.rss_url, fs.id
-                |$baseFrom
-                |WHERE fs.user_id = ? AND fes.id = ? AND fes.user_id = ? """.stripMargin
+              """SELECT fe.id, fes.id, fe.guid, fe.url,
+                |fes.is_read, fes.starred,
+                |fe.author, fe.published, fe.inserted_at, fs.title, f.rss_url, fs.id
+                |FROM feed_entry_status fes
+                |JOIN feed_entry fe ON fe.id = fes.entry_id
+                |JOIN feed_subscription fs ON fs.id = fes.subscription_id AND fs.user_id = fes.user_id
+                |JOIN feed f ON f.id = fs.feed_id
+                |WHERE fes.id = ? AND fes.user_id = ? """.stripMargin
             Using.resource(c.prepareStatement(sql)): st =>
-              st.setLong(1, userId)
-              st.setLong(2, statusId)
-              st.setLong(3, userId)
+              st.setLong(1, statusId)
+              st.setLong(2, userId)
               Using.resource(st.executeQuery()): rs =>
                 if rs.next() then Some(mapRow(rs)) else None
           case None => None

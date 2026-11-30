@@ -371,3 +371,86 @@ final class PressCacheIntegrationSpec extends AnyFunSuite, Matchers:
     JdbcFeedCategoryRepository.subtreeIdsInMemory(cats, 4L) shouldBe Set(4L)
     JdbcFeedCategoryRepository.subtreeIdsInMemory(cats, 99L) shouldBe Set.empty
     JdbcFeedCategoryRepository.subtreeIdsInMemory(cats, 10L) shouldBe Set(10L, 11L)
+
+  test("findEntryForUser uses PK-first lookup for statusId, populates and reads entryContent cache, and enforces user isolation"):
+    val (cfg, ds) = testConfig("press_cache_find_entry")
+    InitialSetupService.run(ds, cfg, InitialSetupRequest("reader1", "secret1234", "r1@press.local")) shouldBe Right(())
+    val otherUserId = Using.resource(ds.getConnection): c =>
+      JdbcUserRepository.insertUser(c, "reader2", Some("r2@press.local"), Array[Byte](1), Array[Byte](2))
+    val userId = 1L
+
+    val (subId, targetEntryId, targetStatusId) = Using.resource(ds.getConnection): c =>
+      val fid = JdbcFeedRepository.insertBare(c, "https://example.com/detail.xml")
+      val items = (1 to 100).map: i =>
+        JdbcFeedEntryRepository.FeedItemUpsert(
+          guid = s"detail-$i",
+          url = Some(s"https://example.com/d/$i"),
+          author = Some("Author"),
+          published = Some(Instant.ofEpochMilli(1_700_000_000_000L + i * 1000L)),
+          title = Some(s"Detail Title $i"),
+          content = Some(s"<p>Full body for article $i</p>"),
+          contentMime = Some("text/html")
+        )
+      val _ = JdbcFeedEntryRepository.upsertFeedItems(c, fid, items)
+      val sid = JdbcFeedSubscriptionRepository.insert(c, userId, fid, None, "Detail Feed", 0)
+      val eid = PressCache.current.entryGuid.get((fid, "detail-50")).get
+      val stId = JdbcFeedEntryRepository.ensureEntryStatusRow(c, userId, sid, eid)
+      (sid, eid, stId)
+
+    // Clear entryContent cache to verify cache miss -> populate -> cache hit
+    PressCache.current.entryContent.invalidateAll()
+    PressCache.current.entryContent.get(targetEntryId) shouldBe None
+
+    Using.resource(ds.getConnection): c =>
+      // 1. Numeric statusId lookup populates entryContent cache
+      val byStatus1 = JdbcFeedEntryRepository.findEntryForUser(c, userId, targetStatusId.toString)
+      byStatus1 shouldBe defined
+      byStatus1.get.id shouldBe targetStatusId.toString
+      byStatus1.get.title shouldBe Some("Detail Title 50")
+      byStatus1.get.content shouldBe Some("<p>Full body for article 50</p>")
+      PressCache.current.entryContent.get(targetEntryId) shouldBe defined
+
+      // 2. Verify second lookup hits entryContent cache (even if DB content row changed out-of-band)
+      Using.resource(c.prepareStatement("UPDATE feed_entry_content SET content = ? WHERE entry_id = ?")): st =>
+        st.setString(1, "<p>Out-of-band mutation</p>")
+        st.setLong(2, targetEntryId)
+        val _ = st.executeUpdate()
+      val byStatus2 = JdbcFeedEntryRepository.findEntryForUser(c, userId, targetStatusId.toString)
+      byStatus2.flatMap(_.content) shouldBe Some("<p>Full body for article 50</p>")
+
+      // 3. Synthetic lookup also uses cached entryContent
+      val bySynth = JdbcFeedEntryRepository.findEntryForUser(c, userId, s"e-$targetEntryId-$subId")
+      bySynth shouldBe defined
+      bySynth.get.content shouldBe Some("<p>Full body for article 50</p>")
+
+      // 4. Unauthorized user cannot read entry even though entryContent is cached
+      JdbcFeedEntryRepository.findEntryForUser(c, otherUserId, targetStatusId.toString) shouldBe None
+      JdbcFeedEntryRepository.findEntryForUser(c, otherUserId, s"e-$targetEntryId-$subId") shouldBe None
+
+      // 5. Verify H2 uses PK lookup on FEED_ENTRY_STATUS (scanCount <= 2, not 100-row table scan)
+      val explainPlan = Using.resource(
+        c.prepareStatement(
+          """EXPLAIN ANALYZE
+            |SELECT fe.id, fes.id, fe.guid, fe.url, fes.is_read, fes.starred,
+            |       fe.author, fe.published, fe.inserted_at, fs.title, f.rss_url, fs.id
+            |FROM feed_entry_status fes
+            |JOIN feed_entry fe ON fe.id = fes.entry_id
+            |JOIN feed_subscription fs ON fs.id = fes.subscription_id AND fs.user_id = fes.user_id
+            |JOIN feed f ON f.id = fs.feed_id
+            |WHERE fes.id = ? AND fes.user_id = ?""".stripMargin
+        )
+      ): st =>
+        st.setLong(1, targetStatusId)
+        st.setLong(2, userId)
+        Using.resource(st.executeQuery()): rs =>
+          val sb = StringBuilder()
+          while rs.next() do
+            val _ = sb.append(rs.getString(1)).append('\n')
+          sb.toString
+
+      val entryScanPat = """(?s)"?FEED_ENTRY"?\s+"?FE"?.*?scanCount:\s*(\d+)""".r
+      val scanCounts = entryScanPat.findFirstMatchIn(explainPlan).map(_.group(1).toInt).toList
+      withClue(s"EXPLAIN ANALYZE plan:\n$explainPlan"):
+        explainPlan should include("PRIMARY_KEY_")
+        scanCounts should not be empty
+        scanCounts.max should be <= 2
