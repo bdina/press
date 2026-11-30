@@ -218,3 +218,95 @@ final class ReaderEntryModelSpec extends AnyFunSuite, Matchers:
         .entriesJsonWithPinnedUnreadRow(feed, Some(staleDetail), focusedListingRow, Some("b"), "UNREAD", "DESC")
         .get
     ReaderEntryModel.entryIdsFromEntriesJson(Some(r)) shouldBe Vector("b")
+
+  private def fullEntryRow(id: String, feedId: Long, guid: String, published: Long, read: Boolean): Obj =
+    Obj(
+      "id" -> Str(id),
+      "feedId" -> Num(feedId.toDouble),
+      "guid" -> Str(guid),
+      "published" -> Num(published.toDouble),
+      "read" -> ujson.Bool(read),
+      "title" -> Str(s"Post $guid")
+    )
+
+  test("marking auto-read synthetic-id entry unread does not duplicate entry when server assigns numeric statusId"):
+    // Post originally had synthetic ID e-42-1, auto-marked read (pinned read copy), then marked unread
+    // so server listing now returns canonical numeric statusId 999 with read=false.
+    val serverUnreadFeed = Some(
+      Obj(
+        "entries" -> Arr(
+          fullEntryRow("999", feedId = 1L, guid = "guid-42", published = 200L, read = false),
+          fullEntryRow("e-41-1", feedId = 1L, guid = "guid-41", published = 100L, read = false)
+        )
+      )
+    )
+    val stalePinnedReadRow = Some(fullEntryRow("e-42-1", feedId = 1L, guid = "guid-42", published = 200L, read = true))
+    val freshDetail = Some(fullEntryRow("999", feedId = 1L, guid = "guid-42", published = 200L, read = false))
+
+    val merged =
+      ReaderEntryModel
+        .entriesJsonWithPinnedUnreadRow(serverUnreadFeed, freshDetail, stalePinnedReadRow, Some("e-42-1"), "UNREAD", "DESC")
+        .get
+    val entries = merged.obj("entries").arr
+    entries.length shouldBe 2
+    ReaderEntryModel.entryIdsFromEntriesJson(Some(merged)) shouldBe Vector("999", "e-41-1")
+    entries.head.obj("read").bool shouldBe false
+
+  test("pinned unread listing prefers canonical detail over stale synthetic focused row when missing from feed"):
+    val serverUnreadFeed = Some(
+      Obj("entries" -> Arr(fullEntryRow("e-41-1", feedId = 1L, guid = "guid-41", published = 100L, read = false)))
+    )
+    val stalePinnedRow = Some(fullEntryRow("e-42-1", feedId = 1L, guid = "guid-42", published = 200L, read = false))
+    val canonicalReadDetail = Some(fullEntryRow("999", feedId = 1L, guid = "guid-42", published = 200L, read = true))
+
+    val merged =
+      ReaderEntryModel
+        .entriesJsonWithPinnedUnreadRow(serverUnreadFeed, canonicalReadDetail, stalePinnedRow, Some("e-42-1"), "UNREAD", "DESC")
+        .get
+    val entries = merged.obj("entries").arr
+    entries.length shouldBe 2
+    ReaderEntryModel.entryIdsFromEntriesJson(Some(merged)) shouldBe Vector("999", "e-41-1")
+    entries.head.obj("read").bool shouldBe true
+
+  test("appendEntriesDedupById deduplicates logical entry whose id transitioned from synthetic to numeric"):
+    val existing = Some(
+      Obj("entries" -> Arr(fullEntryRow("e-42-1", feedId = 1L, guid = "guid-42", published = 200L, read = true)))
+    )
+    val incoming = Obj(
+      "entries" -> Arr(
+        fullEntryRow("999", feedId = 1L, guid = "guid-42", published = 200L, read = false),
+        fullEntryRow("e-41-1", feedId = 1L, guid = "guid-41", published = 100L, read = false)
+      )
+    )
+    val merged = ReaderEntryModel.appendEntriesDedupById(existing, incoming).get
+    ReaderEntryModel.entryIdsFromEntriesJson(Some(merged)) shouldBe Vector("e-42-1", "e-41-1")
+
+  test("promoteEntryId upgrades synthetic id to numeric statusId and collapses duplicate logical rows"):
+    val entries = Some(
+      Obj(
+        "entries" -> Arr(
+          fullEntryRow("e-42-1", feedId = 1L, guid = "guid-42", published = 200L, read = true),
+          fullEntryRow("999", feedId = 1L, guid = "guid-42", published = 200L, read = false),
+          fullEntryRow("e-41-1", feedId = 1L, guid = "guid-41", published = 100L, read = false)
+        )
+      )
+    )
+    val canonical = fullEntryRow("999", feedId = 1L, guid = "guid-42", published = 200L, read = false)
+    val promoted = ReaderEntryModel.promoteEntryId(entries, "e-42-1", canonical).get
+    val arr = promoted.obj("entries").arr
+    arr.length shouldBe 2
+    ReaderEntryModel.entryIdsFromEntriesJson(Some(promoted)) shouldBe Vector("999", "e-41-1")
+    arr.head.obj("read").bool shouldBe false
+
+  test("reconcilePromotedId migrates focus, selection, and range anchor from synthetic to canonical id"):
+    val (focused, selected, anchor) =
+      ReaderEntryModel.reconcilePromotedId(
+        focusedEntry = Some("e-42-1"),
+        selectedIds = Set("e-42-1", "e-41-1"),
+        rangeAnchor = Some("e-42-1"),
+        oldId = "e-42-1",
+        canonicalId = "999"
+      )
+    focused shouldBe Some("999")
+    selected shouldBe Set("999", "e-41-1")
+    anchor shouldBe Some("999")

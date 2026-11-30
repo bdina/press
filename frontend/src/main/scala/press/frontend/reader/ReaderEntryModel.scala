@@ -38,6 +38,21 @@ object ReaderEntryModel:
   def hasMoreFromPageSize(pageEntryCount: Int, pageSize: Int): Boolean =
     pageEntryCount >= pageSize
 
+  def entryLogicalKey(entryJson: Value): Option[(Long, String)] =
+    for
+      fid <- entryJson.obj.get("feedId").collect { case Num(n) => n.toLong }
+      guid <- entryJson.obj.get("guid").collect { case Str(s) if s.nonEmpty => s }
+    yield (fid, guid)
+
+  def sameLogicalEntry(a: Value, b: Value): Boolean =
+    val idA = entryIdString(a)
+    val idB = entryIdString(b)
+    if idA.nonEmpty && idA == idB then true
+    else
+      (entryLogicalKey(a), entryLogicalKey(b)) match
+        case (Some(ka), Some(kb)) => ka == kb
+        case _ => false
+
   def appendEntriesDedupById(existing: Option[Value], incomingPage: Value): Option[Value] =
     val existingRows =
       existing
@@ -45,13 +60,16 @@ object ReaderEntryModel:
         .getOrElse(Vector.empty)
     val incomingRows =
       incomingPage.obj.get("entries").collect { case arr: Arr => arr.value.toVector }.getOrElse(Vector.empty)
-    val seen = scala.collection.mutable.HashSet.empty[String]
+    val seenIds = scala.collection.mutable.HashSet.empty[String]
+    val seenLogical = scala.collection.mutable.HashSet.empty[(Long, String)]
     val merged =
       (existingRows ++ incomingRows).flatMap: row =>
         val id = entryIdString(row)
-        if id.isEmpty || seen.contains(id) then None
+        val logical = entryLogicalKey(row)
+        if id.isEmpty || seenIds.contains(id) || logical.exists(seenLogical.contains) then None
         else
-          seen += id
+          seenIds += id
+          logical.foreach(seenLogical += _)
           Some(row)
     val cp = read(write(incomingPage))
     cp.obj.update("entries", Arr.from(merged))
@@ -134,8 +152,7 @@ object ReaderEntryModel:
         case Some(arr: Arr) =>
           val rowId = entryIdString(entryRow)
           val items = arr.value.toVector
-          val existingIds = items.map(entryIdString)
-          if rowId.isEmpty || existingIds.contains(rowId) then Some(v)
+          if rowId.isEmpty || items.exists(sameLogicalEntry(_, entryRow)) then Some(v)
           else
             val rowPublished = entryRow.obj.get("published").collect { case Num(n) => n.toLong }
             val insertAt = rowPublished match
@@ -162,6 +179,58 @@ object ReaderEntryModel:
     cp.obj.update("read", Bool(readValue))
     cp
 
+  def promoteEntryId(
+      entriesJv: Option[Value],
+      oldId: String,
+      canonicalEntry: Value
+  ): Option[Value] =
+    val canonicalId = entryIdString(canonicalEntry)
+    if canonicalId.isEmpty then entriesJv
+    else
+      entriesJv.map: v =>
+        val cp = read(write(v))
+        cp.obj.get("entries") match
+          case Some(arr: Arr) =>
+            val seenIds = scala.collection.mutable.HashSet.empty[String]
+            val seenLogical = scala.collection.mutable.HashSet.empty[(Long, String)]
+            val updated = arr.value.flatMap: ev =>
+              val matches =
+                entryIdString(ev) == oldId || sameLogicalEntry(ev, canonicalEntry)
+              val nextRow =
+                if matches then
+                  val evCopy = read(write(ev))
+                  evCopy.obj.update("id", Str(canonicalId))
+                  canonicalEntry.obj.get("read").foreach(r => evCopy.obj.update("read", r))
+                  canonicalEntry.obj.get("starred").foreach(s => evCopy.obj.update("starred", s))
+                  evCopy
+                else ev
+              val nid = entryIdString(nextRow)
+              val lkey = entryLogicalKey(nextRow)
+              if nid.isEmpty || seenIds.contains(nid) || lkey.exists(seenLogical.contains) then None
+              else
+                seenIds += nid
+                lkey.foreach(seenLogical += _)
+                Some(nextRow)
+            cp.obj.update("entries", Arr.from(updated))
+            cp
+          case _ => cp
+
+  def reconcilePromotedId(
+      focusedEntry: Option[String],
+      selectedIds: Set[String],
+      rangeAnchor: Option[String],
+      oldId: String,
+      canonicalId: String
+  ): (Option[String], Set[String], Option[String]) =
+    if canonicalId.isEmpty || oldId == canonicalId then (focusedEntry, selectedIds, rangeAnchor)
+    else
+      val nextFocused = focusedEntry.map(id => if id == oldId then canonicalId else id)
+      val nextSelected =
+        if selectedIds.contains(oldId) then (selectedIds - oldId) + canonicalId
+        else selectedIds
+      val nextAnchor = rangeAnchor.map(id => if id == oldId then canonicalId else id)
+      (nextFocused, nextSelected, nextAnchor)
+
   def entriesJsonWithPinnedUnreadRow(
       entriesJv: Option[Value],
       detailJv: Option[Value],
@@ -172,15 +241,18 @@ object ReaderEntryModel:
   ): Option[Value] =
     (focusedId, detailJv, readType) match
       case (Some(fid), _, "UNREAD") =>
-        val pinnedRow =
-          detailJv
-            .filter(detail => entryIdString(detail) == fid)
-            .orElse(focusedListingRow.filter(row => entryIdString(row) == fid))
-        val entryToPin = pinnedRow
+        val matchingListingRow = focusedListingRow.filter(row => entryIdString(row) == fid)
+        val matchingDetail =
+          detailJv.filter: detail =>
+            entryIdString(detail) == fid || matchingListingRow.exists(sameLogicalEntry(detail, _))
+        val entryToPin = matchingDetail.orElse(matchingListingRow)
         entriesJv match
           case Some(jv) =>
-            val ids = entryIdsFromEntriesJson(Some(jv))
-            if ids.contains(fid) then entriesJv
+            val items = jv.obj.get("entries").collect { case a: Arr => a.value.toVector }.getOrElse(Vector.empty)
+            val alreadyPresent =
+              items.exists: ev =>
+                entryIdString(ev) == fid || entryToPin.exists(sameLogicalEntry(ev, _))
+            if alreadyPresent then entriesJv
             else entryToPin.flatMap(row => spliceEntryByPublished(Some(jv), row, order)).orElse(entriesJv)
           case None => None
       case _ => entriesJv

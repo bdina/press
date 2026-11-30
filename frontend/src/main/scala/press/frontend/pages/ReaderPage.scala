@@ -112,6 +112,7 @@ object ReaderPage:
     @volatile var postKeywords: String = ""
     @volatile var subscriptionCollapsed: Boolean = false
     @volatile var focusedListingRow: Option[Value] = None
+    @volatile var skipNextAutoReadForId: Option[String] = None
     @volatile var hasMoreEntries: Boolean = true
     @volatile var loadMoreInFlight: Boolean = false
     @volatile var pollHandle: Option[Int] = None
@@ -281,7 +282,28 @@ object ReaderPage:
                 ReaderPageSync.selEntry.foreach: eid =>
                   val enc = URIUtils.encodeURIComponent(eid)
                   ApiClient.getJson(s"/rest/entry/get?id=$enc", Some(c)).onComplete:
-                    case Success(Right(v)) => ctx.hook7.setState(Some(v)).runNow()
+                    case Success(Right(v)) =>
+                      ctx.hook7.setState(Some(v)).runNow()
+                      val canonicalId = ReaderEntryModel.entryIdString(v)
+                      val curSel = ctx.hook6.value
+                      if curSel.focusedEntry.contains(eid) ||
+                        ReaderPageSync.focusedListingRow.exists(ReaderEntryModel.sameLogicalEntry(_, v))
+                      then
+                        ReaderPageSync.focusedListingRow = Some(read(write(v)))
+                        if canonicalId.nonEmpty && canonicalId != eid then
+                          ReaderPageSync.skipNextAutoReadForId = Some(canonicalId)
+                          val (nf, ns, na) =
+                            ReaderEntryModel.reconcilePromotedId(
+                              curSel.focusedEntry,
+                              curSel.selectedIds,
+                              curSel.rangeAnchor,
+                              eid,
+                              canonicalId
+                            )
+                          ctx.hook6.setState(EntrySelection(nf, ns, na)).runNow()
+                          ReaderEntryModel.promoteEntryId(ctx.hook4.value, eid, v).foreach(next =>
+                            ctx.hook4.setState(Some(next)).runNow()
+                          )
                     case Success(Left(msg)) => onErr(msg)
                     case Failure(_) => ()
           def runSyncDebounced(): Unit =
@@ -355,6 +377,7 @@ object ReaderPage:
             clearDwellTimer(ctx.hook8.value)
             ctx.hook8.setState.value(None).runNow()
             ReaderPageSync.focusedListingRow = None
+            ReaderPageSync.skipNextAutoReadForId = None
             ctx.hook6.setState.value(EntrySelection(None, Set.empty, None)).runNow()
             ctx.hook7.setState.value(None).runNow()
             ctx.hook17.setState.value(entriesPageSize).runNow()
@@ -382,17 +405,44 @@ object ReaderPage:
           clearDwellTimer(ctx.hook8.value)
           ctx.hook8.setState.value(None).runNow()
           val selOpt = Option.when(selKey.nonEmpty)(selKey)
+          def promoteDetailState(requestedId: String, detailJson: Value): Unit =
+            ctx.hook7.setState(Some(detailJson)).runNow()
+            val canonicalId = ReaderEntryModel.entryIdString(detailJson)
+            val curSel = ctx.hook6.value
+            if curSel.focusedEntry.contains(requestedId) ||
+              ReaderPageSync.focusedListingRow.exists(ReaderEntryModel.sameLogicalEntry(_, detailJson))
+            then
+              ReaderPageSync.focusedListingRow = Some(read(write(detailJson)))
+              if canonicalId.nonEmpty && canonicalId != requestedId then
+                ReaderPageSync.skipNextAutoReadForId = Some(canonicalId)
+                val (nf, ns, na) =
+                  ReaderEntryModel.reconcilePromotedId(
+                    curSel.focusedEntry,
+                    curSel.selectedIds,
+                    curSel.rangeAnchor,
+                    requestedId,
+                    canonicalId
+                  )
+                ctx.hook6.setState.value(EntrySelection(nf, ns, na)).runNow()
+                ReaderEntryModel.promoteEntryId(ctx.hook4.value, requestedId, detailJson).foreach(next =>
+                  ctx.hook4.setState.value(Some(next)).runNow()
+                )
           creds match
             case None => ()
             case Some(c) =>
               selOpt match
                 case None =>
                   ctx.hook7.setState.value(None).runNow()
+                case Some(eid) if ReaderPageSync.skipNextAutoReadForId.contains(eid) =>
+                  ReaderPageSync.skipNextAutoReadForId = None
                 case Some(eid) =>
                   val enc = URIUtils.encodeURIComponent(eid)
                   ApiClient.getJson(s"/rest/entry/get?id=$enc", Some(c)).onComplete:
                     case Success(Right(v)) =>
-                      ctx.hook7.setState(Some(v)).runNow()
+                      promoteDetailState(eid, v)
+                      val activeId =
+                        val cid = ReaderEntryModel.entryIdString(v)
+                        if cid.nonEmpty then cid else eid
                       val eo = v.obj
                       val read = eo.get("read").exists(_.bool)
                       if !read then
@@ -403,22 +453,22 @@ object ReaderPage:
                               creds match
                                 case None => ()
                                 case Some(c2) =>
-                                  if ctx.hook6.value.focusedEntry.contains(eid) then
-                                    val mark = Obj("id" -> Str(eid), "read" -> true)
+                                  if ctx.hook6.value.focusedEntry.contains(activeId) then
+                                    val mark = Obj("id" -> Str(activeId), "read" -> true)
                                     ApiClient.postJson("/rest/entry/mark", mark, Some(c2)).onComplete:
                                       case Success(Right(_)) =>
                                         val keepLocal = ReaderEntryModel.shouldKeepLocallyVisible(
                                           ReaderPageSync.readType,
                                           ctx.hook6.value.focusedEntry,
                                           ctx.hook6.value.selectedIds,
-                                          eid
+                                          activeId
                                         )
                                         ReaderPageSync.focusedListingRow =
                                           ReaderPageSync.focusedListingRow
-                                            .filter(row => ReaderEntryModel.entryIdString(row) == eid)
+                                            .filter(row => ReaderEntryModel.entryIdString(row) == activeId)
                                             .map(row => ReaderEntryModel.withReadState(row, readValue = true))
                                         if keepLocal then
-                                          ReaderEntryModel.updateEntriesReadState(ctx.hook4.value, eid, readValue = true).foreach(next =>
+                                          ReaderEntryModel.updateEntriesReadState(ctx.hook4.value, activeId, readValue = true).foreach(next =>
                                             ctx.hook4.setState.value(Some(next)).runNow()
                                           )
                                         else
@@ -438,10 +488,10 @@ object ReaderPage:
                                           case Success(Right(jv)) =>
                                             ctx.hook1.setState.value(Some(jv)).runNow()
                                           case _ => ()
-                                        val enc2 = URIUtils.encodeURIComponent(eid)
+                                        val enc2 = URIUtils.encodeURIComponent(activeId)
                                         ApiClient.getJson(s"/rest/entry/get?id=$enc2", Some(c2)).onComplete:
                                           case Success(Right(jv)) =>
-                                            ctx.hook7.setState(Some(jv)).runNow()
+                                            promoteDetailState(activeId, jv)
                                           case _ => ()
                                       case Success(Left(msg)) =>
                                         if ApiClient.isHttpUnauthorized(msg) then ctx.props.onLogout.runNow()
@@ -659,6 +709,28 @@ object ReaderPage:
               ReaderPageSync.focusedListingRow = focusedRow.map(v => read(write(v)))
             ctx.hook6.setState.value(current.copy(focusedEntry = nextFocused, selectedIds = nextSelected, rangeAnchor = nextAnchor)).runNow()
           }
+        def applyDetailResponse(requestedId: String, v: Value): Unit =
+          ctx.hook7.setState.value(Some(v)).runNow()
+          val canonicalId = ReaderEntryModel.entryIdString(v)
+          val curSel = ctx.hook6.value
+          if curSel.focusedEntry.contains(requestedId) ||
+            ReaderPageSync.focusedListingRow.exists(ReaderEntryModel.sameLogicalEntry(_, v))
+          then
+            ReaderPageSync.focusedListingRow = Some(read(write(v)))
+            if canonicalId.nonEmpty && canonicalId != requestedId then
+              ReaderPageSync.skipNextAutoReadForId = Some(canonicalId)
+              val (nf, ns, na) =
+                ReaderEntryModel.reconcilePromotedId(
+                  curSel.focusedEntry,
+                  curSel.selectedIds,
+                  curSel.rangeAnchor,
+                  requestedId,
+                  canonicalId
+                )
+              ctx.hook6.setState.value(EntrySelection(nf, ns, na)).runNow()
+              ReaderEntryModel.promoteEntryId(ctx.hook4.value, requestedId, v).foreach(next =>
+                ctx.hook4.setState.value(Some(next)).runNow()
+              )
         def markMultiple(readValue: Boolean): Callback =
           if selectedEntryIds.isEmpty then Callback.empty
           else
@@ -670,13 +742,19 @@ object ReaderPage:
                   val payload = ReaderEntryModel.buildMarkMultiplePayload(orderedIds, readValue)
                   ApiClient.postJson("/rest/entry/markMultiple", payload, Some(c)).onComplete:
                     case Success(Right(_)) =>
+                      selEntry.foreach: eid =>
+                        if selectedEntryIds.contains(eid) then
+                          ReaderPageSync.focusedListingRow =
+                            ReaderPageSync.focusedListingRow
+                              .filter(row => ReaderEntryModel.entryIdString(row) == eid)
+                              .map(row => ReaderEntryModel.withReadState(row, readValue))
                       refreshEntries.runNow()
                       refreshTree.runNow()
                       selEntry.foreach: eid =>
                         if selectedEntryIds.contains(eid) then
                           val enc = URIUtils.encodeURIComponent(eid)
                           ApiClient.getJson(s"/rest/entry/get?id=$enc", Some(c)).onComplete:
-                            case Success(Right(v)) => ctx.hook7.setState.value(Some(v)).runNow()
+                            case Success(Right(v)) => applyDetailResponse(eid, v)
                             case _ => ()
                       setSelectionState(Set.empty[String], rangeAnchor).runNow()
                     case Success(Left(msg)) =>
@@ -750,7 +828,7 @@ object ReaderPage:
                           case Success(Right(_)) =>
                             val enc = URIUtils.encodeURIComponent(eid)
                             ApiClient.getJson(s"/rest/entry/get?id=$enc", Some(c)).onComplete:
-                              case Success(Right(v)) => ctx.hook7.setState.value(Some(v)).runNow()
+                              case Success(Right(v)) => applyDetailResponse(eid, v)
                               case _ => ()
                             refreshEntries.runNow()
                             refreshTree.runNow()
@@ -817,11 +895,21 @@ object ReaderPage:
                 case Some(c) =>
                   ApiClient.postJson("/rest/entry/mark", Obj("id" -> Str(eid), "read" -> Bool(readValue)), Some(c)).onComplete:
                     case Success(Right(_)) =>
+                      ReaderPageSync.focusedListingRow =
+                        ReaderPageSync.focusedListingRow
+                          .filter(row =>
+                            ReaderEntryModel.entryIdString(row) == eid ||
+                              entryJv.exists(ReaderEntryModel.sameLogicalEntry(row, _))
+                          )
+                          .map(row => ReaderEntryModel.withReadState(row, readValue))
+                      ReaderEntryModel.updateEntriesReadState(ctx.hook4.value, eid, readValue).foreach(next =>
+                        ctx.hook4.setState.value(Some(next)).runNow()
+                      )
                       refreshEntries.runNow()
                       refreshTree.runNow()
                       val enc = URIUtils.encodeURIComponent(eid)
                       ApiClient.getJson(s"/rest/entry/get?id=$enc", Some(c)).onComplete:
-                        case Success(Right(v)) => ctx.hook7.setState.value(Some(v)).runNow()
+                        case Success(Right(v)) => applyDetailResponse(eid, v)
                         case _ => ()
                     case Success(Left(msg)) =>
                       if ApiClient.isHttpUnauthorized(msg) then props.onLogout.runNow()
