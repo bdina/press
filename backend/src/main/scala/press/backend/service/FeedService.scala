@@ -110,17 +110,17 @@ object FeedService:
                       val pos = JdbcFeedSubscriptionRepository.nextPosition(c, auth.userId, catOpt)
                       val subId =
                         JdbcFeedSubscriptionRepository.insert(c, auth.userId, feedId, catOpt, title, pos)
-                      val affectedUsers =
+                      val affectedSubs =
                         if upsertSummary.changed > 0 then
-                          (JdbcFeedSubscriptionRepository.listUserIdsByFeed(c, feedId) :+ auth.userId).distinct
-                        else List(auth.userId)
+                          (JdbcFeedSubscriptionRepository.listUserSubscriptionsByFeed(c, feedId) :+ (auth.userId -> subId)).distinct
+                        else List(auth.userId -> subId)
                       c.commit()
                       press.backend.cache.PressCache.current.feedHttpState.put(
                         feedId,
                         press.backend.cache.FeedHttpState(etagOpt, lmOpt, Some(bodyHash))
                       )
                       press.backend.cache.PressCache.current.invalidateCategoryTree(auth.userId)
-                      press.backend.cache.PressCache.current.invalidateUnreadStatsForUsers(affectedUsers)
+                      press.backend.cache.PressCache.current.invalidateUnreadStatsForSubscriptions(affectedSubs)
                       UiUpdateNotifier.publishTreeAndEntries(auth.userId, "feed.subscribe")
                       Right(subId)
                 catch
@@ -133,7 +133,7 @@ object FeedService:
       val feedIdOpt = JdbcFeedSubscriptionRepository.findByIdForUser(c, auth.userId, subscriptionId).map(_.feedId)
       if JdbcFeedSubscriptionRepository.delete(c, auth.userId, subscriptionId) then
         press.backend.cache.PressCache.current.invalidateCategoryTree(auth.userId)
-        press.backend.cache.PressCache.current.invalidateUnreadStats(auth.userId)
+        press.backend.cache.PressCache.current.invalidateUnreadStatsForSubscription(auth.userId, subscriptionId)
         feedIdOpt.foreach(fid => press.backend.cache.PressCache.current.feedHttpState.invalidate(fid))
         UiUpdateNotifier.publishTreeAndEntries(auth.userId, "feed.unsubscribe")
         Right(())
@@ -145,8 +145,8 @@ object FeedService:
         case None => Left(ApiError("subscription not found", Some("NOT_FOUND")))
         case Some(row) =>
           val unread = press.backend.cache.PressCache.current
-            .unreadStatsOrCompute(auth.userId)(
-              JdbcFeedSubscriptionRepository.unreadStatsBySubscription(c, auth.userId)
+            .unreadStatsForSubscriptions(auth.userId, List(subscriptionId))(missing =>
+              JdbcFeedSubscriptionRepository.unreadStatsBySubscriptions(c, auth.userId, Some(missing))
             )
             .map { case (k, v) => k -> v._1 }
           Right(rowToSubscription(row, unread.getOrElse(subscriptionId, 0)))
@@ -365,13 +365,13 @@ object FeedService:
                 try
                   JdbcFeedRepository.updateAfterSuccessfulFetch(c, feedId, ft, fl, fetchedAt)
                   val summary = JdbcFeedEntryRepository.upsertFeedItems(c, feedId, items)
-                  val affectedUsers =
-                    if summary.changed > 0 then JdbcFeedSubscriptionRepository.listUserIdsByFeed(c, feedId)
+                  val affectedSubs =
+                    if summary.changed > 0 then JdbcFeedSubscriptionRepository.listUserSubscriptionsByFeed(c, feedId)
                     else Nil
                   c.commit()
                   cache.recordFeedRefreshInMemory(feedId, fetchedAt, persistedToDb = true, Some(fetchedAt))
-                  if affectedUsers.nonEmpty then
-                    cache.invalidateUnreadStatsForUsers(affectedUsers)
+                  if affectedSubs.nonEmpty then
+                    cache.invalidateUnreadStatsForSubscriptions(affectedSubs)
                   metrics.recordFeedRefresh(
                     FeedRefreshOutcome.Updated,
                     started.elapsed,
@@ -451,7 +451,7 @@ object FeedService:
               req.keywords,
               req.excludedSubscriptions.filter(_.nonEmpty)
             )
-            press.backend.cache.PressCache.current.invalidateUnreadStats(auth.userId)
+            press.backend.cache.PressCache.current.invalidateUnreadStatsForSubscription(auth.userId, subId)
             UiUpdateNotifier.publishTreeAndEntries(auth.userId, "feed.mark")
             Right(())
 
@@ -513,7 +513,7 @@ object FeedService:
                         Left(ApiError("subscription not found", Some("NOT_FOUND")))
                       else
                         val sn = subNow.get
-                        val urlStep: Either[ApiError, Option[(Long, Option[String], Option[String], String, List[Long])]] = urlOp match
+                        val urlStep: Either[ApiError, Option[(Long, Option[String], Option[String], String, List[(Long, Long)])]] = urlOp match
                           case None => Right(None)
                           case Some((newUrl, (ft, fl, items), fetchedAt, etagOpt, lmOpt, bodyHash)) =>
                             val feedId =
@@ -540,12 +540,12 @@ object FeedService:
                                 then Left(ApiError("subscription not found", Some("NOT_FOUND")))
                                 else
                                   val affected =
-                                    if summary.changed > 0 then JdbcFeedSubscriptionRepository.listUserIdsByFeed(c, feedId)
+                                    if summary.changed > 0 then JdbcFeedSubscriptionRepository.listUserSubscriptionsByFeed(c, feedId)
                                     else Nil
                                   Right(Some((feedId, etagOpt, lmOpt, bodyHash, affected)))
                               else
                                 val affected =
-                                  if summary.changed > 0 then JdbcFeedSubscriptionRepository.listUserIdsByFeed(c, feedId)
+                                  if summary.changed > 0 then JdbcFeedSubscriptionRepository.listUserSubscriptionsByFeed(c, feedId)
                                   else Nil
                                 Right(Some((feedId, etagOpt, lmOpt, bodyHash, affected)))
                         urlStep match
@@ -560,15 +560,15 @@ object FeedService:
                                 Left(e)
                               case Right(()) =>
                                 c.commit()
-                                cachedInfoOpt.foreach: (fid, etagOpt, lmOpt, bHash, affectedUsers) =>
+                                cachedInfoOpt.foreach: (fid, etagOpt, lmOpt, bHash, affectedSubs) =>
                                   press.backend.cache.PressCache.current.feedHttpState.put(
                                     fid,
                                     press.backend.cache.FeedHttpState(etagOpt, lmOpt, Some(bHash))
                                   )
-                                  if affectedUsers.nonEmpty then
-                                    press.backend.cache.PressCache.current.invalidateUnreadStatsForUsers(affectedUsers)
+                                  if affectedSubs.nonEmpty then
+                                    press.backend.cache.PressCache.current.invalidateUnreadStatsForSubscriptions(affectedSubs)
                                 press.backend.cache.PressCache.current.invalidateCategoryTree(auth.userId)
-                                press.backend.cache.PressCache.current.invalidateUnreadStats(auth.userId)
+                                press.backend.cache.PressCache.current.invalidateUnreadStatsForSubscription(auth.userId, body.id)
                                 if urlOp.isDefined then
                                   UiUpdateNotifier.publishTreeAndEntries(auth.userId, "feed.modify")
                                 else UiUpdateNotifier.publishTree(auth.userId, "feed.modify")

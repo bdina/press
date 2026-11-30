@@ -162,8 +162,8 @@ object GReaderService:
         t == "1" || t.equalsIgnoreCase("true")
     Using.resource(ds.getConnection): c =>
       val subs = JdbcFeedSubscriptionRepository.listByUser(c, userId)
-      val stats = press.backend.cache.PressCache.current.unreadStatsOrCompute(userId)(
-        JdbcFeedSubscriptionRepository.unreadStatsBySubscription(c, userId)
+      val stats = press.backend.cache.PressCache.current.unreadStatsForSubscriptions(userId, subs.map(_.id))(missing =>
+        JdbcFeedSubscriptionRepository.unreadStatsBySubscriptions(c, userId, Some(missing))
       )
       val cats = cachedCategories(c, userId)
       def unreadForSub(sid: Long): Int = stats.get(sid).map(_._1).getOrElse(0)

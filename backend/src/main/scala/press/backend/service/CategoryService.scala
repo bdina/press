@@ -38,9 +38,11 @@ object CategoryService:
         press.backend.cache.PressCache.current.categoryTree.put(userId, cs)
         cs
 
-  private def cachedUnreadCounts(c: Connection, userId: Long): Map[Long, Int] =
+  private def cachedUnreadCounts(c: Connection, userId: Long, subIds: Seq[Long]): Map[Long, Int] =
     press.backend.cache.PressCache.current
-      .unreadStatsOrCompute(userId)(JdbcFeedSubscriptionRepository.unreadStatsBySubscription(c, userId))
+      .unreadStatsForSubscriptions(userId, subIds)(missing =>
+        JdbcFeedSubscriptionRepository.unreadStatsBySubscriptions(c, userId, Some(missing))
+      )
       .map { case (k, v) => k -> v._1 }
 
   def getTree(ds: DataSource, auth: AuthUser): Category =
@@ -48,7 +50,7 @@ object CategoryService:
       val rootLabel = resolvedTreeRootLabel(c, auth.userId)
       val cats = cachedCategories(c, auth.userId)
       val subs = JdbcFeedSubscriptionRepository.listByUser(c, auth.userId)
-      val unread = cachedUnreadCounts(c, auth.userId)
+      val unread = cachedUnreadCounts(c, auth.userId, subs.map(_.id))
       val catById = cats.map(x => x.id -> x).toMap
       def parentName(pid: Option[Long]): Option[String] =
         pid.flatMap(catById.get).map(_.name)
@@ -100,7 +102,7 @@ object CategoryService:
   def unreadCounts(ds: DataSource, auth: AuthUser): List[UnreadCount] =
     Using.resource(ds.getConnection): c =>
       val subs = JdbcFeedSubscriptionRepository.listByUser(c, auth.userId)
-      val unread = cachedUnreadCounts(c, auth.userId)
+      val unread = cachedUnreadCounts(c, auth.userId, subs.map(_.id))
       val cats = cachedCategories(c, auth.userId)
       def unreadSumForCategoryFolder(catId: Long): Int =
         val sids = JdbcFeedCategoryRepository.subtreeIdsInMemory(cats, catId)
@@ -234,7 +236,13 @@ object CategoryService:
             req.keywords,
             excl
           )
-          press.backend.cache.PressCache.current.invalidateUnreadStats(auth.userId)
+          sc match
+            case EntryScope.Category(subIds) =>
+              val excludedSet = excl.map(_.toSet).getOrElse(Set.empty)
+              val affected = subIds.filterNot(excludedSet.contains).map(sid => auth.userId -> sid)
+              press.backend.cache.PressCache.current.invalidateUnreadStatsForSubscriptions(affected)
+            case _ =>
+              press.backend.cache.PressCache.current.invalidateUnreadStats(auth.userId)
           UiUpdateNotifier.publishTreeAndEntries(auth.userId, "category.mark")
           Right(())
 

@@ -186,7 +186,7 @@ final class PressCacheIntegrationSpec extends AnyFunSuite, Matchers:
     PressCache.current.feedHttpState.invalidate(feedId)
     PressCache.current.feedHttpState.get(feedId) shouldBe None
 
-  test("unreadStats cache guards against concurrent invalidation and isolates users"):
+  test("unreadStats cache scopes per subscription, splits filtered queries, guards against concurrent invalidation, and isolates users"):
     val (cfg, ds) = testConfig("press_cache_unread_stats")
     InitialSetupService.run(ds, cfg, InitialSetupRequest("alice", "secret1234", "alice@press.local")) shouldBe Right(())
     val bobId = Using.resource(ds.getConnection): c =>
@@ -194,9 +194,9 @@ final class PressCacheIntegrationSpec extends AnyFunSuite, Matchers:
     val alice = AuthUser(1L, "alice", isAdmin = true, passwordChangeRequired = false)
     val bob = AuthUser(bobId, "bob", isAdmin = false, passwordChangeRequired = false)
 
-    val (feedId, aliceSub, bobSub) = Using.resource(ds.getConnection): c =>
-      val fid = JdbcFeedRepository.insertBare(c, "https://example.com/shared.xml")
-      val items = (1 to 3).map: i =>
+    val (aliceSub, aliceSub2, bobSub) = Using.resource(ds.getConnection): c =>
+      val fid1 = JdbcFeedRepository.insertBare(c, "https://example.com/shared.xml")
+      val items1 = (1 to 3).map: i =>
         JdbcFeedEntryRepository.FeedItemUpsert(
           guid = s"g-$i",
           url = Some(s"https://example.com/$i"),
@@ -206,34 +206,50 @@ final class PressCacheIntegrationSpec extends AnyFunSuite, Matchers:
           content = Some(s"<p>Body $i</p>"),
           contentMime = Some("text/html")
         )
-      val _ = JdbcFeedEntryRepository.upsertFeedItems(c, fid, items)
-      val aSub = JdbcFeedSubscriptionRepository.insert(c, alice.userId, fid, None, "Shared", 0)
-      val bSub = JdbcFeedSubscriptionRepository.insert(c, bob.userId, fid, None, "Shared", 0)
-      (fid, aSub, bSub)
+      val _ = JdbcFeedEntryRepository.upsertFeedItems(c, fid1, items1)
+      val fid2 = JdbcFeedRepository.insertBare(c, "https://example.com/second.xml")
+      val items2 = (1 to 2).map: i =>
+        JdbcFeedEntryRepository.FeedItemUpsert(
+          guid = s"s2-$i",
+          url = Some(s"https://example.com/s2/$i"),
+          author = Some("Author"),
+          published = Some(Instant.ofEpochMilli(1_700_000_100_000L + i * 1000L)),
+          title = Some(s"Second Feed $i"),
+          content = Some(s"<p>Body $i</p>"),
+          contentMime = Some("text/html")
+        )
+      val _ = JdbcFeedEntryRepository.upsertFeedItems(c, fid2, items2)
+      val aSub1 = JdbcFeedSubscriptionRepository.insert(c, alice.userId, fid1, None, "Shared", 0)
+      val aSub2 = JdbcFeedSubscriptionRepository.insert(c, alice.userId, fid2, None, "Second", 1)
+      val bSub = JdbcFeedSubscriptionRepository.insert(c, bob.userId, fid1, None, "Shared", 0)
+      (aSub1, aSub2, bSub)
 
-    // Populate cache for both users; verify strict isolation
+    // Populate cache for both users; verify per-subscription entries & strict user isolation
     val aliceTree1 = CategoryService.getTree(ds, alice)
-    aliceTree1.feeds.head.unread shouldBe Some(3)
-    PressCache.current.unreadStats.get(alice.userId) shouldBe defined
-    PressCache.current.unreadStats.get(bob.userId) shouldBe None
+    aliceTree1.feeds.find(_.id.contains(aliceSub)).flatMap(_.unread) shouldBe Some(3)
+    aliceTree1.feeds.find(_.id.contains(aliceSub2)).flatMap(_.unread) shouldBe Some(2)
+    PressCache.current.unreadStats.get((alice.userId, aliceSub)) shouldBe defined
+    PressCache.current.unreadStats.get((alice.userId, aliceSub2)) shouldBe defined
+    PressCache.current.unreadStats.get((bob.userId, bobSub)) shouldBe None
 
     val bobTree1 = CategoryService.getTree(ds, bob)
     bobTree1.feeds.head.unread shouldBe Some(3)
-    PressCache.current.unreadStats.get(bob.userId) shouldBe defined
+    PressCache.current.unreadStats.get((bob.userId, bobSub)) shouldBe defined
 
-    // Alice marks one entry read -> invalidates Alice only, Bob stays cached at 3
-    val aliceEntries = CategoryService
-      .entries(ds, alice, Some("all"), Some("UNREAD"), None, 0, 10, Some("DESC"), None, None, None, includeContent = false)
+    // Alice marks one entry in aliceSub read -> invalidates ONLY (alice, aliceSub), keeping aliceSub2 & bob warm!
+    val aliceSubEntries = FeedService
+      .entries(ds, alice, aliceSub, Some("UNREAD"), None, 0, 10, Some("DESC"), None, includeContent = false)
       .toOption
       .get
       .entries
-    EntryService.mark(ds, alice, MarkRequest(aliceEntries.head.id, Some(true), None, None, None, None)) shouldBe Right(())
-    PressCache.current.unreadStats.get(alice.userId) shouldBe None
-    PressCache.current.unreadStats.get(bob.userId) shouldBe defined
-    CategoryService.getTree(ds, alice).feeds.head.unread shouldBe Some(2)
+    EntryService.mark(ds, alice, MarkRequest(aliceSubEntries.head.id, Some(true), None, None, None, None)) shouldBe Right(())
+    PressCache.current.unreadStats.get((alice.userId, aliceSub)) shouldBe None
+    PressCache.current.unreadStats.get((alice.userId, aliceSub2)) shouldBe defined
+    PressCache.current.unreadStats.get((bob.userId, bobSub)) shouldBe defined
+    CategoryService.getTree(ds, alice).feeds.find(_.id.contains(aliceSub)).flatMap(_.unread) shouldBe Some(2)
     CategoryService.getTree(ds, bob).feeds.head.unread shouldBe Some(3)
 
-    // Filter modification on Alice invalidates unreadStats and matches filtered path
+    // Filter modification on aliceSub invalidates ONLY aliceSub; mixed filtered + unfiltered subscriptions stay accurate
     val modRes = FeedService.modify(
       ds,
       alice,
@@ -249,23 +265,24 @@ final class PressCacheIntegrationSpec extends AnyFunSuite, Matchers:
       )
     )
     modRes shouldBe Right(())
-    PressCache.current.unreadStats.get(alice.userId) shouldBe None
-    CategoryService.getTree(ds, alice).feeds.head.unread shouldBe Some(1)
+    PressCache.current.unreadStats.get((alice.userId, aliceSub)) shouldBe None
+    PressCache.current.unreadStats.get((alice.userId, aliceSub2)) shouldBe defined
+    val aliceMixedTree = CategoryService.getTree(ds, alice)
+    aliceMixedTree.feeds.find(_.id.contains(aliceSub)).flatMap(_.unread) shouldBe Some(1)
+    aliceMixedTree.feeds.find(_.id.contains(aliceSub2)).flatMap(_.unread) shouldBe Some(2)
 
-    // Generation guard prevents stale concurrent compute from poisoning cache after invalidation
-    PressCache.current.invalidateUnreadStats(alice.userId)
-    val staleResult = PressCache.current.unreadStatsOrCompute(alice.userId):
-      PressCache.current.invalidateUnreadStats(alice.userId)
+    // Generation guard prevents stale concurrent compute from poisoning cache after per-sub invalidation
+    PressCache.current.invalidateUnreadStatsForSubscription(alice.userId, aliceSub)
+    val staleResult = PressCache.current.unreadStatsForSubscriptions(alice.userId, List(aliceSub)): _ =>
+      PressCache.current.invalidateUnreadStatsForSubscription(alice.userId, aliceSub)
       Map(aliceSub -> (999, None))
     staleResult shouldBe Map(aliceSub -> (999, None))
-    PressCache.current.unreadStats.get(alice.userId) shouldBe None
+    PressCache.current.unreadStats.get((alice.userId, aliceSub)) shouldBe None
 
-    // Feed mark invalidates Bob's unreadStats
+    // Feed mark invalidates ONLY the marked subscription
     FeedService.markFeed(ds, bob, MarkRequest(bobSub.toString, Some(true), None, None, None, None)) shouldBe Right(())
-    PressCache.current.unreadStats.get(bob.userId) shouldBe None
+    PressCache.current.unreadStats.get((bob.userId, bobSub)) shouldBe None
     CategoryService.getTree(ds, bob).feeds.head.unread shouldBe Some(0)
-
-    val _ = feedId
 
   test("unfiltered listEntries defers feed_entry_content lookup to page rows and matches filtered behavior"):
     val (cfg, ds) = testConfig("press_cache_explain_list")

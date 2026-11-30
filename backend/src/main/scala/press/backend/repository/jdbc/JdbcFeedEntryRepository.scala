@@ -661,6 +661,17 @@ object JdbcFeedEntryRepository:
       Using.resource(st.executeQuery()): rs =>
         if rs.next() then Some(rs.getLong(1)) else None
 
+  def findSubscriptionIdByStatusId(c: Connection, userId: Long, statusId: Long): Option[Long] =
+    Using.resource(
+      c.prepareStatement(
+        "SELECT subscription_id FROM feed_entry_status WHERE id = ? AND user_id = ?"
+      )
+    ): st =>
+      st.setLong(1, statusId)
+      st.setLong(2, userId)
+      Using.resource(st.executeQuery()): rs =>
+        if rs.next() then Some(rs.getLong(1)) else None
+
   def entryVisibleToUser(c: Connection, userId: Long, entryId: Long): Boolean =
     Using.resource(
       c.prepareStatement(

@@ -258,20 +258,66 @@ object JdbcFeedSubscriptionRepository:
         while rs.next() do b += rs.getLong(1)
         b.result()
 
+  def listUserSubscriptionsByFeed(c: Connection, feedId: Long): List[(Long, Long)] =
+    Using.resource(
+      c.prepareStatement("SELECT user_id, id FROM feed_subscription WHERE feed_id = ?")
+    ): st =>
+      st.setLong(1, feedId)
+      Using.resource(st.executeQuery()): rs =>
+        val b = List.newBuilder[(Long, Long)]
+        while rs.next() do b += (rs.getLong(1) -> rs.getLong(2))
+        b.result()
+
   def unreadStatsBySubscription(c: Connection, userId: Long): Map[Long, (Int, Option[Long])] =
-    val sql =
-      if !hasAnyFilter(c, userId) then
-        """SELECT fs.id,
-          |CAST(COUNT(*) AS INT) AS unread,
-          |MAX(COALESCE(fe.published, fe.inserted_at)) AS newest
-          |FROM feed_subscription fs
-          |JOIN feed_entry fe ON fe.feed_id = fs.feed_id
-          |LEFT JOIN feed_entry_status fes
-          |  ON fes.entry_id = fe.id AND fes.user_id = fs.user_id AND fes.subscription_id = fs.id
-          |WHERE fs.user_id = ?
-          |  AND (fes.id IS NULL OR fes.is_read = FALSE)
-          |GROUP BY fs.id""".stripMargin
-      else
+    unreadStatsBySubscriptions(c, userId, None)
+
+  def unreadStatsBySubscriptions(
+      c: Connection,
+      userId: Long,
+      subscriptionIds: Option[List[Long]] = None
+  ): Map[Long, (Int, Option[Long])] =
+    val distinctIds = subscriptionIds.map(_.distinct)
+    if distinctIds.contains(Nil) then return Map.empty
+
+    val subInClause = distinctIds match
+      case Some(ids) => s" AND fs.id IN (${List.fill(ids.size)("?").mkString(",")})"
+      case None => ""
+
+    def runStatsQuery(sql: String): Map[Long, (Int, Option[Long])] =
+      Using.resource(c.prepareStatement(sql)): st =>
+        st.setLong(1, userId)
+        var i = 2
+        distinctIds.foreach: ids =>
+          ids.foreach: sid =>
+            st.setLong(i, sid)
+            i += 1
+        Using.resource(st.executeQuery()): rs =>
+          val b = Map.newBuilder[Long, (Int, Option[Long])]
+          while rs.next() do
+            val newestTs = rs.getTimestamp(3)
+            val newestMs =
+              if rs.wasNull() then None
+              else Some(newestTs.toInstant.toEpochMilli)
+            b += rs.getLong(1) -> (rs.getInt(2), newestMs)
+          b.result()
+
+    val unfilteredSql =
+      s"""SELECT fs.id,
+        |CAST(COUNT(*) AS INT) AS unread,
+        |MAX(COALESCE(fe.published, fe.inserted_at)) AS newest
+        |FROM feed_subscription fs
+        |JOIN feed_entry fe ON fe.feed_id = fs.feed_id
+        |LEFT JOIN feed_entry_status fes
+        |  ON fes.entry_id = fe.id AND fes.user_id = fs.user_id AND fes.subscription_id = fs.id
+        |WHERE fs.user_id = ?$subInClause
+        |  AND TRIM(COALESCE(fs.filter, '')) = ''
+        |  AND (fes.id IS NULL OR fes.is_read = FALSE)
+        |GROUP BY fs.id""".stripMargin
+
+    val unfiltered = runStatsQuery(unfilteredSql)
+    if !hasAnyFilter(c, userId, distinctIds) then unfiltered
+    else
+      val filteredSql =
         s"""SELECT fs.id,
           |CAST(COUNT(*) AS INT) AS unread,
           |MAX(COALESCE(fe.published, fe.inserted_at)) AS newest
@@ -280,21 +326,12 @@ object JdbcFeedSubscriptionRepository:
           |LEFT JOIN feed_entry_status fes
           |  ON fes.entry_id = fe.id AND fes.user_id = fs.user_id AND fes.subscription_id = fs.id
           |LEFT JOIN feed_entry_content fec ON fec.entry_id = fe.id
-          |WHERE fs.user_id = ?
+          |WHERE fs.user_id = ?$subInClause
+          |  AND TRIM(COALESCE(fs.filter, '')) <> ''
           |  AND (fes.id IS NULL OR fes.is_read = FALSE)
           |  AND $subscriptionTextFilterPredicate
           |GROUP BY fs.id""".stripMargin
-    Using.resource(c.prepareStatement(sql)): st =>
-      st.setLong(1, userId)
-      Using.resource(st.executeQuery()): rs =>
-        val b = Map.newBuilder[Long, (Int, Option[Long])]
-        while rs.next() do
-          val newestTs = rs.getTimestamp(3)
-          val newestMs =
-            if rs.wasNull() then None
-            else Some(newestTs.toInstant.toEpochMilli)
-          b += rs.getLong(1) -> (rs.getInt(2), newestMs)
-        b.result()
+      unfiltered ++ runStatsQuery(filteredSql)
 
   def unreadCountBySubscription(c: Connection, userId: Long): Map[Long, Int] =
     unreadStatsBySubscription(c, userId).map { case (k, v) => k -> v._1 }

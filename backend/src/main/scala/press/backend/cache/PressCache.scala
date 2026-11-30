@@ -55,8 +55,8 @@ final class PressCache(val config: CacheConfig, val metrics: PressMetrics = Pres
       metrics = metrics.cacheCategoryTree
     )
 
-  val unreadStats: LruCache[Long, Map[Long, (Int, Option[Long])]] =
-    new LruCache[Long, Map[Long, (Int, Option[Long])]](
+  val unreadStats: LruCache[(Long, Long), (Int, Option[Long])] =
+    new LruCache[(Long, Long), (Int, Option[Long])](
       if config.enabled then config.unreadStatsMax else 0,
       ttl = Option.when(config.unreadStatsTtl.toMillis > 0L)(config.unreadStatsTtl),
       metrics = metrics.cacheUnreadStats
@@ -64,7 +64,8 @@ final class PressCache(val config: CacheConfig, val metrics: PressMetrics = Pres
 
   private val unreadStatsLock = new Object
   private var unreadStatsGlobalVersion: Long = 0L
-  private val unreadStatsVersions = new java.util.HashMap[Long, Long]()
+  private val unreadStatsUserVersions = new java.util.HashMap[Long, Long]()
+  private val unreadStatsSubVersions = new java.util.HashMap[(Long, Long), Long]()
   private val feedRefreshTimestamps = new java.util.concurrent.ConcurrentHashMap[Long, FeedRefreshTimestamp]()
 
   val userAuthBasic: LruCache[(String, String), AuthUser] =
@@ -80,33 +81,65 @@ final class PressCache(val config: CacheConfig, val metrics: PressMetrics = Pres
       metrics = metrics.cacheAuthApiKey
     )
 
-  def unreadStatsOrCompute(
-    userId: Long
-  )(compute: => Map[Long, (Int, Option[Long])]): Map[Long, (Int, Option[Long])] =
-    unreadStats.get(userId) match
-      case Some(cached) => cached
-      case None =>
-        val (globalBefore, userBefore) = unreadStatsLock.synchronized:
-          (unreadStatsGlobalVersion, unreadStatsVersions.getOrDefault(userId, 0L))
-        val computed = compute
+  def unreadStatsForSubscriptions(
+    userId: Long,
+    subscriptionIds: Seq[Long]
+  )(
+    computeMissing: List[Long] => Map[Long, (Int, Option[Long])]
+  ): Map[Long, (Int, Option[Long])] =
+    val uniqueIds = subscriptionIds.distinct.toList
+    if uniqueIds.isEmpty then Map.empty
+    else
+      val hits = Map.newBuilder[Long, (Int, Option[Long])]
+      val missing = List.newBuilder[Long]
+      uniqueIds.foreach: sid =>
+        unreadStats.get((userId, sid)) match
+          case Some(v) => hits += (sid -> v)
+          case None => missing += sid
+      val missingIds = missing.result()
+      if missingIds.isEmpty then hits.result()
+      else
+        val (globalBefore, userBefore, subVersionsBefore) = unreadStatsLock.synchronized:
+          val subsMap = missingIds.map(sid => sid -> unreadStatsSubVersions.getOrDefault((userId, sid), 0L)).toMap
+          (unreadStatsGlobalVersion, unreadStatsUserVersions.getOrDefault(userId, 0L), subsMap)
+        val computed = computeMissing(missingIds)
         unreadStatsLock.synchronized:
           if unreadStatsGlobalVersion == globalBefore &&
-            unreadStatsVersions.getOrDefault(userId, 0L) == userBefore
-          then unreadStats.put(userId, computed)
-        computed
+            unreadStatsUserVersions.getOrDefault(userId, 0L) == userBefore
+          then
+            missingIds.foreach: sid =>
+              if unreadStatsSubVersions.getOrDefault((userId, sid), 0L) == subVersionsBefore(sid) then
+                unreadStats.put((userId, sid), computed.getOrElse(sid, (0, None)))
+        missingIds.foreach: sid =>
+          hits += (sid -> computed.getOrElse(sid, (0, None)))
+        hits.result()
 
   def invalidateUnreadStats(userId: Long): Unit =
     unreadStatsLock.synchronized:
-      val next = unreadStatsVersions.getOrDefault(userId, 0L) + 1L
-      val _ = unreadStatsVersions.put(userId, next)
-      unreadStats.invalidate(userId)
+      val next = unreadStatsUserVersions.getOrDefault(userId, 0L) + 1L
+      val _ = unreadStatsUserVersions.put(userId, next)
+      unreadStats.invalidateIf((k, _) => k._1 == userId)
+
+  def invalidateUnreadStatsForSubscription(userId: Long, subscriptionId: Long): Unit =
+    unreadStatsLock.synchronized:
+      val key = (userId, subscriptionId)
+      val next = unreadStatsSubVersions.getOrDefault(key, 0L) + 1L
+      val _ = unreadStatsSubVersions.put(key, next)
+      unreadStats.invalidate(key)
+
+  def invalidateUnreadStatsForSubscriptions(pairs: Iterable[(Long, Long)]): Unit =
+    unreadStatsLock.synchronized:
+      pairs.foreach: key =>
+        val next = unreadStatsSubVersions.getOrDefault(key, 0L) + 1L
+        val _ = unreadStatsSubVersions.put(key, next)
+        unreadStats.invalidate(key)
 
   def invalidateUnreadStatsForUsers(userIds: Iterable[Long]): Unit =
     unreadStatsLock.synchronized:
       userIds.foreach: uid =>
-        val next = unreadStatsVersions.getOrDefault(uid, 0L) + 1L
-        val _ = unreadStatsVersions.put(uid, next)
-        unreadStats.invalidate(uid)
+        val next = unreadStatsUserVersions.getOrDefault(uid, 0L) + 1L
+        val _ = unreadStatsUserVersions.put(uid, next)
+        unreadStats.invalidateIf((k, _) => k._1 == uid)
 
   def invalidateUser(userId: Long): Unit =
     userSettings.invalidate(userId)
@@ -184,7 +217,8 @@ final class PressCache(val config: CacheConfig, val metrics: PressMetrics = Pres
     categoryTree.invalidateAll()
     unreadStatsLock.synchronized:
       unreadStatsGlobalVersion += 1L
-      unreadStatsVersions.clear()
+      unreadStatsUserVersions.clear()
+      unreadStatsSubVersions.clear()
       unreadStats.invalidateAll()
     userAuthBasic.invalidateAll()
     userAuthApiKey.invalidateAll()
