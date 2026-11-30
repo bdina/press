@@ -824,34 +824,55 @@ object JdbcFeedEntryRepository:
   )
 
   def ensureEntryStatusRow(c: Connection, userId: Long, subscriptionId: Long, entryId: Long): Long =
-    val existingId =
-      Using.resource(
-        c.prepareStatement(
-          """SELECT id FROM feed_entry_status WHERE user_id = ? AND subscription_id = ? AND entry_id = ?"""
-        )
-      ): st =>
-        st.setLong(1, userId)
-        st.setLong(2, subscriptionId)
-        st.setLong(3, entryId)
-        Using.resource(st.executeQuery()): rs =>
-          if rs.next() then Some(rs.getLong(1)) else None
-    existingId match
-      case Some(id) => id
-      case None =>
+    ensureEntryStatusRows(c, userId, Seq((subscriptionId, entryId)))((subscriptionId, entryId))
+
+  def ensureEntryStatusRows(
+      c: Connection,
+      userId: Long,
+      pairs: Seq[(Long, Long)]
+  ): Map[(Long, Long), Long] =
+    val distinctPairs = pairs.distinct
+    if distinctPairs.isEmpty then Map.empty
+    else
+      val prevAutoCommit = c.getAutoCommit
+      if prevAutoCommit then c.setAutoCommit(false)
+      try
+        val result = Map.newBuilder[(Long, Long), Long]
         Using.resource(
           c.prepareStatement(
-            """INSERT INTO feed_entry_status (user_id, subscription_id, entry_id, is_read, starred)
-              |VALUES (?, ?, ?, FALSE, FALSE)""".stripMargin,
-            java.sql.Statement.RETURN_GENERATED_KEYS
+            """SELECT id FROM feed_entry_status WHERE user_id = ? AND subscription_id = ? AND entry_id = ?"""
           )
-        ): st =>
-          st.setLong(1, userId)
-          st.setLong(2, subscriptionId)
-          st.setLong(3, entryId)
-          st.executeUpdate()
-          Using.resource(st.getGeneratedKeys): k =>
-            k.next()
-            k.getLong(1)
+        ): selectSt =>
+          Using.resource(
+            c.prepareStatement(
+              """INSERT INTO feed_entry_status (user_id, subscription_id, entry_id, is_read, starred)
+                |VALUES (?, ?, ?, FALSE, FALSE)""".stripMargin,
+              java.sql.Statement.RETURN_GENERATED_KEYS
+            )
+          ): insertSt =>
+            distinctPairs.foreach: (subscriptionId, entryId) =>
+              selectSt.setLong(1, userId)
+              selectSt.setLong(2, subscriptionId)
+              selectSt.setLong(3, entryId)
+              val existingId = Using.resource(selectSt.executeQuery()): rs =>
+                if rs.next() then Some(rs.getLong(1)) else None
+              val statusId = existingId.getOrElse:
+                insertSt.setLong(1, userId)
+                insertSt.setLong(2, subscriptionId)
+                insertSt.setLong(3, entryId)
+                val _ = insertSt.executeUpdate()
+                Using.resource(insertSt.getGeneratedKeys): k =>
+                  val _ = k.next()
+                  k.getLong(1)
+              result += ((subscriptionId, entryId) -> statusId)
+        if prevAutoCommit then c.commit()
+        result.result()
+      catch
+        case e: Exception =>
+          if prevAutoCommit then c.rollback()
+          throw e
+      finally
+        if prevAutoCommit then c.setAutoCommit(true)
 
   def greaderListItemCandidates(
       c: Connection,

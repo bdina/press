@@ -286,15 +286,13 @@ object GReaderService:
               )
               val hasMore = candidates.length > n.max(1).min(5000)
               val page = if hasMore then candidates.dropRight(1) else candidates
+              val missingPairs = page.collect:
+                case row if row.statusIdOpt.isEmpty => (row.subscriptionId, row.entryId)
+              val ensured =
+                if missingPairs.isEmpty then Map.empty[(Long, Long), Long]
+                else JdbcFeedEntryRepository.ensureEntryStatusRows(c, userId, missingPairs)
               val statusIds = page.map: row =>
-                row.statusIdOpt.getOrElse(
-                  JdbcFeedEntryRepository.ensureEntryStatusRow(
-                    c,
-                    userId,
-                    row.subscriptionId,
-                    row.entryId
-                  )
-                )
+                row.statusIdOpt.getOrElse(ensured((row.subscriptionId, row.entryId)))
               val refs = statusIds.map(id => JsObject("id" -> JsString(id.toString)))
               val base = JsObject("itemRefs" -> JsArray(refs.toVector))
               if hasMore then

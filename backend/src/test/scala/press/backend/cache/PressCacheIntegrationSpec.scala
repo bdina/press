@@ -557,3 +557,52 @@ final class PressCacheIntegrationSpec extends AnyFunSuite, Matchers:
         scanCounts should not be empty
         scanCounts.max should be <= 4
       val _ = subId
+
+  test("ensureEntryStatusRows batches missing rows idempotently and preserves autoCommit mode"):
+    val (cfg, ds) = testConfig("press_cache_batch_status")
+    InitialSetupService.run(ds, cfg, InitialSetupRequest("guser", "secret1234", "g@press.local")) shouldBe Right(())
+    val userId = 1L
+
+    val (subId, entryIds) = Using.resource(ds.getConnection): c =>
+      val fid = JdbcFeedRepository.insertBare(c, "https://example.com/batch.xml")
+      val items = (1 to 5).map: i =>
+        JdbcFeedEntryRepository.FeedItemUpsert(
+          guid = s"b-$i",
+          url = Some(s"https://example.com/b/$i"),
+          author = Some("Author"),
+          published = Some(Instant.ofEpochMilli(1_700_000_000_000L + i * 1000L)),
+          title = Some(s"Batch $i"),
+          content = Some(s"<p>Body $i</p>"),
+          contentMime = Some("text/html")
+        )
+      val _ = JdbcFeedEntryRepository.upsertFeedItems(c, fid, items)
+      val sid = JdbcFeedSubscriptionRepository.insert(c, userId, fid, None, "Batch Feed", 0)
+      val eids = (1 to 5).map(i => PressCache.current.entryGuid.get((fid, s"b-$i")).get).toList
+      (sid, eids)
+
+    Using.resource(ds.getConnection): c =>
+      c.getAutoCommit shouldBe true
+      // Pre-create one status row
+      val existingId = JdbcFeedEntryRepository.ensureEntryStatusRow(c, userId, subId, entryIds.head)
+      c.getAutoCommit shouldBe true
+
+      // Batch mix of existing, missing, and duplicate pairs
+      val pairs = entryIds.map(eid => (subId, eid)) :+ (subId, entryIds(1))
+      val created = JdbcFeedEntryRepository.ensureEntryStatusRows(c, userId, pairs)
+      c.getAutoCommit shouldBe true
+      created.size shouldBe 5
+      created((subId, entryIds.head)) shouldBe existingId
+      created.values.toSet.size shouldBe 5
+
+      // Second call returns exact same IDs without inserting duplicates
+      val again = JdbcFeedEntryRepository.ensureEntryStatusRows(c, userId, pairs)
+      again shouldBe created
+
+      // Also preserves caller-managed transaction when autoCommit = false
+      c.setAutoCommit(false)
+      try
+        val inTx = JdbcFeedEntryRepository.ensureEntryStatusRows(c, userId, Seq((subId, entryIds.last)))
+        c.getAutoCommit shouldBe false
+        inTx((subId, entryIds.last)) shouldBe created((subId, entryIds.last))
+        c.commit()
+      finally c.setAutoCommit(true)
