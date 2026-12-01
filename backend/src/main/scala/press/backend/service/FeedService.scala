@@ -42,6 +42,56 @@ object FeedService:
       i += 1
     sb.toString
 
+  private final case class ParsedFeedFetch(
+      resolvedUrl: String,
+      title: Option[String],
+      link: Option[String],
+      items: List[JdbcFeedEntryRepository.FeedItemUpsert],
+      fetchedAt: Instant,
+      etag: Option[String],
+      lastModified: Option[String],
+      bodyHash: String
+  )
+
+  private def fetchAndParseFeed(url: String, maxFeedBytes: Int): Either[ApiError, ParsedFeedFetch] =
+    RssHttpFetch.fetchOrDiscover(url, maxFeedBytes) match
+      case Left(msg) => Left(ApiError(msg, Some("FETCH_FAILED")))
+      case Right(RssHttpFetch.FetchResult.NotModified) =>
+        Left(ApiError("unexpected 304 not modified", Some("FETCH_FAILED")))
+      case Right(RssHttpFetch.FetchResult.Modified(result)) =>
+        val fetchedAt = Instant.now()
+        val bodyHash = sha256Hex(result.bytes)
+        RssParser.parse(result.bytes) match
+          case Left(msg) => Left(ApiError(msg, Some("PARSE_FAILED")))
+          case Right((title, link, items)) =>
+            Right(
+              ParsedFeedFetch(
+                resolvedUrl = result.resolvedUrl,
+                title = title,
+                link = link,
+                items = items,
+                fetchedAt = fetchedAt,
+                etag = result.etag,
+                lastModified = result.lastModified,
+                bodyHash = bodyHash
+              )
+            )
+
+  private def persistFetchedFeed(
+      c: java.sql.Connection,
+      feedId: Long,
+      title: Option[String],
+      link: Option[String],
+      items: Seq[JdbcFeedEntryRepository.FeedItemUpsert],
+      fetchedAt: Instant
+  ): (JdbcFeedEntryRepository.UpsertSummary, List[(Long, Long)]) =
+    JdbcFeedRepository.updateAfterSuccessfulFetch(c, feedId, title, link, fetchedAt)
+    val summary = JdbcFeedEntryRepository.upsertFeedItems(c, feedId, items)
+    val affected =
+      if summary.changed > 0 then JdbcFeedSubscriptionRepository.listUserSubscriptionsByFeed(c, feedId)
+      else Nil
+    (summary, affected)
+
   def fetchInfo(req: FeedInfoRequest): Either[ApiError, FeedInfo] =
     fetchInfo(req, DefaultMaxFeedBytes)
 
@@ -49,15 +99,7 @@ object FeedService:
     val url = req.url.trim
     if url.isEmpty then Left(ApiError("url is required", Some("VALIDATION")))
     else
-      RssHttpFetch.fetchOrDiscover(url, maxFeedBytes) match
-        case Left(msg) => Left(ApiError(msg, Some("FETCH_FAILED")))
-        case Right(RssHttpFetch.FetchResult.NotModified) =>
-          Left(ApiError("unexpected 304 not modified", Some("FETCH_FAILED")))
-        case Right(RssHttpFetch.FetchResult.Modified(fetched)) =>
-          RssParser.parse(fetched.bytes) match
-            case Left(msg) => Left(ApiError(msg, Some("PARSE_FAILED")))
-            case Right((ftitle, flink, _)) =>
-              Right(FeedInfo(fetched.resolvedUrl, ftitle.orElse(flink)))
+      fetchAndParseFeed(url, maxFeedBytes).map(p => FeedInfo(p.resolvedUrl, p.title.orElse(p.link)))
 
   def subscribe(ds: DataSource, auth: AuthUser, body: SubscribeRequest): Either[ApiError, Long] =
     subscribe(ds, auth, body, DefaultMaxFeedBytes)
@@ -76,20 +118,9 @@ object FeedService:
       parseCategoryId(body.categoryId) match
         case Left(e) => Left(e)
         case Right(catOpt) =>
-          val fetched =
-            RssHttpFetch.fetchOrDiscover(url, maxFeedBytes) match
-              case Left(msg) => Left(ApiError(msg, Some("FETCH_FAILED")))
-              case Right(RssHttpFetch.FetchResult.NotModified) =>
-                Left(ApiError("unexpected 304 not modified", Some("FETCH_FAILED")))
-              case Right(RssHttpFetch.FetchResult.Modified(result)) =>
-                val fetchedAt = Instant.now()
-                val bodyHash = sha256Hex(result.bytes)
-                RssParser.parse(result.bytes) match
-                  case Left(msg) => Left(ApiError(msg, Some("PARSE_FAILED")))
-                  case Right(triple) => Right((result.resolvedUrl, triple, fetchedAt, result.etag, result.lastModified, bodyHash))
-          fetched match
+          fetchAndParseFeed(url, maxFeedBytes) match
             case Left(e) => Left(e)
-            case Right((resolvedUrl, (ft, fl, items), fetchedAt, etagOpt, lmOpt, bodyHash)) =>
+            case Right(parsed) =>
               Using.resource(ds.getConnection): c =>
                 c.setAutoCommit(false)
                 try
@@ -100,24 +131,23 @@ object FeedService:
                     Left(ApiError("category not found", Some("NOT_FOUND")))
                   else
                     val feedId =
-                      JdbcFeedRepository.findIdByRssUrl(c, resolvedUrl).getOrElse(JdbcFeedRepository.insertBare(c, resolvedUrl))
+                      JdbcFeedRepository
+                        .findIdByRssUrl(c, parsed.resolvedUrl)
+                        .getOrElse(JdbcFeedRepository.insertBare(c, parsed.resolvedUrl))
                     if JdbcFeedSubscriptionRepository.userHasFeed(c, auth.userId, feedId) then
                       c.rollback()
                       Left(ApiError("already subscribed", Some("BAD_REQUEST")))
                     else
-                      JdbcFeedRepository.updateAfterSuccessfulFetch(c, feedId, ft, fl, fetchedAt)
-                      val upsertSummary = JdbcFeedEntryRepository.upsertFeedItems(c, feedId, items)
+                      val (_, existingAffected) =
+                        persistFetchedFeed(c, feedId, parsed.title, parsed.link, parsed.items, parsed.fetchedAt)
                       val pos = JdbcFeedSubscriptionRepository.nextPosition(c, auth.userId, catOpt)
                       val subId =
                         JdbcFeedSubscriptionRepository.insert(c, auth.userId, feedId, catOpt, title, pos)
-                      val affectedSubs =
-                        if upsertSummary.changed > 0 then
-                          (JdbcFeedSubscriptionRepository.listUserSubscriptionsByFeed(c, feedId) :+ (auth.userId -> subId)).distinct
-                        else List(auth.userId -> subId)
+                      val affectedSubs = (existingAffected :+ (auth.userId -> subId)).distinct
                       c.commit()
                       press.backend.cache.PressCache.current.feedHttpState.put(
                         feedId,
-                        press.backend.cache.FeedHttpState(etagOpt, lmOpt, Some(bodyHash))
+                        press.backend.cache.FeedHttpState(parsed.etag, parsed.lastModified, Some(parsed.bodyHash))
                       )
                       press.backend.cache.PressCache.current.invalidateCategoryTree(auth.userId)
                       press.backend.cache.PressCache.current.invalidateUnreadStatsForSubscriptions(affectedSubs)
@@ -363,11 +393,7 @@ object FeedService:
               Using.resource(ds.getConnection): c =>
                 c.setAutoCommit(false)
                 try
-                  JdbcFeedRepository.updateAfterSuccessfulFetch(c, feedId, ft, fl, fetchedAt)
-                  val summary = JdbcFeedEntryRepository.upsertFeedItems(c, feedId, items)
-                  val affectedSubs =
-                    if summary.changed > 0 then JdbcFeedSubscriptionRepository.listUserSubscriptionsByFeed(c, feedId)
-                    else Nil
+                  val (summary, affectedSubs) = persistFetchedFeed(c, feedId, ft, fl, items, fetchedAt)
                   c.commit()
                   cache.recordFeedRefreshInMemory(feedId, fetchedAt, persistedToDb = true, Some(fetchedAt))
                   if affectedSubs.nonEmpty then
@@ -482,25 +508,13 @@ object FeedService:
               case _ => false
             if categoryMissing then Left(ApiError("category not found", Some("NOT_FOUND")))
             else
-              val urlFetched
-                  : Either[ApiError, Option[(String, (Option[String], Option[String], List[JdbcFeedEntryRepository.FeedItemUpsert]), Instant, Option[String], Option[String], String)]] =
+              val urlFetched: Either[ApiError, Option[ParsedFeedFetch]] =
                 body.url match
                   case None => Right(None)
                   case Some(raw) =>
                     val u = raw.trim
                     if u.isEmpty || u == sub.rssUrl.trim then Right(None)
-                    else
-                      RssHttpFetch.fetchOrDiscover(u, maxFeedBytes) match
-                        case Left(msg) => Left(ApiError(msg, Some("FETCH_FAILED")))
-                        case Right(RssHttpFetch.FetchResult.NotModified) =>
-                          Left(ApiError("unexpected 304 not modified", Some("FETCH_FAILED")))
-                        case Right(RssHttpFetch.FetchResult.Modified(result)) =>
-                          val fetchedAt = Instant.now()
-                          val bodyHash = sha256Hex(result.bytes)
-                          RssParser.parse(result.bytes) match
-                            case Left(msg) => Left(ApiError(msg, Some("PARSE_FAILED")))
-                            case Right((ft, fl, items)) =>
-                              Right(Some((result.resolvedUrl, (ft, fl, items), fetchedAt, result.etag, result.lastModified, bodyHash)))
+                    else fetchAndParseFeed(u, maxFeedBytes).map(Some(_))
               urlFetched match
                 case Left(e) => Left(e)
                 case Right(urlOp) =>
@@ -513,13 +527,13 @@ object FeedService:
                         Left(ApiError("subscription not found", Some("NOT_FOUND")))
                       else
                         val sn = subNow.get
-                        val urlStep: Either[ApiError, Option[(Long, Option[String], Option[String], String, List[(Long, Long)])]] = urlOp match
+                        val urlStep: Either[ApiError, Option[(Long, ParsedFeedFetch, List[(Long, Long)])]] = urlOp match
                           case None => Right(None)
-                          case Some((newUrl, (ft, fl, items), fetchedAt, etagOpt, lmOpt, bodyHash)) =>
+                          case Some(parsed) =>
                             val feedId =
-                              JdbcFeedRepository.findIdByRssUrl(c, newUrl).getOrElse(
-                                JdbcFeedRepository.insertBare(c, newUrl)
-                              )
+                              JdbcFeedRepository
+                                .findIdByRssUrl(c, parsed.resolvedUrl)
+                                .getOrElse(JdbcFeedRepository.insertBare(c, parsed.resolvedUrl))
                             if sn.feedId != feedId && JdbcFeedSubscriptionRepository.userHasFeed(
                                 c,
                                 auth.userId,
@@ -527,8 +541,8 @@ object FeedService:
                               )
                             then Left(ApiError("already subscribed", Some("BAD_REQUEST")))
                             else
-                              JdbcFeedRepository.updateAfterSuccessfulFetch(c, feedId, ft, fl, fetchedAt)
-                              val summary = JdbcFeedEntryRepository.upsertFeedItems(c, feedId, items)
+                              val (_, affected) =
+                                persistFetchedFeed(c, feedId, parsed.title, parsed.link, parsed.items, parsed.fetchedAt)
                               if feedId != sn.feedId then
                                 JdbcFeedEntryRepository.deleteStatusesForSubscription(c, body.id)
                                 if !JdbcFeedSubscriptionRepository.updateFeedId(
@@ -538,16 +552,8 @@ object FeedService:
                                     feedId
                                   )
                                 then Left(ApiError("subscription not found", Some("NOT_FOUND")))
-                                else
-                                  val affected =
-                                    if summary.changed > 0 then JdbcFeedSubscriptionRepository.listUserSubscriptionsByFeed(c, feedId)
-                                    else Nil
-                                  Right(Some((feedId, etagOpt, lmOpt, bodyHash, affected)))
-                              else
-                                val affected =
-                                  if summary.changed > 0 then JdbcFeedSubscriptionRepository.listUserSubscriptionsByFeed(c, feedId)
-                                  else Nil
-                                Right(Some((feedId, etagOpt, lmOpt, bodyHash, affected)))
+                                else Right(Some((feedId, parsed, affected)))
+                              else Right(Some((feedId, parsed, affected)))
                         urlStep match
                           case Left(e) =>
                             c.rollback()
@@ -560,10 +566,10 @@ object FeedService:
                                 Left(e)
                               case Right(()) =>
                                 c.commit()
-                                cachedInfoOpt.foreach: (fid, etagOpt, lmOpt, bHash, affectedSubs) =>
+                                cachedInfoOpt.foreach: (fid, parsed, affectedSubs) =>
                                   press.backend.cache.PressCache.current.feedHttpState.put(
                                     fid,
-                                    press.backend.cache.FeedHttpState(etagOpt, lmOpt, Some(bHash))
+                                    press.backend.cache.FeedHttpState(parsed.etag, parsed.lastModified, Some(parsed.bodyHash))
                                   )
                                   if affectedSubs.nonEmpty then
                                     press.backend.cache.PressCache.current.invalidateUnreadStatsForSubscriptions(affectedSubs)
@@ -610,7 +616,7 @@ object FeedService:
           if cleaned.isEmpty then Some(None)
           else Some(Some(cleaned))
 
-  private def rowToSubscription(s: SubscriptionRow, unread: Int): Subscription =
+  private[backend] def rowToSubscription(s: SubscriptionRow, unread: Int): Subscription =
     Subscription(
       id = Some(s.id),
       name = Some(s.title),

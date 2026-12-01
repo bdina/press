@@ -147,14 +147,6 @@ object GReaderService:
         )
       JsObject("tags" -> JsArray((system ++ folders).toVector)).compactPrint
 
-  private def cachedCategories(c: java.sql.Connection, userId: Long): List[JdbcFeedCategoryRepository.CategoryRow] =
-    press.backend.cache.PressCache.current.categoryTree.get(userId) match
-      case Some(cs) => cs
-      case None =>
-        val cs = JdbcFeedCategoryRepository.listByUser(c, userId)
-        press.backend.cache.PressCache.current.categoryTree.put(userId, cs)
-        cs
-
   def unreadCountJson(ds: DataSource, userId: Long, allParam: Option[String]): String =
     val includeZero =
       allParam.exists: a =>
@@ -165,7 +157,10 @@ object GReaderService:
       val stats = press.backend.cache.PressCache.current.unreadStatsForSubscriptions(userId, subs.map(_.id))(missing =>
         JdbcFeedSubscriptionRepository.unreadStatsBySubscriptions(c, userId, Some(missing))
       )
-      val cats = cachedCategories(c, userId)
+      val cats =
+        press.backend.cache.PressCache.current.categoriesForUser(userId)(
+          JdbcFeedCategoryRepository.listByUser(c, userId)
+        )
       def unreadForSub(sid: Long): Int = stats.get(sid).map(_._1).getOrElse(0)
       def newestMsForSub(sid: Long): Option[Long] = stats.get(sid).flatMap(_._2)
       val out = List.newBuilder[JsObject]

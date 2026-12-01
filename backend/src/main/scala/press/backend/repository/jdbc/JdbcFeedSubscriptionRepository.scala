@@ -1,6 +1,7 @@
 package press.backend.repository.jdbc
 
 import java.sql.Connection
+import java.sql.ResultSet
 import java.sql.Timestamp
 import java.time.ZoneOffset
 import scala.util.Using
@@ -27,6 +28,24 @@ object JdbcFeedSubscriptionRepository:
     filter: Option[String]
   )
 
+  private def readSubscriptionRow(rs: ResultSet): SubscriptionRow =
+    val catRaw = rs.getLong(4)
+    val categoryId = if rs.wasNull() then None else Some(catRaw)
+    SubscriptionRow(
+      id = rs.getLong(1),
+      userId = rs.getLong(2),
+      feedId = rs.getLong(3),
+      categoryId = categoryId,
+      title = rs.getString(5),
+      position = rs.getInt(6),
+      lastForceRefresh = Option(rs.getTimestamp(7)),
+      rssUrl = rs.getString(8),
+      feedMessage = Option(rs.getString(9)).filter(_.nonEmpty),
+      errorCount = rs.getInt(10),
+      lastRefresh = Option(rs.getTimestamp(11)).filter(_ => !rs.wasNull()),
+      filter = Option(rs.getString(12)).filter(_.nonEmpty)
+    )
+
   def findByIdForUser(c: Connection, userId: Long, subscriptionId: Long): Option[SubscriptionRow] =
     Using.resource(
       c.prepareStatement(
@@ -41,25 +60,7 @@ object JdbcFeedSubscriptionRepository:
       st.setLong(2, subscriptionId)
       Using.resource(st.executeQuery()): rs =>
         if !rs.next() then None
-        else
-          val catRaw = rs.getLong(4)
-          val categoryId = if rs.wasNull() then None else Some(catRaw)
-          Some(
-            SubscriptionRow(
-              id = rs.getLong(1),
-              userId = rs.getLong(2),
-              feedId = rs.getLong(3),
-              categoryId = categoryId,
-              title = rs.getString(5),
-              position = rs.getInt(6),
-              lastForceRefresh = Option(rs.getTimestamp(7)),
-              rssUrl = rs.getString(8),
-              feedMessage = Option(rs.getString(9)).filter(_.nonEmpty),
-              errorCount = rs.getInt(10),
-              lastRefresh = Option(rs.getTimestamp(11)).filter(_ => !rs.wasNull()),
-              filter = Option(rs.getString(12)).filter(_.nonEmpty)
-            )
-          )
+        else Some(readSubscriptionRow(rs))
 
   def userHasFeed(c: Connection, userId: Long, feedId: Long): Boolean =
     Using.resource(
@@ -194,23 +195,7 @@ object JdbcFeedSubscriptionRepository:
       st.setLong(1, userId)
       Using.resource(st.executeQuery()): rs =>
         val b = List.newBuilder[SubscriptionRow]
-        while rs.next() do
-          val catRaw = rs.getLong(4)
-          val categoryId = if rs.wasNull() then None else Some(catRaw)
-          b += SubscriptionRow(
-            id = rs.getLong(1),
-            userId = rs.getLong(2),
-            feedId = rs.getLong(3),
-            categoryId = categoryId,
-            title = rs.getString(5),
-            position = rs.getInt(6),
-            lastForceRefresh = Option(rs.getTimestamp(7)),
-            rssUrl = rs.getString(8),
-            feedMessage = Option(rs.getString(9)).filter(_.nonEmpty),
-            errorCount = rs.getInt(10),
-            lastRefresh = Option(rs.getTimestamp(11)).filter(_ => !rs.wasNull()),
-            filter = Option(rs.getString(12)).filter(_.nonEmpty)
-          )
+        while rs.next() do b += readSubscriptionRow(rs)
         b.result()
 
   def hasAnyFilter(

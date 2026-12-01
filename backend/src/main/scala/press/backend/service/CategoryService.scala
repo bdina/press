@@ -31,12 +31,9 @@ object CategoryService:
           .getOrElse("Press")
 
   private def cachedCategories(c: Connection, userId: Long): List[CategoryRow] =
-    press.backend.cache.PressCache.current.categoryTree.get(userId) match
-      case Some(cs) => cs
-      case None =>
-        val cs = JdbcFeedCategoryRepository.listByUser(c, userId)
-        press.backend.cache.PressCache.current.categoryTree.put(userId, cs)
-        cs
+    press.backend.cache.PressCache.current.categoriesForUser(userId)(
+      JdbcFeedCategoryRepository.listByUser(c, userId)
+    )
 
   private def cachedUnreadCounts(c: Connection, userId: Long, subIds: Seq[Long]): Map[Long, Int] =
     press.backend.cache.PressCache.current
@@ -55,19 +52,7 @@ object CategoryService:
       def parentName(pid: Option[Long]): Option[String] =
         pid.flatMap(catById.get).map(_.name)
       def toSubscriptionDto(s: JdbcFeedSubscriptionRepository.SubscriptionRow): Subscription =
-        Subscription(
-          id = Some(s.id),
-          name = Some(s.title),
-          feedUrl = Some(s.rssUrl),
-          message = s.feedMessage,
-          errorCount = Some(s.errorCount),
-          lastRefresh = FeedService.effectiveLastRefreshTs(s.feedId, s.lastRefresh).map(JdbcFeedSubscriptionRepository.tsIso),
-          lastForceRefresh = s.lastForceRefresh.map(JdbcFeedSubscriptionRepository.tsIso),
-          unread = Some(unread.getOrElse(s.id, 0)),
-          categoryId = s.categoryId.map(_.toString),
-          position = Some(s.position),
-          filter = s.filter
-        )
+        FeedService.rowToSubscription(s, unread.getOrElse(s.id, 0))
       def buildNode(row: CategoryRow): Category =
         val childRows = cats.filter(_.parentId.contains(row.id)).sortBy(r => (r.position, r.id))
         val childCats = childRows.map(buildNode)
