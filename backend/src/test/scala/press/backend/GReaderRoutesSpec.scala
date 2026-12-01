@@ -754,3 +754,50 @@ final class GReaderRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
       case HttpHeader.ParsingResult.Ok(_, err :: _) if err.summary.contains("Invalid input '/'") =>
       case ok =>
         fail(s"expected fatal or non-fatal parse failure for '/' in token, got $ok")
+
+  test("all action-token protected POST endpoints reject missing or invalid T with 401"):
+    val route = routeWithDs("greader_action_token_guard")
+    Post(
+      "/rest/user/initialSetup",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"toku","password":"webpass123","email":"tok@ex"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    val web = BasicHttpCredentials("toku", "webpass123")
+    var apiPass = ""
+    Post(
+      "/rest/user/profile",
+      HttpEntity(
+        ContentTypes.`application/json`,
+        """{"currentPassword":"webpass123","generateReaderApiPassword":true}"""
+      )
+    ) ~> addCredentials(web) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      apiPass = responseAs[String].parseJson.convertTo[ProfileSaveResponse].readerApiPassword.getOrElse(
+        fail("expected generated reader API password")
+      )
+    var authVal = ""
+    Get(s"/api/greader.php/accounts/ClientLogin?Email=toku&Passwd=$apiPass") ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      authVal =
+        responseAs[String]
+          .linesIterator
+          .find(_.startsWith("Auth="))
+          .getOrElse(fail("no Auth"))
+          .stripPrefix("Auth=")
+          .trim
+    val authH = RawHeader("Authorization", s"GoogleLogin auth=$authVal")
+    val protectedPaths = List(
+      "/api/greader.php/reader/api/0/stream/items/contents",
+      "/api/greader.php/reader/api/0/edit-tag",
+      "/api/greader.php/reader/api/0/subscription/quickadd",
+      "/api/greader.php/reader/api/0/subscription/edit",
+      "/api/greader.php/reader/api/0/rename-tag",
+      "/api/greader.php/reader/api/0/disable-tag"
+    )
+    for path <- protectedPaths do
+      for body <- List("", "T=invalid-token") do
+        Post(path, HttpEntity(ContentTypes.`application/x-www-form-urlencoded`, body)) ~>
+          addHeader(authH) ~> route ~> check:
+          withClue(s"path=$path body=$body"):
+            status shouldBe StatusCodes.Unauthorized
+            responseAs[String] shouldBe "Unauthorized"

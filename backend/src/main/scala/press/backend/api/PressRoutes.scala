@@ -1,9 +1,11 @@
 package press.backend.api
 
+import org.apache.pekko.http.scaladsl.marshalling.ToResponseMarshaller
 import org.apache.pekko.http.scaladsl.model.ContentTypes
 import org.apache.pekko.http.scaladsl.model.HttpCharsets
 import org.apache.pekko.http.scaladsl.model.HttpEntity
 import org.apache.pekko.http.scaladsl.model.MediaTypes
+import org.apache.pekko.http.scaladsl.model.StatusCode
 import org.apache.pekko.http.scaladsl.model.StatusCodes
 import org.apache.pekko.http.scaladsl.model.ContentType
 import org.apache.pekko.http.scaladsl.model.headers.`Cache-Control`
@@ -30,7 +32,6 @@ import press.backend.api.dto.MultipleMarkRequest
 import press.backend.api.dto.FeedInfoRequest
 import press.backend.api.dto.FeedModificationRequest
 import press.backend.api.dto.ProfileModificationRequest
-import press.backend.api.dto.ProfileSaveResponse
 import press.backend.api.dto.RegistrationRequest
 import press.backend.api.dto.ServerInfo
 import press.backend.api.dto.Settings
@@ -62,6 +63,18 @@ import spray.json.JsString
 
 object PressRoutes:
   private val log = LoggerFactory.getLogger(getClass.getName.stripSuffix("$"))
+  private val XmlUtf8 = MediaTypes.`application/xml`.toContentType(HttpCharsets.`UTF-8`)
+
+  private def statusForApiError(
+      err: ApiError,
+      fetchFailureStatus: StatusCode
+  ): StatusCode =
+    err.code match
+      case Some("FORBIDDEN") | Some("FORBIDDEN_ROLE") => StatusCodes.Forbidden
+      case Some("NOT_FOUND") => StatusCodes.NotFound
+      case Some("CONFLICT") => StatusCodes.Conflict
+      case Some("FETCH_FAILED") | Some("PARSE_FAILED") => fetchFailureStatus
+      case _ => StatusCodes.BadRequest
 
   def build(ds: DataSource, cfg: AppConfig, blockingEc: ExecutionContext)(using
       ExecutionContext,
@@ -79,6 +92,24 @@ object PressRoutes:
     if press.backend.cache.PressCache.current.metrics ne metrics then
       val _ = press.backend.cache.PressCache.init(cfg.cache, metrics)
     def rb[A](body: => A) = RouteBlocking.run(body)(using blockingEc)
+    def completeEitherWith[A](
+        work: => Either[ApiError, A],
+        fetchFailureStatus: StatusCode = StatusCodes.BadRequest
+    )(onRight: A => Route): Route =
+      onSuccess(rb(work)):
+        case Right(value) => onRight(value)
+        case Left(err) => complete((statusForApiError(err, fetchFailureStatus), err))
+    def completeEither[A: ToResponseMarshaller](
+        work: => Either[ApiError, A],
+        fetchFailureStatus: StatusCode = StatusCodes.BadRequest
+    ): Route =
+      completeEitherWith(work, fetchFailureStatus)(complete(_))
+    def completeUnit(work: => Either[ApiError, Unit]): Route =
+      completeEitherWith(work)(_ => complete(StatusCodes.OK))
+    def withLongId(raw: String)(inner: Long => Route): Route =
+      raw.toLongOption match
+        case None => complete((StatusCodes.BadRequest, ApiError("invalid id", Some("BAD_REQUEST"))))
+        case Some(id) => inner(id)
     val greaderSessions = GReaderSessionStore.create(ds)
     val authRejectionHandler =
       RejectionHandler
@@ -138,9 +169,7 @@ object PressRoutes:
         post:
           path("user" / "register"):
             entity(as[RegistrationRequest]): req =>
-              onSuccess(rb(RegistrationService.run(ds, cfg, req))):
-                case Right(_) => complete(StatusCodes.OK)
-                case Left(err) => complete((StatusCodes.BadRequest, err)),
+              completeUnit(RegistrationService.run(ds, cfg, req)),
         AuthDirectives.authenticatePress(ds, blockingEc): (auth: AuthUser) =>
           def requirePasswordCurrent(a: AuthUser): Directive0 =
             Directive { inner => ctx =>
@@ -168,14 +197,7 @@ object PressRoutes:
                     complete(UiEventsTokenResponse(token = token, expiresInSeconds = expiresInSeconds)),
                 path("profile" / "deleteAccount"):
                   post:
-                    onSuccess(rb(UserProfileService.deleteOwnAccount(ds, cfg, auth))):
-                      case Right(_) => complete(StatusCodes.OK)
-                      case Left(err) =>
-                        val sc = err.code match
-                          case Some("FORBIDDEN") => StatusCodes.Forbidden
-                          case Some("NOT_FOUND") => StatusCodes.NotFound
-                          case _ => StatusCodes.BadRequest
-                        complete((sc, err)),
+                    completeUnit(UserProfileService.deleteOwnAccount(ds, cfg, auth)),
                 path("profile"):
                   (get:
                     onSuccess(rb(UserProfileService.get(ds, auth))):
@@ -183,22 +205,14 @@ object PressRoutes:
                       case None => complete(StatusCodes.NotFound)
                   ~ post:
                     entity(as[ProfileModificationRequest]): req =>
-                      onSuccess(rb(UserProfileService.save(ds, cfg, auth, req))):
-                        case Right(r: ProfileSaveResponse) => complete(r)
-                        case Left(err) =>
-                          val sc = err.code match
-                            case Some("NOT_FOUND") => StatusCodes.NotFound
-                            case _ => StatusCodes.BadRequest
-                          complete((sc, err))),
+                      completeEither(UserProfileService.save(ds, cfg, auth, req))),
                 requirePasswordCurrent(auth):
                   path("settings"):
                     (get:
                       onSuccess(rb(UserSettingsService.get(ds, auth)))(complete(_))
                     ~ post:
                       entity(as[Settings]): body =>
-                        onSuccess(rb(UserSettingsService.save(ds, auth, body))):
-                          case Right(_) => complete(StatusCodes.OK)
-                          case Left(err) => complete((StatusCodes.BadRequest, err)))
+                        completeUnit(UserSettingsService.save(ds, auth, body)))
               ),
             requirePasswordCurrent(auth):
               concat(
@@ -221,30 +235,22 @@ object PressRoutes:
                       "tag".?,
                       "includeContent".as[Boolean].?(false)
                     ): (id, readType, newerThan, offset, limit, order, keywords, excl, tag, includeContent) =>
-                      onSuccess(
-                        rb(
-                          CategoryService.entries(
-                            ds,
-                            auth,
-                            id,
-                            readType,
-                            newerThan,
-                            offset,
-                            limit,
-                            order,
-                            keywords,
-                            excl,
-                            tag,
-                            includeContent
-                          )
+                      completeEither(
+                        CategoryService.entries(
+                          ds,
+                          auth,
+                          id,
+                          readType,
+                          newerThan,
+                          offset,
+                          limit,
+                          order,
+                          keywords,
+                          excl,
+                          tag,
+                          includeContent
                         )
-                      ):
-                        case Right(e) => complete(e)
-                        case Left(err) =>
-                          val sc = err.code match
-                            case Some("NOT_FOUND") => StatusCodes.NotFound
-                            case _ => StatusCodes.BadRequest
-                          complete((sc, err)),
+                      ),
                 get:
                   path("entriesAsFeed"):
                     parameters(
@@ -258,123 +264,62 @@ object PressRoutes:
                       "excludedSubscriptionIds".?,
                       "tag".?
                     ): (id, readType, newerThan, offset, limit, order, keywords, excl, tag) =>
-                      onSuccess(
-                        rb(
-                          CategoryService.entriesAsRssXml(
-                            ds,
-                            auth,
-                            Some(id),
-                            readType,
-                            newerThan,
-                            offset,
-                            limit,
-                            order,
-                            keywords,
-                            excl,
-                            tag
-                          )
+                      completeEitherWith(
+                        CategoryService.entriesAsRssXml(
+                          ds,
+                          auth,
+                          Some(id),
+                          readType,
+                          newerThan,
+                          offset,
+                          limit,
+                          order,
+                          keywords,
+                          excl,
+                          tag
                         )
-                      ):
-                        case Right(xml) =>
-                          complete(
-                            HttpEntity(
-                              MediaTypes.`application/xml`.toContentType(HttpCharsets.`UTF-8`),
-                              xml
-                            )
-                          )
-                        case Left(err) =>
-                          val sc = err.code match
-                            case Some("NOT_FOUND") => StatusCodes.NotFound
-                            case _ => StatusCodes.BadRequest
-                          complete((sc, err)),
+                      )(xml => complete(HttpEntity(XmlUtf8, xml))),
                 get:
                   path("unreadCount"):
                     onSuccess(rb(CategoryService.unreadCounts(ds, auth)))(complete(_)),
                 post:
                   path("mark"):
                     entity(as[MarkRequest]): req =>
-                      onSuccess(rb(CategoryService.mark(ds, auth, req))):
-                        case Right(_) => complete(StatusCodes.OK)
-                        case Left(err) =>
-                          val sc = err.code match
-                            case Some("NOT_FOUND") => StatusCodes.NotFound
-                            case _ => StatusCodes.BadRequest
-                          complete((sc, err)),
+                      completeUnit(CategoryService.mark(ds, auth, req)),
                 post:
                   path("add"):
                     entity(as[AddCategoryRequest]): req =>
-                      onSuccess(rb(CategoryService.addCategory(ds, auth, req))):
-                        case Right(newId) => complete(newId)
-                        case Left(err) =>
-                          val sc = err.code match
-                            case Some("NOT_FOUND") => StatusCodes.NotFound
-                            case _ => StatusCodes.BadRequest
-                          complete((sc, err)),
+                      completeEither(CategoryService.addCategory(ds, auth, req)),
                 post:
                   path("delete"):
                     entity(as[IdRequest]): req =>
-                      onSuccess(rb(CategoryService.deleteCategory(ds, auth, req.id))):
-                        case Right(_) => complete(StatusCodes.OK)
-                        case Left(err) =>
-                          val sc = err.code match
-                            case Some("NOT_FOUND") => StatusCodes.NotFound
-                            case _ => StatusCodes.BadRequest
-                          complete((sc, err)),
+                      completeUnit(CategoryService.deleteCategory(ds, auth, req.id)),
                 post:
                   path("modify"):
                     entity(as[CategoryModificationRequest]): req =>
-                      onSuccess(rb(CategoryService.modifyCategory(ds, auth, req))):
-                        case Right(_) => complete(StatusCodes.OK)
-                        case Left(err) =>
-                          val sc = err.code match
-                            case Some("NOT_FOUND") => StatusCodes.NotFound
-                            case _ => StatusCodes.BadRequest
-                          complete((sc, err)),
+                      completeUnit(CategoryService.modifyCategory(ds, auth, req)),
                 post:
                   path("collapse"):
                     entity(as[CollapseRequest]): req =>
-                      onSuccess(rb(CategoryService.collapseCategory(ds, auth, req))):
-                        case Right(_) => complete(StatusCodes.OK)
-                        case Left(err) =>
-                          val sc = err.code match
-                            case Some("NOT_FOUND") => StatusCodes.NotFound
-                            case _ => StatusCodes.BadRequest
-                          complete((sc, err))
+                      completeUnit(CategoryService.collapseCategory(ds, auth, req))
               ),
             pathPrefix("feed"):
               concat(
                 post:
                   path("fetch"):
                     entity(as[FeedInfoRequest]): req =>
-                      onSuccess(rb(FeedService.fetchInfo(req, cfg.maxFeedFetchBytes))):
-                        case Right(info) => complete(info)
-                        case Left(err) =>
-                          val sc = err.code match
-                            case Some("FETCH_FAILED") | Some("PARSE_FAILED") => StatusCodes.InternalServerError
-                            case _ => StatusCodes.BadRequest
-                          complete((sc, err)),
+                      completeEither(FeedService.fetchInfo(req, cfg.maxFeedFetchBytes), StatusCodes.InternalServerError),
                 post:
                   path("subscribe"):
                     entity(as[SubscribeRequest]): req =>
-                      onSuccess(rb(FeedService.subscribe(ds, auth, req, cfg.maxFeedFetchBytes))):
-                        case Right(subId) => complete(subId)
-                        case Left(err) =>
-                          val sc = err.code match
-                            case Some("FETCH_FAILED") | Some("PARSE_FAILED") =>
-                              StatusCodes.ServiceUnavailable
-                            case Some("NOT_FOUND") => StatusCodes.NotFound
-                            case _ => StatusCodes.BadRequest
-                          complete((sc, err)),
+                      completeEither(
+                        FeedService.subscribe(ds, auth, req, cfg.maxFeedFetchBytes),
+                        StatusCodes.ServiceUnavailable
+                      ),
                 post:
                   path("unsubscribe"):
                     entity(as[IdRequest]): req =>
-                      onSuccess(rb(FeedService.unsubscribe(ds, auth, req.id))):
-                        case Right(_) => complete(StatusCodes.OK)
-                        case Left(err) =>
-                          val sc = err.code match
-                            case Some("NOT_FOUND") => StatusCodes.NotFound
-                            case _ => StatusCodes.BadRequest
-                          complete((sc, err)),
+                      completeUnit(FeedService.unsubscribe(ds, auth, req.id)),
                 get:
                   path("entries"):
                     parameters(
@@ -387,32 +332,21 @@ object PressRoutes:
                       "keywords".?,
                       "includeContent".as[Boolean].?(false)
                     ): (id, readType, newerThan, offset, limit, order, keywords, includeContent) =>
-                      id.toLongOption match
-                        case None =>
-                          complete((StatusCodes.BadRequest, ApiError("invalid id", Some("BAD_REQUEST"))))
-                        case Some(subId) =>
-                          onSuccess(
-                            rb(
-                              FeedService.entries(
-                                ds,
-                                auth,
-                                subId,
-                                readType,
-                                newerThan,
-                                offset,
-                                limit,
-                                order,
-                                keywords,
-                                includeContent
-                              )
-                            )
-                          ):
-                            case Right(e) => complete(e)
-                            case Left(err) =>
-                              val sc = err.code match
-                                case Some("NOT_FOUND") => StatusCodes.NotFound
-                                case _ => StatusCodes.BadRequest
-                              complete((sc, err)),
+                      withLongId(id): subId =>
+                        completeEither(
+                          FeedService.entries(
+                            ds,
+                            auth,
+                            subId,
+                            readType,
+                            newerThan,
+                            offset,
+                            limit,
+                            order,
+                            keywords,
+                            includeContent
+                          )
+                        ),
                 get:
                   path("entriesAsFeed"):
                     parameters(
@@ -424,164 +358,73 @@ object PressRoutes:
                       "order".?,
                       "keywords".?
                     ): (id, readType, newerThan, offset, limit, order, keywords) =>
-                      id.toLongOption match
-                        case None =>
-                          complete((StatusCodes.BadRequest, ApiError("invalid id", Some("BAD_REQUEST"))))
-                        case Some(subId) =>
-                          onSuccess(
-                            rb(
-                              FeedService.entriesAsRssXml(
-                                ds,
-                                auth,
-                                subId,
-                                readType,
-                                newerThan,
-                                offset,
-                                limit,
-                                order,
-                                keywords,
-                                includeContent = true
-                              )
-                            )
-                          ):
-                            case Right(xml) =>
-                              complete(
-                                HttpEntity(
-                                  MediaTypes.`application/xml`.toContentType(HttpCharsets.`UTF-8`),
-                                  xml
-                                )
-                              )
-                            case Left(err) =>
-                              val sc = err.code match
-                                case Some("NOT_FOUND") => StatusCodes.NotFound
-                                case _ => StatusCodes.BadRequest
-                              complete((sc, err)),
+                      withLongId(id): subId =>
+                        completeEitherWith(
+                          FeedService.entriesAsRssXml(
+                            ds,
+                            auth,
+                            subId,
+                            readType,
+                            newerThan,
+                            offset,
+                            limit,
+                            order,
+                            keywords,
+                            includeContent = true
+                          )
+                        )(xml => complete(HttpEntity(XmlUtf8, xml))),
                 get:
                   path("refreshAll"):
-                    onSuccess(rb(FeedService.refreshAll(ds, auth, cfg.maxFeedFetchBytes))):
-                      case Right(_) => complete(StatusCodes.OK)
-                      case Left(err) => complete((StatusCodes.BadRequest, err)),
+                    completeUnit(FeedService.refreshAll(ds, auth, cfg.maxFeedFetchBytes)),
                 get:
                   path("refresh"):
                     parameters("id"): id =>
-                      id.toLongOption match
-                        case None =>
-                          complete((StatusCodes.BadRequest, ApiError("invalid id", Some("BAD_REQUEST"))))
-                        case Some(subId) =>
-                          onSuccess(rb(FeedService.refreshOne(ds, auth, subId, cfg.maxFeedFetchBytes))):
-                            case Right(_) => complete(StatusCodes.OK)
-                            case Left(err) =>
-                              val sc = err.code match
-                                case Some("NOT_FOUND") => StatusCodes.NotFound
-                                case _ => StatusCodes.BadRequest
-                              complete((sc, err)),
+                      withLongId(id): subId =>
+                        completeUnit(FeedService.refreshOne(ds, auth, subId, cfg.maxFeedFetchBytes)),
                 get:
                   path("favicon" / Segment): raw =>
-                    raw.toLongOption match
-                      case None =>
-                        complete((StatusCodes.BadRequest, ApiError("invalid id", Some("BAD_REQUEST"))))
-                      case Some(sid) =>
-                        onSuccess(rb(FeedService.faviconPng(ds, auth, sid))):
-                          case Right(bytes) =>
-                            complete(HttpEntity(MediaTypes.`image/png`, bytes))
-                          case Left(err) =>
-                            val sc = err.code match
-                              case Some("NOT_FOUND") => StatusCodes.NotFound
-                              case _ => StatusCodes.BadRequest
-                            complete((sc, err)),
+                    withLongId(raw): sid =>
+                      completeEitherWith(FeedService.faviconPng(ds, auth, sid)): bytes =>
+                        complete(HttpEntity(MediaTypes.`image/png`, bytes)),
                 get:
                   path("export"):
                     onSuccess(rb(OpmlService.exportOpml(ds, auth))): xml =>
-                      complete(
-                        HttpEntity(
-                          MediaTypes.`application/xml`.toContentType(HttpCharsets.`UTF-8`),
-                          xml
-                        )
-                      ),
+                      complete(HttpEntity(XmlUtf8, xml)),
                 post:
                   path("import"):
                     fileUpload("file"): (_, src) =>
                       onSuccess(src.runFold(ByteString.empty)(_ ++ _)): bs =>
-                        onSuccess(rb(OpmlService.importOpml(ds, auth, bs.toArray))):
-                          case Right(_) => complete(StatusCodes.OK)
-                          case Left(err) => complete((StatusCodes.BadRequest, err)),
+                        completeUnit(OpmlService.importOpml(ds, auth, bs.toArray)),
                 get:
                   path("get" / Segment): raw =>
-                    raw.toLongOption match
-                      case None =>
-                        complete((StatusCodes.BadRequest, ApiError("invalid id", Some("BAD_REQUEST"))))
-                      case Some(subId) =>
-                        onSuccess(rb(FeedService.getSubscription(ds, auth, subId))):
-                          case Right(sub) => complete(sub)
-                          case Left(err) =>
-                            val sc = err.code match
-                              case Some("NOT_FOUND") => StatusCodes.NotFound
-                              case _ => StatusCodes.BadRequest
-                            complete((sc, err)),
+                    withLongId(raw): subId =>
+                      completeEither(FeedService.getSubscription(ds, auth, subId)),
                 post:
                   path("modify"):
                     entity(as[FeedModificationRequest]): req =>
-                      onSuccess(rb(FeedService.modify(ds, auth, req, cfg.maxFeedFetchBytes))):
-                        case Right(_) => complete(StatusCodes.OK)
-                        case Left(err) =>
-                          val sc = err.code match
-                            case Some("NOT_FOUND") => StatusCodes.NotFound
-                            case _ => StatusCodes.BadRequest
-                          complete((sc, err)),
+                      completeUnit(FeedService.modify(ds, auth, req, cfg.maxFeedFetchBytes)),
                 post:
                   path("mark"):
                     entity(as[MarkRequest]): req =>
-                      onSuccess(rb(FeedService.markFeed(ds, auth, req))):
-                        case Right(_) => complete(StatusCodes.OK)
-                        case Left(err) =>
-                          val sc = err.code match
-                            case Some("NOT_FOUND") => StatusCodes.NotFound
-                            case _ => StatusCodes.BadRequest
-                          complete((sc, err))
+                      completeUnit(FeedService.markFeed(ds, auth, req))
               ),
             pathPrefix("entry"):
               concat(
                 get:
                   path("get"):
-                    parameters("id")((id: String) =>
-                      onSuccess(rb(EntryService.getEntry(ds, auth, id))):
-                        case Right(e) => complete(e)
-                        case Left(err) =>
-                          val sc = err.code match
-                            case Some("NOT_FOUND") => StatusCodes.NotFound
-                            case _ => StatusCodes.BadRequest
-                          complete((sc, err))
-                    ),
+                    parameters("id")((id: String) => completeEither(EntryService.getEntry(ds, auth, id))),
                 post:
                   path("mark"):
                     entity(as[MarkRequest]): req =>
-                      onSuccess(rb(EntryService.mark(ds, auth, req))):
-                        case Right(_) => complete(StatusCodes.OK)
-                        case Left(err) =>
-                          val sc = err.code match
-                            case Some("NOT_FOUND") => StatusCodes.NotFound
-                            case _ => StatusCodes.BadRequest
-                          complete((sc, err)),
+                      completeUnit(EntryService.mark(ds, auth, req)),
                 post:
                   path("markMultiple"):
                     entity(as[MultipleMarkRequest]): req =>
-                      onSuccess(rb(EntryService.markMultiple(ds, auth, req))):
-                        case Right(_) => complete(StatusCodes.OK)
-                        case Left(err) =>
-                          val sc = err.code match
-                            case Some("NOT_FOUND") => StatusCodes.NotFound
-                            case _ => StatusCodes.BadRequest
-                          complete((sc, err)),
+                      completeUnit(EntryService.markMultiple(ds, auth, req)),
                 post:
                   path("star"):
                     entity(as[StarRequest]): req =>
-                      onSuccess(rb(EntryService.star(ds, auth, req))):
-                        case Right(_) => complete(StatusCodes.OK)
-                        case Left(err) =>
-                          val sc = err.code match
-                            case Some("NOT_FOUND") => StatusCodes.NotFound
-                            case _ => StatusCodes.BadRequest
-                          complete((sc, err)),
+                      completeUnit(EntryService.star(ds, auth, req)),
                 get:
                   path("tags"):
                     onSuccess(rb(EntryService.listTags(ds, auth))): tags =>
@@ -590,13 +433,7 @@ object PressRoutes:
                 post:
                   path("tag"):
                     entity(as[TagRequest]): req =>
-                      onSuccess(rb(EntryService.tag(ds, auth, req))):
-                        case Right(_) => complete(StatusCodes.OK)
-                        case Left(err) =>
-                          val sc = err.code match
-                            case Some("NOT_FOUND") => StatusCodes.NotFound
-                            case _ => StatusCodes.BadRequest
-                          complete((sc, err))
+                      completeUnit(EntryService.tag(ds, auth, req))
               ),
             pathPrefix("admin"):
               authorize(auth.isAdmin):
@@ -606,39 +443,17 @@ object PressRoutes:
                       post:
                         path("save"):
                           entity(as[AdminSaveUserRequest]): req =>
-                            onSuccess(rb(AdminUserService.save(ds, cfg, auth, req))):
-                              case Right(id) => complete(id)
-                              case Left(err) =>
-                                val sc = err.code match
-                                  case Some("FORBIDDEN_ROLE") => StatusCodes.Forbidden
-                                  case Some("CONFLICT") => StatusCodes.Conflict
-                                  case Some("NOT_FOUND") => StatusCodes.NotFound
-                                  case _ => StatusCodes.BadRequest
-                                complete((sc, err)),
+                            completeEither(AdminUserService.save(ds, cfg, auth, req)),
                       get:
                         path("get" / LongNumber): uid =>
-                          onSuccess(rb(AdminUserService.getUser(ds, uid))):
-                            case Right(m) => complete(m)
-                            case Left(err) =>
-                              val sc = err.code match
-                                case Some("NOT_FOUND") => StatusCodes.NotFound
-                                case _ => StatusCodes.BadRequest
-                              complete((sc, err)),
+                          completeEither(AdminUserService.getUser(ds, uid)),
                       get:
                         path("getAll"):
-                          import JsonFormats.given
                           onSuccess(rb(AdminUserService.listUsers(ds)))(complete(_)),
                       post:
                         path("delete"):
                           entity(as[IdRequest]): req =>
-                            onSuccess(rb(AdminUserService.deleteUser(ds, auth, req.id))):
-                              case Right(_) => complete(StatusCodes.OK)
-                              case Left(err) =>
-                                val sc = err.code match
-                                  case Some("FORBIDDEN_ROLE") => StatusCodes.Forbidden
-                                  case Some("NOT_FOUND") => StatusCodes.NotFound
-                                  case _ => StatusCodes.BadRequest
-                                complete((sc, err))
+                            completeUnit(AdminUserService.deleteUser(ds, auth, req.id))
                     ),
                   get:
                     path("metrics"):

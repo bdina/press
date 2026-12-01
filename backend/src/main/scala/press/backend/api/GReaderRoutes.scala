@@ -69,6 +69,30 @@ object GReaderRoutes:
               PressMetrics.current.recordGReaderAuthSuccess()
               provide((uid, authKey))
 
+  private def unauthorizedText: Route =
+    complete(StatusCodes.Unauthorized, HttpEntity(ContentTypes.`text/plain(UTF-8)`, "Unauthorized"))
+
+  private def withValidActionTokenForm(
+      sessions: GReaderSessionStore,
+      authKey: String,
+      blockingEc: ExecutionContext
+  )(inner: (List[(String, String)], Map[String, String]) => Route): Route =
+    entity(as[String]): raw =>
+      val pairs = parseUrlEncoded(raw)
+      val m = foldFormMap(pairs)
+      val t = m.getOrElse("T", "")
+      onSuccess(RouteBlocking.run(sessions.validActionToken(authKey, t))(using blockingEc)):
+        case false => unauthorizedText
+        case true => inner(pairs, m)
+
+  private def completeJson(blockingEc: ExecutionContext)(work: => String): Route =
+    onSuccess(RouteBlocking.run(work)(using blockingEc)): json =>
+      complete(HttpEntity(ContentTypes.`application/json`, json))
+
+  private def completeBool(blockingEc: ExecutionContext)(work: => Boolean): Route =
+    onSuccess(RouteBlocking.run(work)(using blockingEc)): ok =>
+      if ok then complete(StatusCodes.OK) else complete(StatusCodes.BadRequest)
+
   def build(ds: DataSource, sessions: GReaderSessionStore, blockingEc: ExecutionContext): Route =
     def rb[A](body: => A) = RouteBlocking.run(body)(using blockingEc)
     pathPrefix("api"):
@@ -105,33 +129,25 @@ object GReaderRoutes:
                         case None => Left(())
                         case Some(t) => Right(t)
                   ):
-                    case Left(_) =>
-                      complete(
-                        StatusCodes.Unauthorized,
-                        HttpEntity(ContentTypes.`text/plain(UTF-8)`, "Unauthorized")
-                      )
+                    case Left(_) => unauthorizedText
                     case Right(t) =>
                       complete(HttpEntity(ContentTypes.`text/plain(UTF-8)`, t + "\n")),
               path("reader" / "api" / "0" / "user-info"):
                 get:
                   parameters("output".?): _ =>
-                    onSuccess(rb(GReaderService.userInfoJson(ds, userId))): json =>
-                      complete(HttpEntity(ContentTypes.`application/json`, json)),
+                    completeJson(blockingEc)(GReaderService.userInfoJson(ds, userId)),
               path("reader" / "api" / "0" / "tag" / "list"):
                 get:
                   parameters("output".?): _ =>
-                    onSuccess(rb(GReaderService.tagListJson(ds, userId))): json =>
-                      complete(HttpEntity(ContentTypes.`application/json`, json)),
+                    completeJson(blockingEc)(GReaderService.tagListJson(ds, userId)),
               path("reader" / "api" / "0" / "subscription" / "list"):
                 get:
                   parameters("output".?): _ =>
-                    onSuccess(rb(GReaderService.subscriptionListJson(ds, userId))): json =>
-                      complete(HttpEntity(ContentTypes.`application/json`, json)),
+                    completeJson(blockingEc)(GReaderService.subscriptionListJson(ds, userId)),
               path("reader" / "api" / "0" / "unread-count"):
                 get:
                   parameters("output".?, "all".?): (_, allP) =>
-                    onSuccess(rb(GReaderService.unreadCountJson(ds, userId, allP))): json =>
-                      complete(HttpEntity(ContentTypes.`application/json`, json)),
+                    completeJson(blockingEc)(GReaderService.unreadCountJson(ds, userId, allP)),
               path("reader" / "api" / "0" / "stream" / "items" / "ids"):
                 get:
                   parameters(
@@ -142,106 +158,39 @@ object GReaderRoutes:
                     "ot".as[Long].?,
                     "c".?
                   ): (_, n, s, xt, ot, cont) =>
-                    onSuccess(rb(GReaderService.streamItemsIdsJson(ds, userId, s, xt, ot, n, cont))): json =>
-                      complete(HttpEntity(ContentTypes.`application/json`, json)),
+                    completeJson(blockingEc)(GReaderService.streamItemsIdsJson(ds, userId, s, xt, ot, n, cont)),
               path("reader" / "api" / "0" / "stream" / "items" / "contents"):
                 post:
-                  entity(as[String]): raw =>
-                    val pairs = parseUrlEncoded(raw)
-                    val m = foldFormMap(pairs)
-                    val t = m.getOrElse("T", "")
-                    onSuccess(rb(sessions.validActionToken(authKey, t))):
-                      case false =>
-                        complete(
-                          StatusCodes.Unauthorized,
-                          HttpEntity(ContentTypes.`text/plain(UTF-8)`, "Unauthorized")
-                        )
-                      case true =>
-                        onSuccess(rb(GReaderService.streamItemsContentsJson(ds, userId, itemIs(pairs)))): json =>
-                          complete(HttpEntity(ContentTypes.`application/json`, json)),
+                  withValidActionTokenForm(sessions, authKey, blockingEc): (pairs, _) =>
+                    completeJson(blockingEc)(GReaderService.streamItemsContentsJson(ds, userId, itemIs(pairs))),
               path("reader" / "api" / "0" / "edit-tag"):
                 post:
-                  entity(as[String]): raw =>
-                    val pairs = parseUrlEncoded(raw)
-                    val m = foldFormMap(pairs)
-                    val t = m.getOrElse("T", "")
-                    onSuccess(rb(sessions.validActionToken(authKey, t))):
-                      case false =>
-                        complete(
-                          StatusCodes.Unauthorized,
-                          HttpEntity(ContentTypes.`text/plain(UTF-8)`, "Unauthorized")
-                        )
-                      case true =>
-                        onSuccess(rb(GReaderService.editTag(ds, userId, itemIs(pairs), m))): ok =>
-                          if ok then complete(StatusCodes.OK) else complete(StatusCodes.BadRequest),
+                  withValidActionTokenForm(sessions, authKey, blockingEc): (pairs, m) =>
+                    completeBool(blockingEc)(GReaderService.editTag(ds, userId, itemIs(pairs), m)),
               path("reader" / "api" / "0" / "subscription" / "quickadd"):
                 post:
                   parameters("quickadd".?): quickQuery =>
-                    entity(as[String]): raw =>
-                      val pairs = parseUrlEncoded(raw)
-                      val m = foldFormMap(pairs)
-                      val t = m.getOrElse("T", "")
+                    withValidActionTokenForm(sessions, authKey, blockingEc): (_, m) =>
                       val quickForm = m.getOrElse("quickadd", "").trim
                       val quick =
                         if quickForm.nonEmpty then quickForm
                         else quickQuery.getOrElse("").trim
-                      onSuccess(rb(sessions.validActionToken(authKey, t))):
-                        case false =>
-                          complete(
-                            StatusCodes.Unauthorized,
-                            HttpEntity(ContentTypes.`text/plain(UTF-8)`, "Unauthorized")
-                          )
-                        case true =>
-                          onSuccess(rb(GReaderService.quickAdd(ds, userId, quick))): json =>
-                            complete(HttpEntity(ContentTypes.`application/json`, json)),
+                      completeJson(blockingEc)(GReaderService.quickAdd(ds, userId, quick)),
               path("reader" / "api" / "0" / "subscription" / "edit"):
                 post:
-                  entity(as[String]): raw =>
-                    val pairs = parseUrlEncoded(raw)
-                    val m = foldFormMap(pairs)
-                    val t = m.getOrElse("T", "")
-                    onSuccess(rb(sessions.validActionToken(authKey, t))):
-                      case false =>
-                        complete(
-                          StatusCodes.Unauthorized,
-                          HttpEntity(ContentTypes.`text/plain(UTF-8)`, "Unauthorized")
-                        )
-                      case true =>
-                        onSuccess(rb(GReaderService.subscriptionEdit(ds, userId, m))): ok =>
-                          if ok then complete(StatusCodes.OK) else complete(StatusCodes.BadRequest),
+                  withValidActionTokenForm(sessions, authKey, blockingEc): (_, m) =>
+                    completeBool(blockingEc)(GReaderService.subscriptionEdit(ds, userId, m)),
               path("reader" / "api" / "0" / "subscription" / "import"):
                 post:
                   entity(as[Array[Byte]]): bytes =>
-                    onSuccess(rb(GReaderService.importOpml(ds, userId, bytes))): ok =>
-                      if ok then complete(StatusCodes.OK) else complete(StatusCodes.BadRequest),
+                    completeBool(blockingEc)(GReaderService.importOpml(ds, userId, bytes)),
               path("reader" / "api" / "0" / "rename-tag"):
                 post:
-                  entity(as[String]): raw =>
-                    val m = foldFormMap(parseUrlEncoded(raw))
-                    val t = m.getOrElse("T", "")
-                    onSuccess(rb(sessions.validActionToken(authKey, t))):
-                      case false =>
-                        complete(
-                          StatusCodes.Unauthorized,
-                          HttpEntity(ContentTypes.`text/plain(UTF-8)`, "Unauthorized")
-                        )
-                      case true =>
-                        onSuccess(rb(GReaderService.renameTag(ds, userId, m))): ok =>
-                          if ok then complete(StatusCodes.OK) else complete(StatusCodes.BadRequest),
+                  withValidActionTokenForm(sessions, authKey, blockingEc): (_, m) =>
+                    completeBool(blockingEc)(GReaderService.renameTag(ds, userId, m)),
               path("reader" / "api" / "0" / "disable-tag"):
                 post:
-                  entity(as[String]): raw =>
-                    val m = foldFormMap(parseUrlEncoded(raw))
-                    val t = m.getOrElse("T", "")
-                    val s = m.getOrElse("s", "")
-                    onSuccess(rb(sessions.validActionToken(authKey, t))):
-                      case false =>
-                        complete(
-                          StatusCodes.Unauthorized,
-                          HttpEntity(ContentTypes.`text/plain(UTF-8)`, "Unauthorized")
-                        )
-                      case true =>
-                        onSuccess(rb(GReaderService.disableTag(ds, userId, s))): ok =>
-                          if ok then complete(StatusCodes.OK) else complete(StatusCodes.BadRequest)
+                  withValidActionTokenForm(sessions, authKey, blockingEc): (_, m) =>
+                    completeBool(blockingEc)(GReaderService.disableTag(ds, userId, m.getOrElse("s", "")))
             )
         )
