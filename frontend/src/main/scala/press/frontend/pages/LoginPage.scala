@@ -53,28 +53,31 @@ object LoginPage:
         val err = ctx.hook4.value
         def submit: Callback =
           ctx.hook4.setState(None) >> Callback {
-            val finishOk: Unit =
-              Session.save(name.trim, pass)
+            val userTrim = name.trim
+            def finishOk(): Unit =
+              Session.save(userTrim, pass)
               props.onDone.runNow()
             def pullKeyAndFinish(): Unit =
-              ApiClient.getJson("/rest/user/profile", Some((name.trim, pass))).foreach:
+              ApiClient.getJsonBasic("/rest/user/profile", userTrim, pass).foreach:
                 case Right(v) =>
                   ApiClient.applyProfileResponse(v)
-                  finishOk
+                  finishOk()
                 case Left(msg) =>
                   ctx.hook4.setState.value(Some(mapSignInApiError(msg))).runNow()
             if props.initialSetupRequired then
-              ApiClient.postInitialSetup(name.trim, pass, email.trim).foreach:
+              Session.clear()
+              ApiClient.postInitialSetup(userTrim, pass, email.trim).foreach:
                 case Right(_) =>
-                  ApiClient.getJson("/rest/user/settings", Some((name.trim, pass))).foreach:
+                  ApiClient.getJsonBasic("/rest/user/settings", userTrim, pass).foreach:
                     case Right(_) => pullKeyAndFinish()
                     case Left(msg) =>
                       ctx.hook4.setState.value(Some(mapSignInApiError(msg))).runNow()
                 case Left(msg) =>
                   ctx.hook4.setState.value(Some(mapInitialSetupApiError(msg))).runNow()
-            else if name.trim.isEmpty || pass.isEmpty then
+            else if userTrim.isEmpty || pass.isEmpty then
               ctx.hook4.setState.value(Some("User and password required.")).runNow()
             else
+              Session.clear()
               pullKeyAndFinish()
           }
         <.div(

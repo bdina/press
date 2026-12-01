@@ -49,11 +49,13 @@ object ChangePasswordPage:
               creds match
                 case None => props.onUnauthorized.runNow()
                 case Some(c) =>
+                  val trimmedNew = nw.trim
                   val body =
-                    Obj("currentPassword" -> Str(cur), "newPassword" -> Str(nw.trim))
+                    Obj("currentPassword" -> Str(cur), "newPassword" -> Str(trimmedNew))
                   ApiClient.postJson("/rest/user/profile", body, Some(c)).onComplete:
                     case Success(Right(_)) =>
-                      ApiClient.getJson("/rest/user/profile", Some(c)).onComplete:
+                      Session.save(c._1, trimmedNew)
+                      ApiClient.getJson("/rest/user/profile", Some((c._1, trimmedNew))).onComplete:
                         case Success(Right(v)) =>
                           ApiClient.applyProfileResponse(v)
                           props.onDone.runNow()

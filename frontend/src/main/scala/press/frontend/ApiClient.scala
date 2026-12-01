@@ -11,6 +11,11 @@ import scala.util.Try
 import scala.util.control.NonFatal
 import ujson.*
 
+enum AuthHeaderChoice:
+  case ApiKey(value: String)
+  case Basic(headerValue: String)
+  case Anonymous
+
 object ApiClient:
   final case class EventSourceHandle(close: () => Unit)
 
@@ -20,7 +25,11 @@ object ApiClient:
     val l = dom.window.location
     s"${l.protocol}//${l.host}"
 
-  private def basic(user: String, pass: String): String =
+  private[frontend] def encodeBasicValue(
+      user: String,
+      pass: String,
+      base64Encode: String => String
+  ): String =
     val raw = s"$user:$pass"
     val bytes = raw.getBytes(StandardCharsets.UTF_8)
     val sb = new mutable.StringBuilder
@@ -28,7 +37,25 @@ object ApiClient:
     while i < bytes.length do
       sb += (bytes(i) & 0xff).toChar
       i += 1
-    s"Basic ${dom.window.btoa(sb.toString)}"
+    s"Basic ${base64Encode(sb.toString)}"
+
+  private[frontend] def selectAuthHeader(
+      creds: Option[(String, String)],
+      apiKey: Option[String],
+      preferApiKey: Boolean,
+      base64Encode: String => String
+  ): AuthHeaderChoice =
+    val cleanKey = apiKey.map(_.trim).filter(_.nonEmpty)
+    val cleanCreds = creds.flatMap { case (u, p) => Option.when(u.trim.nonEmpty)((u.trim, p)) }
+    if preferApiKey && cleanKey.isDefined then
+      AuthHeaderChoice.ApiKey(cleanKey.get)
+    else
+      cleanCreds match
+        case Some((u, p)) => AuthHeaderChoice.Basic(encodeBasicValue(u, p, base64Encode))
+        case None =>
+          cleanKey match
+            case Some(k) => AuthHeaderChoice.ApiKey(k)
+            case None => AuthHeaderChoice.Anonymous
 
   def storeProfileApiKey(body: Value): Unit =
     body.obj.get("apiKey").foreach:
@@ -64,32 +91,64 @@ object ApiClient:
           case _ => if detail.nonEmpty then detail else s"HTTP $status: $body"
       case _ => s"HTTP $status: $body"
 
-  private def buildHeaders(creds: Option[(String, String)], jsonBody: Boolean): dom.Headers =
+  private def applyAuthHeader(
+      headers: dom.Headers,
+      creds: Option[(String, String)],
+      preferApiKey: Boolean
+  ): Unit =
+    selectAuthHeader(creds, Session.loadApiKey(), preferApiKey, s => dom.window.btoa(s)) match
+      case AuthHeaderChoice.ApiKey(key) => headers.set("X-Press-Api-Key", key)
+      case AuthHeaderChoice.Basic(value) => headers.set("Authorization", value)
+      case AuthHeaderChoice.Anonymous => ()
+
+  private def buildHeaders(
+      creds: Option[(String, String)],
+      jsonBody: Boolean,
+      preferApiKey: Boolean
+  ): dom.Headers =
     val h = new dom.Headers()
     h.set("Accept", "application/json")
     if jsonBody then h.set("Content-Type", "application/json")
-    creds match
-      case Some((u, p)) =>
-        h.set("Authorization", basic(u, p))
-      case None =>
-        Session.loadApiKey().foreach: key =>
-          h.set("X-Press-Api-Key", key)
+    applyAuthHeader(h, creds, preferApiKey)
     h
+
+  private def refreshApiKeyFromProfile(creds: Option[(String, String)])(using ExecutionContext): Unit =
+    creds.foreach:
+      case (u, p) if u.trim.nonEmpty =>
+        val _ = getJsonBasic("/rest/user/profile", u.trim, p).foreach:
+          case Right(v) => storeProfileApiKey(v)
+          case Left(_) => ()
+      case _ => ()
+
+  private def executeWithAuthFallback(
+      creds: Option[(String, String)],
+      preferApiKey: Boolean
+  )(send: Boolean => Future[dom.Response])(using ExecutionContext): Future[dom.Response] =
+    val usedApiKey = preferApiKey && Session.loadApiKey().isDefined
+    send(preferApiKey).flatMap: resp =>
+      if resp.status == 401 && usedApiKey && creds.exists(_._1.trim.nonEmpty) then
+        Session.clearApiKey()
+        send(false).map: retryResp =>
+          if retryResp.ok then refreshApiKeyFromProfile(creds)
+          retryResp
+      else Future.successful(resp)
 
   def downloadGet(path: String, creds: Option[(String, String)], filename: String)(using
       ExecutionContext
   ): Future[Either[String, Unit]] =
-    val headers = buildHeaders(creds, jsonBody = false)
-    headers.delete("Accept")
-    headers.set("Accept", "*/*")
-    val init =
-      js.Dynamic
-        .literal(
-          method = "GET",
-          headers = headers
-        )
-        .asInstanceOf[dom.RequestInit]
-    dom.fetch(s"$origin$path", init).toFuture.flatMap: resp =>
+    executeWithAuthFallback(creds, preferApiKey = true) { useApiKey =>
+      val headers = buildHeaders(creds, jsonBody = false, preferApiKey = useApiKey)
+      headers.delete("Accept")
+      headers.set("Accept", "*/*")
+      val init =
+        js.Dynamic
+          .literal(
+            method = "GET",
+            headers = headers
+          )
+          .asInstanceOf[dom.RequestInit]
+      dom.fetch(s"$origin$path", init).toFuture
+    }.flatMap: resp =>
       if !resp.ok then resp.text().toFuture.map(t => Left(formatErrorBody(resp.status, t)))
       else
         resp.blob().toFuture.map: blob =>
@@ -108,84 +167,100 @@ object ApiClient:
       file: dom.File,
       creds: Option[(String, String)]
   )(using ExecutionContext): Future[Either[String, Unit]] =
-    val fd = new dom.FormData()
-    fd.append("file", file)
-    val headers = new dom.Headers()
-    headers.set("Accept", "application/json")
-    creds match
-      case Some((u, p)) =>
-        headers.set("Authorization", basic(u, p))
-      case None =>
-        Session.loadApiKey().foreach: key =>
-          headers.set("X-Press-Api-Key", key)
-    val init =
-      js.Dynamic
-        .literal(
-          method = "POST",
-          headers = headers,
-          body = fd
-        )
-        .asInstanceOf[dom.RequestInit]
-    dom.fetch(s"$origin$path", init).toFuture.flatMap: resp =>
+    executeWithAuthFallback(creds, preferApiKey = true) { useApiKey =>
+      val fd = new dom.FormData()
+      fd.append("file", file)
+      val headers = new dom.Headers()
+      headers.set("Accept", "application/json")
+      applyAuthHeader(headers, creds, preferApiKey = useApiKey)
+      val init =
+        js.Dynamic
+          .literal(
+            method = "POST",
+            headers = headers,
+            body = fd
+          )
+          .asInstanceOf[dom.RequestInit]
+      dom.fetch(s"$origin$path", init).toFuture
+    }.flatMap: resp =>
       if resp.ok then Future.successful(Right(()))
       else resp.text().toFuture.map(t => Left(formatErrorBody(resp.status, t)))
 
   def getIgnoreBody(path: String, creds: Option[(String, String)])(using ExecutionContext): Future[Either[String, Unit]] =
-    val headers = buildHeaders(creds, jsonBody = false)
-    val init =
-      js.Dynamic
-        .literal(
-          method = "GET",
-          headers = headers
-        )
-        .asInstanceOf[dom.RequestInit]
-    dom.fetch(s"$origin$path", init).toFuture.flatMap: resp =>
+    executeWithAuthFallback(creds, preferApiKey = true) { useApiKey =>
+      val headers = buildHeaders(creds, jsonBody = false, preferApiKey = useApiKey)
+      val init =
+        js.Dynamic
+          .literal(
+            method = "GET",
+            headers = headers
+          )
+          .asInstanceOf[dom.RequestInit]
+      dom.fetch(s"$origin$path", init).toFuture
+    }.flatMap: resp =>
       if resp.ok then Future.successful(Right(()))
       else resp.text().toFuture.map(t => Left(formatErrorBody(resp.status, t)))
 
-  def getJson(path: String, creds: Option[(String, String)])(using ExecutionContext): Future[Either[String, Value]] =
-    val headers = buildHeaders(creds, jsonBody = false)
-    val init =
-      js.Dynamic
-        .literal(
-          method = "GET",
-          headers = headers
-        )
-        .asInstanceOf[dom.RequestInit]
-    dom.fetch(s"$origin$path", init).toFuture.flatMap: resp =>
+  def getJson(
+      path: String,
+      creds: Option[(String, String)],
+      preferApiKey: Boolean = true
+  )(using ExecutionContext): Future[Either[String, Value]] =
+    executeWithAuthFallback(creds, preferApiKey = preferApiKey) { useApiKey =>
+      val headers = buildHeaders(creds, jsonBody = false, preferApiKey = useApiKey)
+      val init =
+        js.Dynamic
+          .literal(
+            method = "GET",
+            headers = headers
+          )
+          .asInstanceOf[dom.RequestInit]
+      dom.fetch(s"$origin$path", init).toFuture
+    }.flatMap: resp =>
       resp.text().toFuture.map: t =>
         if resp.ok then Try(ujson.read(t)).fold(ex => Left(ex.getMessage), v => Right(v))
         else Left(formatErrorBody(resp.status, t))
 
+  def getJsonBasic(path: String, user: String, pass: String)(using
+      ExecutionContext
+  ): Future[Either[String, Value]] =
+    getJson(path, Some((user, pass)), preferApiKey = false)
+
   def postJson(path: String, payload: Value, creds: Option[(String, String)])(using
       ExecutionContext
   ): Future[Either[String, Unit]] =
-    val headers = buildHeaders(creds, jsonBody = true)
-    val init =
-      js.Dynamic
-        .literal(
-          method = "POST",
-          headers = headers,
-          body = ujson.write(payload)
-        )
-        .asInstanceOf[dom.RequestInit]
-    dom.fetch(s"$origin$path", init).toFuture.flatMap: resp =>
+    val bodyText = ujson.write(payload)
+    executeWithAuthFallback(creds, preferApiKey = true) { useApiKey =>
+      val headers = buildHeaders(creds, jsonBody = true, preferApiKey = useApiKey)
+      val init =
+        js.Dynamic
+          .literal(
+            method = "POST",
+            headers = headers,
+            body = bodyText
+          )
+          .asInstanceOf[dom.RequestInit]
+      dom.fetch(s"$origin$path", init).toFuture
+    }.flatMap: resp =>
       if resp.ok then Future.successful(Right(()))
       else resp.text().toFuture.map(t => Left(formatErrorBody(resp.status, t)))
 
   def postJsonParsed(path: String, payload: Value, creds: Option[(String, String)])(using
       ExecutionContext
   ): Future[Either[String, Value]] =
-    val headers = buildHeaders(creds, jsonBody = true)
-    val init =
-      js.Dynamic
-        .literal(
-          method = "POST",
-          headers = headers,
-          body = ujson.write(payload)
-        )
-        .asInstanceOf[dom.RequestInit]
-    dom.fetch(s"$origin$path", init).toFuture.flatMap: resp =>
+    val bodyText = ujson.write(payload)
+    executeWithAuthFallback(creds, preferApiKey = true) { useApiKey =>
+      val headers = buildHeaders(creds, jsonBody = true, preferApiKey = useApiKey)
+      val init =
+        js.Dynamic
+          .literal(
+            method = "POST",
+            headers = headers,
+            body = bodyText
+          )
+          .asInstanceOf[dom.RequestInit]
+      dom.fetch(s"$origin$path", init).toFuture
+    }.flatMap: resp =>
       resp.text().toFuture.map: t =>
         if resp.ok then Try(ujson.read(t)).fold(ex => Left(ex.getMessage), v => Right(v))
         else Left(formatErrorBody(resp.status, t))
