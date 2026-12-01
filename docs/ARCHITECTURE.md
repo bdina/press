@@ -48,6 +48,7 @@ backend/src/main/scala/press/
       UserProfileService.scala
       ...
     repository/jdbc/
+      EntryRef.scala
       JdbcFeedRepository.scala
       JdbcUserRepository.scala
       ...
@@ -57,7 +58,7 @@ backend/src/main/scala/press/
     realtime/UiUpdateNotifier.scala
 ```
 
-`frontend/`: `press.frontend` with `components/`, `pages/`, `ApiClient.scala`, `Router.scala`.
+`frontend/`: `press.frontend` with `components/`, `pages/`, `ApiClient.scala`, `Router.scala` (the unused `:shared` module was retired in `b5059c2`).
 
 ## Configuration (Typesafe Config / HOCON)
 
@@ -104,12 +105,14 @@ press {
   `Http().newServerAt(...).bind(route)` (with `pekko.http.server.enable-http2 = off` under Pekko HTTP 2.0.0; `7e75ad8`),
   and wires Pekko `CoordinatedShutdown` (`PhaseServiceUnbind` -> HTTP unbind, `PhaseServiceRequestsDone` -> stop
   `FeedRefreshScheduler`, `PhaseActorSystemTerminate` -> close `HikariDataSource`/H2 cleanly on `SIGTERM`).
-- **Routes**: one file per resource in `routes.*`, delegating to a **pure** `service` trait (returns `Future` or `Either`).
+- **Routes**: REST endpoints in `press.backend.api.PressRoutes` and Google Reader endpoints in
+  `press.backend.api.GReaderRoutes` (`3fc65d2`), delegating to service objects.
 - **Auth**:
   - **HTTP Basic** for API clients (CommaFeed OpenAPI `basicAuth`).
   - **Cookie session** optional for browser UI; document cookie name in `API_CONTRACT.md` once implemented.
   - **API key**: header `X-Press-Api-Key` matching `press_user.api_key`.
-- **JSON**: **spray-json** via `pekko-http-spray-json`; codecs live next to DTOs or in `press.backend.json.Formats`.
+- **JSON**: **spray-json** via `pekko-http-spray-json`; DTOs live in `press.backend.api.dto` and reflection-free codecs
+  in `press.backend.api.JsonFormats` (`2430308`; unused `:shared` module retired in `b5059c2`).
 - **Streams**:
   - **Feed refresh**: `org.apache.pekko.stream.scaladsl.Source` / `Flow` with per-host throttle (e.g. `Flow.throttle`).
   - **OPML import**: parse with **scala-xml**, emit subscription intents as a stream with bounded parallelism.
@@ -210,8 +213,8 @@ To optimize read latencies and bypass expensive operations (such as repeated PBK
 
 #### 2. Slow-Moving Data (Rarely Changes)
 - **`userSettings`**: Caches decoded `UserSettings` keyed by `userId: Long`. Read on almost every UI page load; invalidated immediately when the user saves preferences in `UserSettingsService`.
-- **`categoryTree`**: Caches `CategoryTree` structures keyed by `userId: Long`. Invalidated on any category creation, rename, move, deletion, collapse toggle, or subscription feed assignment (both REST and GReader routes). Subtree resolution (`subtreeIdsInMemory`) runs in memory against cached rows rather than issuing per-folder recursive queries (`9e8f9d3`).
-- **`unreadStats`**: Caches per-subscription unread counts and newest unread timestamps keyed by `(userId: Long, subscriptionId: Long)` (`press.cache.unread-stats-max`, default `5000`, with a `5m` safety TTL `press.cache.unread-stats-ttl`) (`9e8f9d3`, `0e297c6`). Uses version-guarded cache-aside (`unreadStatsForSubscriptions`) to prevent stale-read races during concurrent mutations, invalidates only the affected `(userId, subscriptionId)` entries on single-entry/feed marks, subscription edits, and shared-feed updates (leaving sibling feeds warm), and splits filtered vs. unfiltered SQL queries so a single filtered subscription never pulls unfiltered feeds into `feed_entry_content`.
+- **`categoryTree`**: Caches `CategoryTree` structures keyed by `userId: Long` via `PressCache.categoriesForUser` (`ac3f709`). Invalidated on any category creation, rename, move, deletion, collapse toggle, or subscription feed assignment (both REST and GReader routes). Subtree resolution (`subtreeIdsInMemory`) runs in memory against cached rows rather than issuing per-folder recursive queries (`9e8f9d3`).
+- **`unreadStats`**: Caches per-subscription unread counts and newest unread timestamps keyed by `(userId: Long, subscriptionId: Long)` (`press.cache.unread-stats-max`, default `5000`, with a `5m` safety TTL `press.cache.unread-stats-ttl`) (`9e8f9d3`, `0e297c6`, `6d58da9`). Uses version-guarded cache-aside (`unreadStatsForSubscriptions`) to prevent stale-read races during concurrent mutations, invalidates only the affected `(userId, subscriptionId)` entries on single-entry/feed marks, subscription edits, and shared-feed updates (leaving sibling feeds warm), and splits filtered vs. unfiltered SQL queries so a single filtered subscription never pulls unfiltered feeds into `feed_entry_content`.
 - **`userAuthBasic`**: Caches authenticated `AuthUser` tuples keyed by `(username, rawPassword)` with a bounded 5-minute TTL. Shields the server from repeated 310,000-iteration PBKDF2 computations on high-frequency API polling while invalidating immediately upon password changes, profile edits, or user deletions.
 - **`userAuthApiKey`**: Caches `AuthUser` keyed by API key string; invalidated on user edits, API key regeneration, or account deletion.
 - **`feedHttpState`**: Caches HTTP conditional header state (`etag` and `lastModified`) along with SHA-256 response body hash (`contentHash`) keyed by `feedId: Long`. Used during periodic feed refresh to send `If-None-Match` and `If-Modified-Since` headers (yielding `304 Not Modified`), and to identify identical unchanged bodies on `200 OK` responses from servers lacking conditional header support, bypassing XML parsing and database entry updates completely.
