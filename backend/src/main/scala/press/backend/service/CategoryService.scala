@@ -30,11 +30,6 @@ object CategoryService:
           .filter(_.nonEmpty)
           .getOrElse("Press")
 
-  private def cachedCategories(c: Connection, userId: Long): List[CategoryRow] =
-    press.backend.cache.PressCache.current.categoriesForUser(userId)(
-      JdbcFeedCategoryRepository.listByUser(c, userId)
-    )
-
   private def cachedUnreadCounts(c: Connection, userId: Long, subIds: Seq[Long]): Map[Long, Int] =
     press.backend.cache.PressCache.current
       .unreadStatsForSubscriptions(userId, subIds)(missing =>
@@ -45,7 +40,9 @@ object CategoryService:
   def getTree(ds: DataSource, auth: AuthUser): Category =
     Using.resource(ds.getConnection): c =>
       val rootLabel = resolvedTreeRootLabel(c, auth.userId)
-      val cats = cachedCategories(c, auth.userId)
+      val cats = press.backend.cache.PressCache.current.categoriesForUser(auth.userId)(
+        JdbcFeedCategoryRepository.listByUser(c, auth.userId)
+      )
       val subs = JdbcFeedSubscriptionRepository.listByUser(c, auth.userId)
       val unread = cachedUnreadCounts(c, auth.userId, subs.map(_.id))
       val catById = cats.map(x => x.id -> x).toMap
@@ -88,7 +85,9 @@ object CategoryService:
     Using.resource(ds.getConnection): c =>
       val subs = JdbcFeedSubscriptionRepository.listByUser(c, auth.userId)
       val unread = cachedUnreadCounts(c, auth.userId, subs.map(_.id))
-      val cats = cachedCategories(c, auth.userId)
+      val cats = press.backend.cache.PressCache.current.categoriesForUser(auth.userId)(
+        JdbcFeedCategoryRepository.listByUser(c, auth.userId)
+      )
       def unreadSumForCategoryFolder(catId: Long): Int =
         val sids = JdbcFeedCategoryRepository.subtreeIdsInMemory(cats, catId)
         subs.filter(s => s.categoryId.exists(sids.contains)).map(s => unread.getOrElse(s.id, 0)).sum
@@ -317,7 +316,9 @@ object CategoryService:
         s.toLongOption match
           case None => Left(ApiError("invalid category id", Some("BAD_REQUEST")))
           case Some(cid) =>
-            val cats = cachedCategories(c, userId)
+            val cats = press.backend.cache.PressCache.current.categoriesForUser(userId)(
+              JdbcFeedCategoryRepository.listByUser(c, userId)
+            )
             if !cats.exists(_.id == cid) then
               Left(ApiError("category not found", Some("NOT_FOUND")))
             else

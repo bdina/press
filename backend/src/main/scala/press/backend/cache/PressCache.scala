@@ -82,12 +82,7 @@ final class PressCache(val config: CacheConfig, val metrics: PressMetrics = Pres
     )
 
   def categoriesForUser(userId: Long)(compute: => List[CategoryRow]): List[CategoryRow] =
-    categoryTree.get(userId) match
-      case Some(cs) => cs
-      case None =>
-        val cs = compute
-        categoryTree.put(userId, cs)
-        cs
+    categoryTree.getOrElseUpdate(userId)(compute)
 
   def unreadStatsForSubscriptions(
     userId: Long,
