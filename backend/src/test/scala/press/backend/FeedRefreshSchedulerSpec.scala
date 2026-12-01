@@ -566,3 +566,131 @@ final class FeedRefreshSchedulerSpec
     finally
       server.shutdown()
 
+  test("scheduled refresh tick publishes feed.refresh SSE event on new item and subsequent 304 or unchanged ticks stay quiet"):
+    val server = MockWebServer()
+    server.enqueue(
+      MockResponse()
+        .setBody(rssFixture)
+        .addHeader("Content-Type", "application/rss+xml; charset=utf-8")
+    )
+    server.start()
+    val mem = "press_refresh_sse_notify"
+    val cfg = AppConfig(
+      ConfigFactory
+        .parseString(s"""press {
+        http.host = "127.0.0.1"
+        http.port = 0
+        jdbc.url = "jdbc:h2:mem:$mem;DB_CLOSE_DELAY=-1"
+        jdbc.user = sa
+        jdbc.password = ""
+        allow-registrations = true
+        image-proxy-enabled = false
+        demo-account-enabled = false
+        app-version = "test"
+        refresh {
+          enabled = true
+          tick-interval = 120ms
+          min-interval-per-feed = 60ms
+          per-host-min-interval = 20ms
+          parallelism = 2
+          max-backoff-exponent = 4
+        }
+        metrics {
+          enabled = true
+          log-interval = 0s
+        }
+        }""")
+        .resolve()
+    )
+    val ds = DataSourceBuilder.build(cfg)
+    SchemaMigrationRunner.run(ds)
+    given org.apache.pekko.actor.ActorSystem = system
+    given scala.concurrent.ExecutionContext = system.dispatcher
+    val route = PressRoutes.build(ds, cfg, PressRouteTestSupport.blockingDispatcher(using system))
+    try
+      val feedUrl = server.url("/sse-feed.xml").toString
+      Post(
+        "/rest/user/initialSetup",
+        HttpEntity(ContentTypes.`application/json`, """{"name":"sseuser","password":"secret12","email":"a@b.c"}""")
+      ) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      val creds = BasicHttpCredentials("sseuser", "secret12")
+      var userId = 0L
+      Get("/rest/user/profile") ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+        userId = responseAs[press.backend.api.dto.UserModel].id
+      var subId = 0L
+      Post(
+        "/rest/feed/subscribe",
+        HttpEntity(ContentTypes.`application/json`, s"""{"title":"SSE Feed","url":"$feedUrl"}""")
+      ) ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+        subId = responseAs[Long]
+      val _ = server.takeRequest(1, TimeUnit.SECONDS)
+
+      val eventsF =
+        press.backend.realtime.UiUpdateNotifier
+          .subscribe(userId)
+          .take(2)
+          .runFold(List.empty[press.backend.realtime.UiUpdateEvent])(_ :+ _)
+
+      def ssePublishedCount: Long =
+        press.backend.metrics.PressMetrics.current.registry.stats(reset = false)("sse.events.published").longValue()
+
+      val publishedBefore = ssePublishedCount
+
+      // 1) Scheduled tick ingests new item and emits feed.refresh SSE
+      // 2) Subsequent scheduled tick gets 304 Not Modified -> no SSE
+      // 3) Subsequent scheduled tick gets identical HTTP 200 body hash -> no SSE
+      server.enqueue(
+        MockResponse()
+          .setBody(rssWithSecondItem)
+          .addHeader("Content-Type", "application/rss+xml; charset=utf-8")
+          .addHeader("ETag", "\"sse-v2\"")
+      )
+      server.enqueue(MockResponse().setResponseCode(304))
+      server.enqueue(
+        MockResponse()
+          .setResponseCode(200)
+          .setBody(rssWithSecondItem)
+          .addHeader("Content-Type", "application/rss+xml; charset=utf-8")
+      )
+
+      val handle = FeedRefreshScheduler.start(ds, cfg, PressRouteTestSupport.blockingDispatcher(using system))
+      try
+        val events = scala.concurrent.Await.result(eventsF, scala.concurrent.duration.DurationInt(5).seconds)
+        val refreshEv = events.find(_.source == "feed.refresh").getOrElse(fail(s"expected feed.refresh event in $events"))
+        refreshEv.treeChanged shouldBe true
+        refreshEv.entriesChanged shouldBe true
+
+        val reqUpdated = server.takeRequest(5, TimeUnit.SECONDS)
+        reqUpdated should not be null
+        eventually:
+          ssePublishedCount shouldBe publishedBefore + 1L
+          Get(s"/rest/feed/entries?id=$subId&readType=ALL") ~> addCredentials(creds) ~> route ~> check:
+            status shouldBe StatusCodes.OK
+            responseAs[Entries].entries should have length 2
+
+        val publishedAfterUpdate = ssePublishedCount
+
+        // Keep an active subscriber attached while subsequent 304 and UnchangedHash ticks execute
+        val extraKillSwitch =
+          press.backend.realtime.UiUpdateNotifier
+            .subscribe(userId)
+            .viaMat(org.apache.pekko.stream.KillSwitches.single)(org.apache.pekko.stream.scaladsl.Keep.right)
+            .to(org.apache.pekko.stream.scaladsl.Sink.ignore)
+            .run()
+        try
+          val req304 = server.takeRequest(5, TimeUnit.SECONDS)
+          req304 should not be null
+          req304.getHeader("If-None-Match") shouldBe "\"sse-v2\""
+
+          val reqUnchanged = server.takeRequest(5, TimeUnit.SECONDS)
+          reqUnchanged should not be null
+          Thread.sleep(100)
+          ssePublishedCount shouldBe publishedAfterUpdate
+        finally extraKillSwitch.shutdown()
+      finally handle.foreach(_.cancel())
+    finally
+      server.shutdown()
+

@@ -398,6 +398,8 @@ object FeedService:
                   cache.recordFeedRefreshInMemory(feedId, fetchedAt, persistedToDb = true, Some(fetchedAt))
                   if affectedSubs.nonEmpty then
                     cache.invalidateUnreadStatsForSubscriptions(affectedSubs)
+                    affectedSubs.map(_._1).distinct.foreach: uid =>
+                      UiUpdateNotifier.publishTreeAndEntries(uid, "feed.refresh")
                   metrics.recordFeedRefresh(
                     FeedRefreshOutcome.Updated,
                     started.elapsed,
