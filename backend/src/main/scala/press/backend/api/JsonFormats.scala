@@ -14,22 +14,115 @@ import spray.json.JsValue
 import spray.json.RootJsonFormat
 
 object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
+  private def jsStr(v: Option[String]): JsValue = v.map(JsString(_)).getOrElse(JsNull)
+  private def jsInt(v: Option[Int]): JsValue = v.map(JsNumber(_)).getOrElse(JsNull)
+  private def jsLong(v: Option[Long]): JsValue = v.map(JsNumber(_)).getOrElse(JsNull)
+  private def jsBool(v: Option[Boolean]): JsValue = v.map(JsBoolean(_)).getOrElse(JsNull)
+  private def jsTriStr(v: Option[Option[String]]): JsValue = jsStr(v.flatten)
+
+  private def optStrField(o: Map[String, JsValue], k: String): Option[String] =
+    o.get(k).collect { case JsString(s) => s }
+
+  private def optLongField(o: Map[String, JsValue], k: String): Option[Long] =
+    o.get(k).collect { case JsNumber(n) if n.isValidLong => n.longValue }
+
+  private def optIntField(o: Map[String, JsValue], k: String): Option[Int] =
+    o.get(k).collect { case JsNumber(n) if n.isValidInt => n.intValue }
+
+  private def optBoolField(o: Map[String, JsValue], k: String): Option[Boolean] =
+    o.get(k).collect { case JsBoolean(b) => b }
+
+  private def nullableClearableStrField(o: Map[String, JsValue], k: String): Option[String] =
+    o.get(k) match
+      case Some(JsNull) => Some("")
+      case Some(JsString(s)) => Some(s)
+      case _ => None
+
+  private def triStateStrField(
+      o: Map[String, JsValue],
+      k: String,
+      strictTypeError: Option[String] = None
+  ): Option[Option[String]] =
+    o.get(k) match
+      case None => None
+      case Some(JsNull) => Some(None)
+      case Some(JsString(s)) => Some(Some(s))
+      case _ =>
+        strictTypeError.foreach(msg => throw DeserializationException(msg))
+        None
+
+  private def strFieldOr(o: Map[String, JsValue], k: String, default: String): String =
+    optStrField(o, k).getOrElse(default)
+
+  private def boolFieldOr(o: Map[String, JsValue], k: String, default: Boolean): Boolean =
+    optBoolField(o, k).getOrElse(default)
+
+  private def intFieldOr(o: Map[String, JsValue], k: String, default: Int): Int =
+    optIntField(o, k).getOrElse(default)
+
+  private def longFieldOr(o: Map[String, JsValue], k: String, default: Long): Long =
+    optLongField(o, k).getOrElse(default)
+
+  private def nonEmptyStrFallback(
+      o: Map[String, JsValue],
+      k: String,
+      fallback: Option[String]
+  ): Option[String] =
+    o.get(k) match
+      case None => fallback
+      case Some(JsNull) => None
+      case Some(JsString(s)) => Some(s).filter(_.nonEmpty)
+      case _ => fallback
+
+  private def intOptFallback(
+      o: Map[String, JsValue],
+      k: String,
+      fallback: Option[Int]
+  ): Option[Int] =
+    o.get(k) match
+      case None => fallback
+      case Some(JsNull) => None
+      case Some(JsNumber(n)) if n.isValidInt => Some(n.intValue)
+      case _ => fallback
+
+  private def requiredStringField(
+      o: Map[String, JsValue],
+      k: String,
+      errMsg: Option[String] = None
+  ): String =
+    optStrField(o, k).getOrElse(throw DeserializationException(errMsg.getOrElse(s"$k required")))
+
+  private def requiredBooleanField(o: Map[String, JsValue], k: String): Boolean =
+    optBoolField(o, k).getOrElse(throw DeserializationException(s"$k required"))
+
+  private def requiredLongField(o: Map[String, JsValue], k: String): Long =
+    optLongField(o, k).getOrElse(throw DeserializationException(s"$k required"))
+
+  private def requiredIntField(o: Map[String, JsValue], k: String): Int =
+    optIntField(o, k).getOrElse(throw DeserializationException(s"$k required"))
+
+  private def listFormat[A](errMsg: String)(using elemFmt: RootJsonFormat[A]): RootJsonFormat[List[A]] =
+    new RootJsonFormat[List[A]]:
+      def write(xs: List[A]): JsValue = JsArray(xs.map(elemFmt.write).toVector)
+      def read(json: JsValue): List[A] =
+        json match
+          case JsArray(elems) => elems.toList.map(elemFmt.read)
+          case _ => throw DeserializationException(errMsg)
+
   given RootJsonFormat[ApiError] with
     def read(json: JsValue): ApiError =
       val o = json.asJsObject.fields
-      val error = o.get("error").collect { case JsString(s) => s }.getOrElse(
-        throw DeserializationException("error required")
+      ApiError(
+        error = requiredStringField(o, "error"),
+        code = optStrField(o, "code")
       )
-      val code = o.get("code") match
-        case Some(JsString(s)) => Some(s)
-        case _ => None
-      ApiError(error, code)
 
     def write(a: ApiError): JsValue =
       JsObject(
         "error" -> JsString(a.error),
-        "code" -> a.code.map(JsString(_)).getOrElse(JsNull)
+        "code" -> jsStr(a.code)
       )
+
   given RootJsonFormat[InitialSetupRequest] with
     def read(json: JsValue): InitialSetupRequest =
       val o = json.asJsObject.fields
@@ -92,57 +185,36 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
     def read(json: JsValue): Settings =
       val d = Settings.defaultStored
       val o = json.asJsObject.fields
-      def str(k: String, defv: String) =
-        o.get(k).collect { case JsString(s) => s }.getOrElse(defv)
-      def strOpt(k: String, fallback: Option[String]) =
-        o.get(k) match
-          case None => fallback
-          case Some(JsNull) => None
-          case Some(JsString(s)) => Some(s).filter(_.nonEmpty)
-          case _ => fallback
-      def intOpt(k: String, fallback: Option[Int]) =
-        o.get(k) match
-          case None => fallback
-          case Some(JsNull) => None
-          case Some(JsNumber(n)) if n.isValidInt => Some(n.intValue)
-          case _ => fallback
-      def bool(k: String, defv: Boolean) =
-        o.get(k).collect { case JsBoolean(b) => b }.getOrElse(defv)
-      def int(k: String, fallback: Int) =
-        o.get(k).collect { case JsNumber(n) if n.isValidInt => n.intValue }.getOrElse(fallback)
-      val sharing = o.get("sharingSettings") match
-        case Some(js) => js.convertTo[SharingSettings]
-        case None => d.sharingSettings
+      val sharing = o.get("sharingSettings").map(_.convertTo[SharingSettings]).getOrElse(d.sharingSettings)
       d.copy(
-        readingMode = str("readingMode", d.readingMode),
-        readingOrder = str("readingOrder", d.readingOrder),
-        showRead = bool("showRead", d.showRead),
-        previewAutoReadDelaySeconds =
-          int("previewAutoReadDelaySeconds", d.previewAutoReadDelaySeconds),
-        previewMaxChars = int("previewMaxChars", d.previewMaxChars),
-        previewIncludeImages = bool("previewIncludeImages", d.previewIncludeImages),
+        readingMode = strFieldOr(o, "readingMode", d.readingMode),
+        readingOrder = strFieldOr(o, "readingOrder", d.readingOrder),
+        showRead = boolFieldOr(o, "showRead", d.showRead),
+        previewAutoReadDelaySeconds = intFieldOr(o, "previewAutoReadDelaySeconds", d.previewAutoReadDelaySeconds),
+        previewMaxChars = intFieldOr(o, "previewMaxChars", d.previewMaxChars),
+        previewIncludeImages = boolFieldOr(o, "previewIncludeImages", d.previewIncludeImages),
         sharingSettings = sharing,
-        scrollMarks = bool("scrollMarks", d.scrollMarks),
-        customCss = strOpt("customCss", d.customCss),
-        customJs = strOpt("customJs", d.customJs),
-        language = strOpt("language", d.language),
-        scrollSpeed = intOpt("scrollSpeed", d.scrollSpeed),
-        scrollMode = strOpt("scrollMode", d.scrollMode),
+        scrollMarks = boolFieldOr(o, "scrollMarks", d.scrollMarks),
+        customCss = nonEmptyStrFallback(o, "customCss", d.customCss),
+        customJs = nonEmptyStrFallback(o, "customJs", d.customJs),
+        language = nonEmptyStrFallback(o, "language", d.language),
+        scrollSpeed = intOptFallback(o, "scrollSpeed", d.scrollSpeed),
+        scrollMode = nonEmptyStrFallback(o, "scrollMode", d.scrollMode),
         entriesToKeepOnTopWhenScrolling =
-          intOpt("entriesToKeepOnTopWhenScrolling", d.entriesToKeepOnTopWhenScrolling),
-        starIconDisplayMode = strOpt("starIconDisplayMode", d.starIconDisplayMode),
+          intOptFallback(o, "entriesToKeepOnTopWhenScrolling", d.entriesToKeepOnTopWhenScrolling),
+        starIconDisplayMode = nonEmptyStrFallback(o, "starIconDisplayMode", d.starIconDisplayMode),
         externalLinkIconDisplayMode =
-          strOpt("externalLinkIconDisplayMode", d.externalLinkIconDisplayMode),
-        markAllAsReadConfirmation = bool("markAllAsReadConfirmation", d.markAllAsReadConfirmation),
+          nonEmptyStrFallback(o, "externalLinkIconDisplayMode", d.externalLinkIconDisplayMode),
+        markAllAsReadConfirmation = boolFieldOr(o, "markAllAsReadConfirmation", d.markAllAsReadConfirmation),
         markAllAsReadNavigateToNextUnread =
-          bool("markAllAsReadNavigateToNextUnread", d.markAllAsReadNavigateToNextUnread),
-        customContextMenu = bool("customContextMenu", d.customContextMenu),
-        mobileFooter = bool("mobileFooter", d.mobileFooter),
-        unreadCountTitle = bool("unreadCountTitle", d.unreadCountTitle),
-        unreadCountFavicon = bool("unreadCountFavicon", d.unreadCountFavicon),
-        disablePullToRefresh = bool("disablePullToRefresh", d.disablePullToRefresh),
-        primaryColor = strOpt("primaryColor", d.primaryColor),
-        treeRootLabel = strOpt("treeRootLabel", d.treeRootLabel)
+          boolFieldOr(o, "markAllAsReadNavigateToNextUnread", d.markAllAsReadNavigateToNextUnread),
+        customContextMenu = boolFieldOr(o, "customContextMenu", d.customContextMenu),
+        mobileFooter = boolFieldOr(o, "mobileFooter", d.mobileFooter),
+        unreadCountTitle = boolFieldOr(o, "unreadCountTitle", d.unreadCountTitle),
+        unreadCountFavicon = boolFieldOr(o, "unreadCountFavicon", d.unreadCountFavicon),
+        disablePullToRefresh = boolFieldOr(o, "disablePullToRefresh", d.disablePullToRefresh),
+        primaryColor = nonEmptyStrFallback(o, "primaryColor", d.primaryColor),
+        treeRootLabel = nonEmptyStrFallback(o, "treeRootLabel", d.treeRootLabel)
       )
 
     def write(s: Settings): JsValue =
@@ -156,16 +228,14 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
         "previewIncludeImages" -> JsBoolean(s.previewIncludeImages),
         "sharingSettings" -> sh.write(s.sharingSettings),
         "scrollMarks" -> JsBoolean(s.scrollMarks),
-        "customCss" -> s.customCss.map(JsString(_)).getOrElse(JsNull),
-        "customJs" -> s.customJs.map(JsString(_)).getOrElse(JsNull),
-        "language" -> s.language.map(JsString(_)).getOrElse(JsNull),
-        "scrollSpeed" -> s.scrollSpeed.map(JsNumber(_)).getOrElse(JsNull),
-        "scrollMode" -> s.scrollMode.map(JsString(_)).getOrElse(JsNull),
-        "entriesToKeepOnTopWhenScrolling" ->
-          s.entriesToKeepOnTopWhenScrolling.map(JsNumber(_)).getOrElse(JsNull),
-        "starIconDisplayMode" -> s.starIconDisplayMode.map(JsString(_)).getOrElse(JsNull),
-        "externalLinkIconDisplayMode" ->
-          s.externalLinkIconDisplayMode.map(JsString(_)).getOrElse(JsNull),
+        "customCss" -> jsStr(s.customCss),
+        "customJs" -> jsStr(s.customJs),
+        "language" -> jsStr(s.language),
+        "scrollSpeed" -> jsInt(s.scrollSpeed),
+        "scrollMode" -> jsStr(s.scrollMode),
+        "entriesToKeepOnTopWhenScrolling" -> jsInt(s.entriesToKeepOnTopWhenScrolling),
+        "starIconDisplayMode" -> jsStr(s.starIconDisplayMode),
+        "externalLinkIconDisplayMode" -> jsStr(s.externalLinkIconDisplayMode),
         "markAllAsReadConfirmation" -> JsBoolean(s.markAllAsReadConfirmation),
         "markAllAsReadNavigateToNextUnread" -> JsBoolean(s.markAllAsReadNavigateToNextUnread),
         "customContextMenu" -> JsBoolean(s.customContextMenu),
@@ -173,8 +243,8 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
         "unreadCountTitle" -> JsBoolean(s.unreadCountTitle),
         "unreadCountFavicon" -> JsBoolean(s.unreadCountFavicon),
         "disablePullToRefresh" -> JsBoolean(s.disablePullToRefresh),
-        "primaryColor" -> s.primaryColor.map(JsString(_)).getOrElse(JsNull),
-        "treeRootLabel" -> s.treeRootLabel.map(JsString(_)).getOrElse(JsNull)
+        "primaryColor" -> jsStr(s.primaryColor),
+        "treeRootLabel" -> jsStr(s.treeRootLabel)
       )
 
   given RootJsonFormat[UserModel] with
@@ -199,26 +269,19 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
       JsObject(
         "id" -> JsNumber(u.id),
         "name" -> JsString(u.name),
-        "fullName" -> u.fullName.map(JsString(_)).getOrElse(JsNull),
-        "email" -> u.email.map(JsString(_)).getOrElse(JsNull),
+        "fullName" -> jsStr(u.fullName),
+        "email" -> jsStr(u.email),
         "enabled" -> JsBoolean(u.enabled),
-        "apiKey" -> u.apiKey.map(JsString(_)).getOrElse(JsNull),
-        "lastForceRefresh" -> u.lastForceRefresh.map(JsString(_)).getOrElse(JsNull),
+        "apiKey" -> jsStr(u.apiKey),
+        "lastForceRefresh" -> jsStr(u.lastForceRefresh),
         "admin" -> JsBoolean(u.admin),
         "passwordChangeRequired" -> JsBoolean(u.passwordChangeRequired),
-        "created" -> u.created.map(JsString(_)).getOrElse(JsNull),
-        "lastLogin" -> u.lastLogin.map(JsString(_)).getOrElse(JsNull),
+        "created" -> jsStr(u.created),
+        "lastLogin" -> jsStr(u.lastLogin),
         "readerApiPasswordConfigured" -> JsBoolean(u.readerApiPasswordConfigured)
       )
 
-  given RootJsonFormat[List[UserModel]] with
-    private val um = summon[RootJsonFormat[UserModel]]
-    def write(xs: List[UserModel]): JsValue =
-      JsArray(xs.map(um.write).toVector)
-    def read(json: JsValue): List[UserModel] =
-      json match
-        case JsArray(elems) => elems.toList.map(um.read)
-        case _ => throw DeserializationException("Expected JSON array of users")
+  given RootJsonFormat[List[UserModel]] = listFormat[UserModel]("Expected JSON array of users")
 
   given RootJsonFormat[AdminMetricsSnapshot] with
     def read(json: JsValue): AdminMetricsSnapshot =
@@ -237,48 +300,27 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
   given RootJsonFormat[AdminSaveUserRequest] with
     def read(json: JsValue): AdminSaveUserRequest =
       val o = json.asJsObject.fields
-      val n = o.get("name").collect { case JsString(s) => s }.getOrElse(
-        throw DeserializationException("name required")
+      AdminSaveUserRequest(
+        id = optLongField(o, "id"),
+        name = requiredStringField(o, "name"),
+        email = nullableClearableStrField(o, "email"),
+        password = optStrField(o, "password"),
+        enabled = optBoolField(o, "enabled"),
+        admin = optBoolField(o, "admin"),
+        fullName = triStateStrField(o, "fullName"),
+        expirePassword = optBoolField(o, "expirePassword")
       )
-      val id = o.get("id").flatMap:
-        case JsNull => None
-        case JsNumber(num) if num.isValidLong => Some(num.longValue)
-        case _ => None
-      val email = o.get("email") match
-        case None => None
-        case Some(JsNull) => Some("")
-        case Some(JsString(s)) => Some(s)
-        case _ => None
-      val password = o.get("password").flatMap:
-        case JsNull => None
-        case JsString(s) => Some(s)
-        case _ => None
-      val enabled = o.get("enabled").collect { case JsBoolean(b) => b }
-      val admin = o.get("admin").collect { case JsBoolean(b) => b }
-      val fullName: Option[Option[String]] = o.get("fullName") match
-        case None => None
-        case Some(JsNull) => Some(None)
-        case Some(JsString(s)) => Some(Some(s))
-        case _ => None
-      val expirePassword = o.get("expirePassword") match
-        case Some(JsBoolean(b)) => Some(b)
-        case _ => None
-      AdminSaveUserRequest(id, n, email, password, enabled, admin, fullName, expirePassword)
 
     def write(r: AdminSaveUserRequest): JsValue =
-      val fullJson = r.fullName match
-        case None => JsNull
-        case Some(None) => JsNull
-        case Some(Some(s)) => JsString(s)
       JsObject(
-        "id" -> r.id.map(JsNumber(_)).getOrElse(JsNull),
+        "id" -> jsLong(r.id),
         "name" -> JsString(r.name),
-        "email" -> r.email.map(JsString(_)).getOrElse(JsNull),
-        "password" -> r.password.map(JsString(_)).getOrElse(JsNull),
-        "enabled" -> r.enabled.map(JsBoolean(_)).getOrElse(JsNull),
-        "admin" -> r.admin.map(JsBoolean(_)).getOrElse(JsNull),
-        "fullName" -> fullJson,
-        "expirePassword" -> r.expirePassword.map(JsBoolean(_)).getOrElse(JsNull)
+        "email" -> jsStr(r.email),
+        "password" -> jsStr(r.password),
+        "enabled" -> jsBool(r.enabled),
+        "admin" -> jsBool(r.admin),
+        "fullName" -> jsTriStr(r.fullName),
+        "expirePassword" -> jsBool(r.expirePassword)
       )
 
   given RootJsonFormat[ProfileModificationRequest] with
@@ -288,32 +330,23 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
         throw DeserializationException(
           "readerApiPassword is no longer supported; use generateReaderApiPassword"
         )
-      val cp = o.get("currentPassword").collect { case JsString(s) => s }.getOrElse(
-        throw DeserializationException("currentPassword required")
+      ProfileModificationRequest(
+        currentPassword = requiredStringField(o, "currentPassword"),
+        newPassword = optStrField(o, "newPassword"),
+        email = nullableClearableStrField(o, "email"),
+        newApiKey = optBoolField(o, "newApiKey"),
+        generateReaderApiPassword = optBoolField(o, "generateReaderApiPassword"),
+        clearReaderApiPassword = optBoolField(o, "clearReaderApiPassword")
       )
-      val np = o.get("newPassword").flatMap {
-        case JsString(s) => Some(s)
-        case JsNull => None
-        case _ => None
-      }
-      val em = o.get("email") match
-        case None => None
-        case Some(JsNull) => Some("")
-        case Some(JsString(s)) => Some(s)
-        case _ => None
-      val nak = o.get("newApiKey").collect { case JsBoolean(b) => b }
-      val grp = o.get("generateReaderApiPassword").collect { case JsBoolean(b) => b }
-      val crap = o.get("clearReaderApiPassword").collect { case JsBoolean(b) => b }
-      ProfileModificationRequest(cp, np, em, nak, grp, crap)
 
     def write(p: ProfileModificationRequest): JsValue =
       JsObject(
         "currentPassword" -> JsString(p.currentPassword),
-        "newPassword" -> p.newPassword.map(JsString(_)).getOrElse(JsNull),
-        "email" -> p.email.map(JsString(_)).getOrElse(JsNull),
-        "newApiKey" -> p.newApiKey.map(JsBoolean(_)).getOrElse(JsNull),
-        "generateReaderApiPassword" -> p.generateReaderApiPassword.map(JsBoolean(_)).getOrElse(JsNull),
-        "clearReaderApiPassword" -> p.clearReaderApiPassword.map(JsBoolean(_)).getOrElse(JsNull)
+        "newPassword" -> jsStr(p.newPassword),
+        "email" -> jsStr(p.email),
+        "newApiKey" -> jsBool(p.newApiKey),
+        "generateReaderApiPassword" -> jsBool(p.generateReaderApiPassword),
+        "clearReaderApiPassword" -> jsBool(p.clearReaderApiPassword)
       )
 
   given RootJsonFormat[ProfileSaveResponse] with
@@ -322,9 +355,7 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
       ProfileSaveResponse(readerApiPassword = optStrField(o, "readerApiPassword"))
 
     def write(r: ProfileSaveResponse): JsValue =
-      JsObject(
-        "readerApiPassword" -> r.readerApiPassword.map(JsString(_)).getOrElse(JsNull)
-      )
+      JsObject("readerApiPassword" -> jsStr(r.readerApiPassword))
 
   given RootJsonFormat[ServerInfo] with
     def read(json: JsValue): ServerInfo =
@@ -332,9 +363,9 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
 
     def write(s: ServerInfo): JsValue =
       JsObject(
-        "announcement" -> s.announcement.map(JsString(_)).getOrElse(JsNull),
+        "announcement" -> jsStr(s.announcement),
         "version" -> JsString(s.version),
-        "gitCommit" -> s.gitCommit.map(JsString(_)).getOrElse(JsNull),
+        "gitCommit" -> jsStr(s.gitCommit),
         "allowRegistrations" -> JsBoolean(s.allowRegistrations),
         "emailAddressRequired" -> JsBoolean(s.emailAddressRequired),
         "smtpEnabled" -> JsBoolean(s.smtpEnabled),
@@ -348,114 +379,68 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
         "pushNotificationsEnabled" -> JsBoolean(s.pushNotificationsEnabled)
       )
 
-  private def optStrField(o: Map[String, JsValue], k: String): Option[String] =
-    o.get(k).flatMap:
-      case JsNull => None
-      case JsString(s) => Some(s)
-      case _ => None
-
-  private def requiredStringField(o: Map[String, JsValue], k: String): String =
-    o.get(k).collect { case JsString(s) => s }.getOrElse(
-      throw DeserializationException(s"$k required")
-    )
-
-  private def requiredBooleanField(o: Map[String, JsValue], k: String): Boolean =
-    o.get(k).collect { case JsBoolean(b) => b }.getOrElse(
-      throw DeserializationException(s"$k required")
-    )
-
-  private def requiredLongField(o: Map[String, JsValue], k: String): Long =
-    o.get(k).collect { case JsNumber(n) if n.isValidLong => n.longValue }.getOrElse(
-      throw DeserializationException(s"$k required")
-    )
-
-  private def requiredIntField(o: Map[String, JsValue], k: String): Int =
-    o.get(k).collect { case JsNumber(n) if n.isValidInt => n.intValue }.getOrElse(
-      throw DeserializationException(s"$k required")
-    )
-
-  private def optLongField(o: Map[String, JsValue], k: String): Option[Long] =
-    o.get(k).flatMap:
-      case JsNull => None
-      case JsNumber(n) if n.isValidLong => Some(n.longValue)
-      case _ => None
-
-  private def optIntField(o: Map[String, JsValue], k: String): Option[Int] =
-    o.get(k).flatMap:
-      case JsNull => None
-      case JsNumber(n) if n.isValidInt => Some(n.intValue)
-      case _ => None
-
-  private def readSubscriptionJson(json: JsValue): Subscription =
-    val o = json.asJsObject.fields
-    Subscription(
-      id = optLongField(o, "id"),
-      name = optStrField(o, "name"),
-      feedUrl = optStrField(o, "feedUrl"),
-      message = optStrField(o, "message"),
-      errorCount = optIntField(o, "errorCount"),
-      lastRefresh = optStrField(o, "lastRefresh"),
-      lastForceRefresh = optStrField(o, "lastForceRefresh"),
-      unread = optIntField(o, "unread"),
-      categoryId = optStrField(o, "categoryId"),
-      position = optIntField(o, "position"),
-      filter = optStrField(o, "filter")
-    )
-
-  private def readCategoryJson(json: JsValue): Category =
-    val o = json.asJsObject.fields
-    val children = o.get("children") match
-      case Some(JsArray(elems)) => elems.toList.map(readCategoryJson)
-      case _ => Nil
-    val feeds = o.get("feeds") match
-      case Some(JsArray(elems)) => elems.toList.map(readSubscriptionJson)
-      case _ => Nil
-    Category(
-      id = o.get("id").collect { case JsString(s) => s }.getOrElse(
-        throw DeserializationException("category id required")
-      ),
-      name = o.get("name").collect { case JsString(s) => s }.getOrElse(""),
-      expanded = o.get("expanded").collect { case JsBoolean(b) => b }.getOrElse(true),
-      position = optIntField(o, "position"),
-      parentId = optStrField(o, "parentId"),
-      parentName = optStrField(o, "parentName"),
-      children = children,
-      feeds = feeds
-    )
-
   given RootJsonFormat[Subscription] with
     def read(json: JsValue): Subscription =
-      readSubscriptionJson(json)
+      val o = json.asJsObject.fields
+      Subscription(
+        id = optLongField(o, "id"),
+        name = optStrField(o, "name"),
+        feedUrl = optStrField(o, "feedUrl"),
+        message = optStrField(o, "message"),
+        errorCount = optIntField(o, "errorCount"),
+        lastRefresh = optStrField(o, "lastRefresh"),
+        lastForceRefresh = optStrField(o, "lastForceRefresh"),
+        unread = optIntField(o, "unread"),
+        categoryId = optStrField(o, "categoryId"),
+        position = optIntField(o, "position"),
+        filter = optStrField(o, "filter")
+      )
 
     def write(s: Subscription): JsValue =
       JsObject(
-        "id" -> s.id.map(JsNumber(_)).getOrElse(JsNull),
-        "name" -> s.name.map(JsString(_)).getOrElse(JsNull),
-        "feedUrl" -> s.feedUrl.map(JsString(_)).getOrElse(JsNull),
-        "message" -> s.message.map(JsString(_)).getOrElse(JsNull),
-        "errorCount" -> s.errorCount.map(JsNumber(_)).getOrElse(JsNull),
-        "lastRefresh" -> s.lastRefresh.map(JsString(_)).getOrElse(JsNull),
-        "lastForceRefresh" -> s.lastForceRefresh.map(JsString(_)).getOrElse(JsNull),
-        "unread" -> s.unread.map(JsNumber(_)).getOrElse(JsNull),
-        "categoryId" -> s.categoryId.map(JsString(_)).getOrElse(JsNull),
-        "position" -> s.position.map(JsNumber(_)).getOrElse(JsNull),
-        "filter" -> s.filter.map(JsString(_)).getOrElse(JsNull)
+        "id" -> jsLong(s.id),
+        "name" -> jsStr(s.name),
+        "feedUrl" -> jsStr(s.feedUrl),
+        "message" -> jsStr(s.message),
+        "errorCount" -> jsInt(s.errorCount),
+        "lastRefresh" -> jsStr(s.lastRefresh),
+        "lastForceRefresh" -> jsStr(s.lastForceRefresh),
+        "unread" -> jsInt(s.unread),
+        "categoryId" -> jsStr(s.categoryId),
+        "position" -> jsInt(s.position),
+        "filter" -> jsStr(s.filter)
       )
 
   given RootJsonFormat[Category] with
     private val subFmt = summon[RootJsonFormat[Subscription]]
 
     def read(json: JsValue): Category =
-      readCategoryJson(json)
+      val o = json.asJsObject.fields
+      val children = o.get("children") match
+        case Some(JsArray(elems)) => elems.toList.map(read)
+        case _ => Nil
+      val feeds = o.get("feeds") match
+        case Some(JsArray(elems)) => elems.toList.map(subFmt.read)
+        case _ => Nil
+      Category(
+        id = requiredStringField(o, "id", Some("category id required")),
+        name = strFieldOr(o, "name", ""),
+        expanded = boolFieldOr(o, "expanded", true),
+        position = optIntField(o, "position"),
+        parentId = optStrField(o, "parentId"),
+        parentName = optStrField(o, "parentName"),
+        children = children,
+        feeds = feeds
+      )
 
     def write(c: Category): JsValue =
       JsObject(
         "id" -> JsString(c.id),
         "name" -> JsString(c.name),
         "expanded" -> JsBoolean(c.expanded),
-        "position" -> c.position.map(JsNumber(_)).getOrElse(JsNull),
-        "parentId" -> c.parentId.map(JsString(_)).getOrElse(JsNull),
-        "parentName" -> c.parentName.map(JsString(_)).getOrElse(JsNull),
+        "position" -> jsInt(c.position),
+        "parentId" -> jsStr(c.parentId),
+        "parentName" -> jsStr(c.parentName),
         "children" -> JsArray(c.children.map(write).toVector),
         "feeds" -> JsArray(c.feeds.map(subFmt.write).toVector)
       )
@@ -474,88 +459,76 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
         "unreadCount" -> JsNumber(u.unreadCount)
       )
 
-  private def readEntryJson(json: JsValue): Entry =
-    val o = json.asJsObject.fields
-    val tags = o.get("tags") match
-      case Some(JsArray(elems)) =>
-        elems.toList.flatMap:
-          case JsString(s) => Some(s)
-          case _ => None
-      case _ => Nil
-    Entry(
-      id = o.get("id").collect { case JsString(s) => s }.getOrElse(
-        throw DeserializationException("entry id required")
-      ),
-      guid = optStrField(o, "guid"),
-      title = optStrField(o, "title"),
-      url = optStrField(o, "url"),
-      read = o.get("read").collect { case JsBoolean(b) => b }.getOrElse(false),
-      starred = o.get("starred").collect { case JsBoolean(b) => b }.getOrElse(false),
-      published = optLongField(o, "published"),
-      updated = optLongField(o, "updated"),
-      tags = tags,
-      content = optStrField(o, "content"),
-      author = optStrField(o, "author"),
-      feedName = optStrField(o, "feedName"),
-      feedUrl = optStrField(o, "feedUrl"),
-      feedId = optLongField(o, "feedId"),
-      iconUrl = optStrField(o, "iconUrl")
-    )
-
-  private def readEntriesJson(json: JsValue): Entries =
-    val o = json.asJsObject.fields
-    val ent = o.get("entries") match
-      case Some(JsArray(elems)) => elems.toList.map(readEntryJson)
-      case _ => Nil
-    Entries(
-      name = optStrField(o, "name"),
-      feedLink = optStrField(o, "feedLink"),
-      message = optStrField(o, "message"),
-      errorCount = optIntField(o, "errorCount"),
-      offset = o.get("offset").collect { case JsNumber(n) if n.isValidInt => n.intValue }.getOrElse(0),
-      limit = o.get("limit").collect { case JsNumber(n) if n.isValidInt => n.intValue }.getOrElse(0),
-      hasMore = o.get("hasMore").collect { case JsBoolean(b) => b }.getOrElse(false),
-      timestamp =
-        o.get("timestamp").collect { case JsNumber(n) if n.isValidLong => n.longValue }.getOrElse(0L),
-      ignoredReadStatus =
-        o.get("ignoredReadStatus").collect { case JsBoolean(b) => b }.getOrElse(false),
-      entries = ent
-    )
-
   given RootJsonFormat[Entry] with
     def read(json: JsValue): Entry =
-      readEntryJson(json)
+      val o = json.asJsObject.fields
+      val tags = o.get("tags") match
+        case Some(JsArray(elems)) => elems.toList.collect { case JsString(s) => s }
+        case _ => Nil
+      Entry(
+        id = requiredStringField(o, "id", Some("entry id required")),
+        guid = optStrField(o, "guid"),
+        title = optStrField(o, "title"),
+        url = optStrField(o, "url"),
+        read = boolFieldOr(o, "read", false),
+        starred = boolFieldOr(o, "starred", false),
+        published = optLongField(o, "published"),
+        updated = optLongField(o, "updated"),
+        tags = tags,
+        content = optStrField(o, "content"),
+        author = optStrField(o, "author"),
+        feedName = optStrField(o, "feedName"),
+        feedUrl = optStrField(o, "feedUrl"),
+        feedId = optLongField(o, "feedId"),
+        iconUrl = optStrField(o, "iconUrl")
+      )
 
     def write(e: Entry): JsValue =
       JsObject(
         "id" -> JsString(e.id),
-        "guid" -> e.guid.map(JsString(_)).getOrElse(JsNull),
-        "title" -> e.title.map(JsString(_)).getOrElse(JsNull),
-        "url" -> e.url.map(JsString(_)).getOrElse(JsNull),
+        "guid" -> jsStr(e.guid),
+        "title" -> jsStr(e.title),
+        "url" -> jsStr(e.url),
         "read" -> JsBoolean(e.read),
         "starred" -> JsBoolean(e.starred),
-        "published" -> e.published.map(JsNumber(_)).getOrElse(JsNull),
-        "updated" -> e.updated.map(JsNumber(_)).getOrElse(JsNull),
+        "published" -> jsLong(e.published),
+        "updated" -> jsLong(e.updated),
         "tags" -> JsArray(e.tags.map(JsString(_)).toVector),
-        "content" -> e.content.map(JsString(_)).getOrElse(JsNull),
-        "author" -> e.author.map(JsString(_)).getOrElse(JsNull),
-        "feedName" -> e.feedName.map(JsString(_)).getOrElse(JsNull),
-        "feedUrl" -> e.feedUrl.map(JsString(_)).getOrElse(JsNull),
-        "feedId" -> e.feedId.map(JsNumber(_)).getOrElse(JsNull),
-        "iconUrl" -> e.iconUrl.map(JsString(_)).getOrElse(JsNull)
+        "content" -> jsStr(e.content),
+        "author" -> jsStr(e.author),
+        "feedName" -> jsStr(e.feedName),
+        "feedUrl" -> jsStr(e.feedUrl),
+        "feedId" -> jsLong(e.feedId),
+        "iconUrl" -> jsStr(e.iconUrl)
       )
 
   given RootJsonFormat[Entries] with
+    private val entFmt = summon[RootJsonFormat[Entry]]
+
     def read(json: JsValue): Entries =
-      readEntriesJson(json)
+      val o = json.asJsObject.fields
+      val ent = o.get("entries") match
+        case Some(JsArray(elems)) => elems.toList.map(entFmt.read)
+        case _ => Nil
+      Entries(
+        name = optStrField(o, "name"),
+        feedLink = optStrField(o, "feedLink"),
+        message = optStrField(o, "message"),
+        errorCount = optIntField(o, "errorCount"),
+        offset = intFieldOr(o, "offset", 0),
+        limit = intFieldOr(o, "limit", 0),
+        hasMore = boolFieldOr(o, "hasMore", false),
+        timestamp = longFieldOr(o, "timestamp", 0L),
+        ignoredReadStatus = boolFieldOr(o, "ignoredReadStatus", false),
+        entries = ent
+      )
 
     def write(e: Entries): JsValue =
-      val entFmt = summon[RootJsonFormat[Entry]]
       JsObject(
-        "name" -> e.name.map(JsString(_)).getOrElse(JsNull),
-        "feedLink" -> e.feedLink.map(JsString(_)).getOrElse(JsNull),
-        "message" -> e.message.map(JsString(_)).getOrElse(JsNull),
-        "errorCount" -> e.errorCount.map(JsNumber(_)).getOrElse(JsNull),
+        "name" -> jsStr(e.name),
+        "feedLink" -> jsStr(e.feedLink),
+        "message" -> jsStr(e.message),
+        "errorCount" -> jsInt(e.errorCount),
         "offset" -> JsNumber(e.offset),
         "limit" -> JsNumber(e.limit),
         "hasMore" -> JsBoolean(e.hasMore),
@@ -575,7 +548,7 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
     def write(r: AddCategoryRequest): JsValue =
       JsObject(
         "name" -> JsString(r.name),
-        "parentId" -> r.parentId.map(JsString(_)).getOrElse(JsNull)
+        "parentId" -> jsStr(r.parentId)
       )
 
   given RootJsonFormat[CategoryModificationRequest] with
@@ -591,9 +564,9 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
     def write(r: CategoryModificationRequest): JsValue =
       JsObject(
         "id" -> JsNumber(r.id),
-        "name" -> r.name.map(JsString(_)).getOrElse(JsNull),
-        "parentId" -> r.parentId.map(JsString(_)).getOrElse(JsNull),
-        "position" -> r.position.map(JsNumber(_)).getOrElse(JsNull)
+        "name" -> jsStr(r.name),
+        "parentId" -> jsStr(r.parentId),
+        "position" -> jsInt(r.position)
       )
 
   given RootJsonFormat[CollapseRequest] with
@@ -625,16 +598,17 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
       )
 
   given RootJsonFormat[MultipleMarkRequest] with
+    private val itemFormat = summon[RootJsonFormat[EntryMarkItem]]
+
     def read(json: JsValue): MultipleMarkRequest =
       val o = json.asJsObject.fields
       val requests =
         o.get("requests") match
-          case Some(JsArray(elems)) => elems.toList.map(_.convertTo[EntryMarkItem])
+          case Some(JsArray(elems)) => elems.toList.map(itemFormat.read)
           case _ => throw DeserializationException("requests required")
       MultipleMarkRequest(requests)
 
     def write(r: MultipleMarkRequest): JsValue =
-      val itemFormat = summon[RootJsonFormat[EntryMarkItem]]
       JsObject(
         "requests" -> JsArray(r.requests.map(itemFormat.write).toVector)
       )
@@ -679,30 +653,25 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
   given RootJsonFormat[MarkRequest] with
     def read(json: JsValue): MarkRequest =
       val o = json.asJsObject.fields
-      val id = o.get("id").collect { case JsString(s) => s }.getOrElse(
-        throw DeserializationException("id required")
-      )
-      val readOpt = o.get("read").flatMap:
-        case JsBoolean(b) => Some(b)
-        case JsNull => None
-        case _ => None
-      val olderThan = o.get("olderThan").collect { case JsNumber(n) if n.isValidLong => n.longValue }
-      val insertedBefore = o.get("insertedBefore").collect { case JsNumber(n) if n.isValidLong => n.longValue }
-      val keywords = o.get("keywords").collect { case JsString(s) => s }
       val excl = o.get("excludedSubscriptions").collect:
         case JsArray(elems) =>
-          elems.toList.flatMap:
-            case JsNumber(n) if n.isValidLong => Some(n.longValue)
-            case _ => None
-      MarkRequest(id, readOpt, olderThan, insertedBefore, keywords, excl)
+          elems.toList.collect { case JsNumber(n) if n.isValidLong => n.longValue }
+      MarkRequest(
+        id = requiredStringField(o, "id"),
+        read = optBoolField(o, "read"),
+        olderThan = optLongField(o, "olderThan"),
+        insertedBefore = optLongField(o, "insertedBefore"),
+        keywords = optStrField(o, "keywords"),
+        excludedSubscriptions = excl
+      )
 
     def write(m: MarkRequest): JsValue =
       JsObject(
         "id" -> JsString(m.id),
-        "read" -> m.read.map(JsBoolean(_)).getOrElse(JsNull),
-        "olderThan" -> m.olderThan.map(JsNumber(_)).getOrElse(JsNull),
-        "insertedBefore" -> m.insertedBefore.map(JsNumber(_)).getOrElse(JsNull),
-        "keywords" -> m.keywords.map(JsString(_)).getOrElse(JsNull),
+        "read" -> jsBool(m.read),
+        "olderThan" -> jsLong(m.olderThan),
+        "insertedBefore" -> jsLong(m.insertedBefore),
+        "keywords" -> jsStr(m.keywords),
         "excludedSubscriptions" -> m.excludedSubscriptions
           .map(xs => JsArray(xs.map(JsNumber(_)).toVector))
           .getOrElse(JsNull)
@@ -735,7 +704,7 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
     def write(r: FeedInfo): JsValue =
       JsObject(
         "url" -> JsString(r.url),
-        "title" -> r.title.map(JsString(_)).getOrElse(JsNull)
+        "title" -> jsStr(r.title)
       )
 
   given RootJsonFormat[UiEventsTokenResponse] with
@@ -765,74 +734,37 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
       JsObject(
         "title" -> JsString(r.title),
         "url" -> JsString(r.url),
-        "categoryId" -> r.categoryId.map(JsString(_)).getOrElse(JsNull)
+        "categoryId" -> jsStr(r.categoryId)
       )
 
   given RootJsonFormat[FeedModificationRequest] with
     def read(json: JsValue): FeedModificationRequest =
       val o = json.asJsObject.fields
-      val id = o.get("id").collect { case JsNumber(n) if n.isValidLong => n.longValue }.getOrElse(
-        throw DeserializationException("id required")
-      )
-      def strOpt(k: String) =
-        o.get(k).flatMap:
-          case JsNull => None
-          case JsString(s) => Some(s)
-          case _ => None
-      def intOpt(k: String) =
-        o.get(k).flatMap:
-          case JsNull => None
-          case JsNumber(n) if n.isValidInt => Some(n.intValue)
-          case _ => None
-      def boolOpt(k: String) =
-        o.get(k).flatMap:
-          case JsNull => None
-          case JsBoolean(b) => Some(b)
-          case _ => None
-      val filterField = o.get("filter") match
-        case None => None
-        case Some(JsNull) => Some(None)
-        case Some(JsString(s)) => Some(Some(s))
-        case _ => throw DeserializationException("filter must be string or null")
       FeedModificationRequest(
-        id,
-        strOpt("name"),
-        strOpt("categoryId"),
-        intOpt("position"),
-        filterField,
-        boolOpt("pushNotificationsEnabled"),
-        intOpt("autoMarkAsReadAfterDays"),
-        strOpt("url")
+        id = requiredLongField(o, "id"),
+        name = optStrField(o, "name"),
+        categoryId = optStrField(o, "categoryId"),
+        position = optIntField(o, "position"),
+        filter = triStateStrField(o, "filter", Some("filter must be string or null")),
+        pushNotificationsEnabled = optBoolField(o, "pushNotificationsEnabled"),
+        autoMarkAsReadAfterDays = optIntField(o, "autoMarkAsReadAfterDays"),
+        url = optStrField(o, "url")
       )
 
     def write(m: FeedModificationRequest): JsValue =
-      val filterJson = m.filter match
-        case None => JsNull
-        case Some(None) => JsNull
-        case Some(Some(s)) => JsString(s)
       JsObject(
         "id" -> JsNumber(m.id),
-        "name" -> m.name.map(JsString(_)).getOrElse(JsNull),
-        "categoryId" -> m.categoryId.map(JsString(_)).getOrElse(JsNull),
-        "position" -> m.position.map(JsNumber(_)).getOrElse(JsNull),
-        "filter" -> filterJson,
-        "pushNotificationsEnabled" ->
-          m.pushNotificationsEnabled.map(JsBoolean(_)).getOrElse(JsNull),
-        "autoMarkAsReadAfterDays" ->
-          m.autoMarkAsReadAfterDays.map(JsNumber(_)).getOrElse(JsNull),
-        "url" -> m.url.map(JsString(_)).getOrElse(JsNull)
+        "name" -> jsStr(m.name),
+        "categoryId" -> jsStr(m.categoryId),
+        "position" -> jsInt(m.position),
+        "filter" -> jsTriStr(m.filter),
+        "pushNotificationsEnabled" -> jsBool(m.pushNotificationsEnabled),
+        "autoMarkAsReadAfterDays" -> jsInt(m.autoMarkAsReadAfterDays),
+        "url" -> jsStr(m.url)
       )
 
-  given unreadCountsListJsonFormat: RootJsonFormat[List[UnreadCount]] with
-    private val ucFmt = summon[RootJsonFormat[UnreadCount]]
-
-    def write(xs: List[UnreadCount]): JsValue =
-      JsArray(xs.map(ucFmt.write).toVector)
-
-    def read(json: JsValue): List[UnreadCount] =
-      json match
-        case JsArray(elems) => elems.toList.map(ucFmt.read)
-        case _ => throw DeserializationException("array of UnreadCount expected")
+  given unreadCountsListJsonFormat: RootJsonFormat[List[UnreadCount]] =
+    listFormat[UnreadCount]("array of UnreadCount expected")
 
   given RootJsonFormat[Long] with
     def write(n: Long): JsValue = JsNumber(n)
