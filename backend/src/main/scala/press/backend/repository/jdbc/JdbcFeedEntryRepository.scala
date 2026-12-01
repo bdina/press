@@ -424,8 +424,8 @@ object JdbcFeedEntryRepository:
           val rssUrl = rs.getString(13)
           val subId = rs.getLong(14)
           val idStr =
-            if hasStatus then statusId.toString
-            else s"e-${entryId}-${subId}"
+            if hasStatus then EntryRef.Status(statusId).wireId
+            else EntryRef.Synthetic(entryId, subId).wireId
           b += Entry(
             id = idStr,
             guid = Option(rs.getString(3)).filter(_.nonEmpty),
@@ -470,8 +470,6 @@ object JdbcFeedEntryRepository:
           else None
 
   def findEntryForUser(c: Connection, userId: Long, rawId: String): Option[Entry] =
-    val t = rawId.trim
-    val synthetic = """^e-(\d+)-(\d+)$""".r
     def mapRow(rs: java.sql.ResultSet): Entry =
       val entryId = rs.getLong(1)
       val statusId = rs.getLong(2)
@@ -480,8 +478,8 @@ object JdbcFeedEntryRepository:
       val rssUrl = rs.getString(11)
       val subId = rs.getLong(12)
       val idStr =
-        if hasStatus then statusId.toString
-        else s"e-${entryId}-${subId}"
+        if hasStatus then EntryRef.Status(statusId).wireId
+        else EntryRef.Synthetic(entryId, subId).wireId
       val payload = resolveEntryContent(c, entryId)
       Entry(
         id = idStr,
@@ -500,47 +498,41 @@ object JdbcFeedEntryRepository:
         feedId = Some(subId),
         iconUrl = None
       )
-    t match
-      case synthetic(entStr, subStr) =>
-        (entStr.toLongOption, subStr.toLongOption) match
-          case (Some(entryId), Some(subId)) =>
-            val sql =
-              """SELECT fe.id, fes.id, fe.guid, fe.url,
-                |CASE WHEN fes.id IS NULL THEN FALSE ELSE fes.is_read END,
-                |CASE WHEN fes.id IS NULL THEN FALSE ELSE fes.starred END,
-                |fe.author, fe.published, fe.inserted_at, fs.title, f.rss_url, fs.id
-                |FROM feed_entry fe
-                |JOIN feed_subscription fs ON fs.feed_id = fe.feed_id AND fs.id = ? AND fs.user_id = ?
-                |JOIN feed f ON f.id = fs.feed_id
-                |LEFT JOIN feed_entry_status fes
-                | ON fes.entry_id = fe.id AND fes.user_id = fs.user_id AND fes.subscription_id = fs.id
-                |WHERE fe.id = ? """.stripMargin
-            Using.resource(c.prepareStatement(sql)): st =>
-              st.setLong(1, subId)
-              st.setLong(2, userId)
-              st.setLong(3, entryId)
-              Using.resource(st.executeQuery()): rs =>
-                if rs.next() then Some(mapRow(rs)) else None
-          case _ => None
-      case digits if digits.nonEmpty && digits.forall(_.isDigit) =>
-        digits.toLongOption match
-          case Some(statusId) =>
-            val sql =
-              """SELECT fe.id, fes.id, fe.guid, fe.url,
-                |fes.is_read, fes.starred,
-                |fe.author, fe.published, fe.inserted_at, fs.title, f.rss_url, fs.id
-                |FROM feed_entry_status fes
-                |JOIN feed_entry fe ON fe.id = fes.entry_id
-                |JOIN feed_subscription fs ON fs.id = fes.subscription_id AND fs.user_id = fes.user_id
-                |JOIN feed f ON f.id = fs.feed_id
-                |WHERE fes.id = ? AND fes.user_id = ? """.stripMargin
-            Using.resource(c.prepareStatement(sql)): st =>
-              st.setLong(1, statusId)
-              st.setLong(2, userId)
-              Using.resource(st.executeQuery()): rs =>
-                if rs.next() then Some(mapRow(rs)) else None
-          case None => None
-      case _ => None
+    EntryRef.parse(rawId) match
+      case Some(EntryRef.Synthetic(entryId, subId)) =>
+        val sql =
+          """SELECT fe.id, fes.id, fe.guid, fe.url,
+            |CASE WHEN fes.id IS NULL THEN FALSE ELSE fes.is_read END,
+            |CASE WHEN fes.id IS NULL THEN FALSE ELSE fes.starred END,
+            |fe.author, fe.published, fe.inserted_at, fs.title, f.rss_url, fs.id
+            |FROM feed_entry fe
+            |JOIN feed_subscription fs ON fs.feed_id = fe.feed_id AND fs.id = ? AND fs.user_id = ?
+            |JOIN feed f ON f.id = fs.feed_id
+            |LEFT JOIN feed_entry_status fes
+            | ON fes.entry_id = fe.id AND fes.user_id = fs.user_id AND fes.subscription_id = fs.id
+            |WHERE fe.id = ? """.stripMargin
+        Using.resource(c.prepareStatement(sql)): st =>
+          st.setLong(1, subId)
+          st.setLong(2, userId)
+          st.setLong(3, entryId)
+          Using.resource(st.executeQuery()): rs =>
+            if rs.next() then Some(mapRow(rs)) else None
+      case Some(EntryRef.Status(statusId)) =>
+        val sql =
+          """SELECT fe.id, fes.id, fe.guid, fe.url,
+            |fes.is_read, fes.starred,
+            |fe.author, fe.published, fe.inserted_at, fs.title, f.rss_url, fs.id
+            |FROM feed_entry_status fes
+            |JOIN feed_entry fe ON fe.id = fes.entry_id
+            |JOIN feed_subscription fs ON fs.id = fes.subscription_id AND fs.user_id = fes.user_id
+            |JOIN feed f ON f.id = fs.feed_id
+            |WHERE fes.id = ? AND fes.user_id = ? """.stripMargin
+        Using.resource(c.prepareStatement(sql)): st =>
+          st.setLong(1, statusId)
+          st.setLong(2, userId)
+          Using.resource(st.executeQuery()): rs =>
+            if rs.next() then Some(mapRow(rs)) else None
+      case None => None
 
   def markScope(
       c: Connection,
