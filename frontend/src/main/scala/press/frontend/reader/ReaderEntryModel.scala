@@ -38,6 +38,12 @@ object ReaderEntryModel:
   def hasMoreFromPageSize(pageEntryCount: Int, pageSize: Int): Boolean =
     pageEntryCount >= pageSize
 
+  def unreadCountInEntriesJson(entriesJv: Option[Value]): Int =
+    entriesJv
+      .flatMap(_.obj.get("entries").collect { case a: Arr => a })
+      .map(_.value.count(ev => !ev.obj.get("read").exists(_.bool)))
+      .getOrElse(0)
+
   def entryLogicalKey(entryJson: Value): Option[(Long, String)] =
     for
       fid <- entryJson.obj.get("feedId").collect { case Num(n) => n.toLong }
@@ -230,6 +236,108 @@ object ReaderEntryModel:
         else selectedIds
       val nextAnchor = rangeAnchor.map(id => if id == oldId then canonicalId else id)
       (nextFocused, nextSelected, nextAnchor)
+
+  def upsertRetainedReadRow(retained: Vector[Value], row: Value): Vector[Value] =
+    val rowId = entryIdString(row)
+    if rowId.isEmpty then retained
+    else
+      val marked = withReadState(row, readValue = true)
+      val idx = retained.indexWhere(existing => sameLogicalEntry(existing, marked))
+      if idx >= 0 then retained.updated(idx, marked)
+      else retained :+ marked
+
+  def removeRetainedRow(
+      retained: Vector[Value],
+      entryId: String,
+      referenceRow: Option[Value] = None
+  ): Vector[Value] =
+    retained.filterNot: existing =>
+      entryIdString(existing) == entryId || referenceRow.exists(sameLogicalEntry(existing, _))
+
+  def promoteRetainedRow(
+      retained: Vector[Value],
+      oldId: String,
+      canonicalEntry: Value
+  ): Vector[Value] =
+    val canonicalId = entryIdString(canonicalEntry)
+    if canonicalId.isEmpty then retained
+    else
+      val canonicalRead = canonicalEntry.obj.get("read").exists(_.bool)
+      val seenIds = scala.collection.mutable.HashSet.empty[String]
+      val seenLogical = scala.collection.mutable.HashSet.empty[(Long, String)]
+      retained.flatMap: row =>
+        val matches = entryIdString(row) == oldId || sameLogicalEntry(row, canonicalEntry)
+        if matches && !canonicalRead then None
+        else
+          val nextRow =
+            if matches then
+              val copy = read(write(row))
+              copy.obj.update("id", Str(canonicalId))
+              copy.obj.update("read", Bool(true))
+              canonicalEntry.obj.get("starred").foreach(s => copy.obj.update("starred", s))
+              copy
+            else row
+          val nid = entryIdString(nextRow)
+          val lkey = entryLogicalKey(nextRow)
+          if nid.isEmpty || seenIds.contains(nid) || lkey.exists(seenLogical.contains) then None
+          else
+            seenIds += nid
+            lkey.foreach(seenLogical += _)
+            Some(nextRow)
+
+  def ensureEntryReadState(
+      entriesJv: Option[Value],
+      entryId: String,
+      referenceRow: Option[Value],
+      readValue: Boolean,
+      order: String
+  ): Option[Value] =
+    entriesJv.flatMap: v =>
+      v.obj.get("entries") match
+        case Some(arr: Arr) =>
+          val items = arr.value.toVector
+          val matchIdx = items.indexWhere: ev =>
+            entryIdString(ev) == entryId || referenceRow.exists(sameLogicalEntry(ev, _))
+          if matchIdx >= 0 then
+            val cp = read(write(v))
+            val updatedRow = withReadState(items(matchIdx), readValue)
+            cp.obj.update("entries", Arr.from(items.updated(matchIdx, updatedRow)))
+            Some(cp)
+          else
+            referenceRow
+              .map(row => withReadState(row, readValue))
+              .flatMap(row => spliceEntryByPublished(Some(v), row, order))
+              .orElse(Some(v))
+        case _ => Some(v)
+
+  def entriesJsonWithRetainedReadRows(
+      entriesJv: Option[Value],
+      retainedReadRows: Vector[Value],
+      readType: String,
+      order: String
+  ): Option[Value] =
+    if readType != "UNREAD" || retainedReadRows.isEmpty then entriesJv
+    else
+      entriesJv match
+        case None => None
+        case Some(jv) =>
+          retainedReadRows.foldLeft(Option(jv)): (accOpt, retainedRow) =>
+            accOpt.flatMap: acc =>
+              acc.obj.get("entries") match
+                case Some(arr: Arr) =>
+                  val items = arr.value.toVector
+                  val matchIdx = items.indexWhere(ev => sameLogicalEntry(ev, retainedRow))
+                  if matchIdx >= 0 then
+                    val cp = read(write(acc))
+                    val mergedRow = read(write(items(matchIdx)))
+                    val rid = entryIdString(retainedRow)
+                    if rid.nonEmpty then mergedRow.obj.update("id", Str(rid))
+                    mergedRow.obj.update("read", Bool(true))
+                    retainedRow.obj.get("starred").foreach(s => mergedRow.obj.update("starred", s))
+                    cp.obj.update("entries", Arr.from(items.updated(matchIdx, mergedRow)))
+                    Some(cp)
+                  else spliceEntryByPublished(Some(acc), retainedRow, order)
+                case _ => Some(acc)
 
   def entriesJsonWithPinnedUnreadRow(
       entriesJv: Option[Value],

@@ -310,3 +310,100 @@ final class ReaderEntryModelSpec extends AnyFunSuite, Matchers:
     focused shouldBe Some("999")
     selected shouldBe Set("999", "e-41-1")
     anchor shouldBe Some("999")
+
+  test("entriesJsonWithRetainedReadRows keeps multiple read items in place across server UNREAD syncs"):
+    val rowA = fullEntryRow("901", feedId = 1L, guid = "guid-a", published = 300L, read = false)
+    val rowB = fullEntryRow("902", feedId = 1L, guid = "guid-b", published = 200L, read = false)
+    val rowC = fullEntryRow("903", feedId = 1L, guid = "guid-c", published = 100L, read = false)
+
+    val retained1 = ReaderEntryModel.upsertRetainedReadRow(Vector.empty, rowA)
+    val retained2 = ReaderEntryModel.upsertRetainedReadRow(retained1, rowB)
+    val serverUnreadAfterSync = Some(Obj("entries" -> Arr(rowC)))
+
+    val merged =
+      ReaderEntryModel.entriesJsonWithRetainedReadRows(serverUnreadAfterSync, retained2, "UNREAD", "DESC").get
+    val arr = merged.obj("entries").arr
+    ReaderEntryModel.entryIdsFromEntriesJson(Some(merged)) shouldBe Vector("901", "902", "903")
+    arr(0).obj("read").bool shouldBe true
+    arr(1).obj("read").bool shouldBe true
+    arr(2).obj("read").bool shouldBe false
+
+    val ascMerged =
+      ReaderEntryModel.entriesJsonWithRetainedReadRows(serverUnreadAfterSync, retained2, "UNREAD", "ASC").get
+    ReaderEntryModel.entryIdsFromEntriesJson(Some(ascMerged)) shouldBe Vector("903", "902", "901")
+
+  test("entriesJsonWithRetainedReadRows overlays read state onto stale server row without duplicating"):
+    val staleServerRow = fullEntryRow("e-42-1", feedId = 1L, guid = "guid-42", published = 200L, read = false)
+    val otherRow = fullEntryRow("e-41-1", feedId = 1L, guid = "guid-41", published = 100L, read = false)
+    val canonicalRetained = fullEntryRow("999", feedId = 1L, guid = "guid-42", published = 200L, read = true)
+
+    val retained = ReaderEntryModel.upsertRetainedReadRow(Vector.empty, canonicalRetained)
+    val merged =
+      ReaderEntryModel
+        .entriesJsonWithRetainedReadRows(Some(Obj("entries" -> Arr(staleServerRow, otherRow))), retained, "UNREAD", "DESC")
+        .get
+    val arr = merged.obj("entries").arr
+    arr.length shouldBe 2
+    ReaderEntryModel.entryIdsFromEntriesJson(Some(merged)) shouldBe Vector("999", "e-41-1")
+    arr(0).obj("read").bool shouldBe true
+    arr(1).obj("read").bool shouldBe false
+
+  test("clearing retainedReadRows on explicit refresh excludes previously read items in UNREAD view"):
+    val rowC = fullEntryRow("903", feedId = 1L, guid = "guid-c", published = 100L, read = false)
+    val refreshed =
+      ReaderEntryModel.entriesJsonWithRetainedReadRows(Some(Obj("entries" -> Arr(rowC))), Vector.empty, "UNREAD", "DESC").get
+    ReaderEntryModel.entryIdsFromEntriesJson(Some(refreshed)) shouldBe Vector("903")
+
+  test("entriesJsonWithRetainedReadRows passes through unchanged for ALL and READ views"):
+    val rowA = fullEntryRow("901", feedId = 1L, guid = "guid-a", published = 300L, read = true)
+    val rowC = fullEntryRow("903", feedId = 1L, guid = "guid-c", published = 100L, read = false)
+    val retained = ReaderEntryModel.upsertRetainedReadRow(Vector.empty, rowA)
+    val base = Some(Obj("entries" -> Arr(rowC)))
+    ReaderEntryModel.entriesJsonWithRetainedReadRows(base, retained, "ALL", "DESC") shouldBe base
+    ReaderEntryModel.entriesJsonWithRetainedReadRows(base, retained, "READ", "DESC") shouldBe base
+
+  test("promoteRetainedRow upgrades synthetic id, syncs starred, and drops row when marked unread"):
+    val syntheticRow = fullEntryRow("e-42-1", feedId = 1L, guid = "guid-42", published = 200L, read = true)
+    val retained = ReaderEntryModel.upsertRetainedReadRow(Vector.empty, syntheticRow)
+
+    val canonicalStarredRead = fullEntryRow("999", feedId = 1L, guid = "guid-42", published = 200L, read = true)
+    canonicalStarredRead.obj.update("starred", ujson.Bool(true))
+    val promoted = ReaderEntryModel.promoteRetainedRow(retained, "e-42-1", canonicalStarredRead)
+    promoted should have length 1
+    ReaderEntryModel.entryIdString(promoted.head) shouldBe "999"
+    promoted.head.obj("read").bool shouldBe true
+    promoted.head.obj("starred").bool shouldBe true
+
+    val canonicalUnread = fullEntryRow("999", feedId = 1L, guid = "guid-42", published = 200L, read = false)
+    ReaderEntryModel.promoteRetainedRow(promoted, "999", canonicalUnread) shouldBe Vector.empty
+
+  test("removeRetainedRow and ensureEntryReadState restore a retained read post back to unread without flicker"):
+    val rowA = fullEntryRow("999", feedId = 1L, guid = "guid-a", published = 300L, read = true)
+    val rowB = fullEntryRow("902", feedId = 1L, guid = "guid-b", published = 200L, read = true)
+    val rowC = fullEntryRow("903", feedId = 1L, guid = "guid-c", published = 100L, read = false)
+    val retained =
+      ReaderEntryModel.upsertRetainedReadRow(ReaderEntryModel.upsertRetainedReadRow(Vector.empty, rowA), rowB)
+    val serverEntries = Some(Obj("entries" -> Arr(rowC)))
+
+    val nextRetained = ReaderEntryModel.removeRetainedRow(retained, "999", Some(rowA))
+    val nextEntries =
+      ReaderEntryModel.ensureEntryReadState(serverEntries, "999", Some(rowA), readValue = false, "DESC")
+    val merged =
+      ReaderEntryModel.entriesJsonWithRetainedReadRows(nextEntries, nextRetained, "UNREAD", "DESC").get
+    val arr = merged.obj("entries").arr
+    ReaderEntryModel.entryIdsFromEntriesJson(Some(merged)) shouldBe Vector("999", "902", "903")
+    arr(0).obj("read").bool shouldBe false
+    arr(1).obj("read").bool shouldBe true
+    arr(2).obj("read").bool shouldBe false
+
+  test("unreadCountInEntriesJson counts only unread entries for infinite-scroll pagination offset"):
+    val entries = Some(
+      Obj(
+        "entries" -> Arr(
+          fullEntryRow("1", 1L, "g1", 300L, read = true),
+          fullEntryRow("2", 1L, "g2", 200L, read = false),
+          fullEntryRow("3", 1L, "g3", 100L, read = false)
+        )
+      )
+    )
+    ReaderEntryModel.unreadCountInEntriesJson(entries) shouldBe 2

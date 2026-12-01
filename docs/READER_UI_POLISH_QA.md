@@ -8,6 +8,7 @@
 - In preview pane, use `Mark read` and `Mark unread` and verify state updates in listing.
 - Click `Open original in new tab` and verify entry becomes read.
 - Set dwell seconds to `3` and verify selected unread post marks read after ~3s.
+- In `Unread` view, verify newly marked-read posts stay visible in light gray as you click other posts in the list, and are excluded only on refresh (list `Refresh` button, clicking active filter/feed, switching filters or feeds, `Refresh feed`/`Refresh all feeds`, or browser reload).
 - Set preview max chars to `2000` and verify preview truncation.
 - Toggle preview include images on/off and verify preview rendering changes.
 - Use subscription search and post search and verify filtered results.
