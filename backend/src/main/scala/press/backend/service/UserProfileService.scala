@@ -7,6 +7,7 @@ import press.backend.api.dto.ProfileModificationRequest
 import press.backend.api.dto.ProfileSaveResponse
 import press.backend.api.dto.UserModel
 import press.backend.config.AppConfig
+import press.backend.realtime.UiUpdateNotifier
 import press.backend.repository.jdbc.JdbcUserRepository
 import press.backend.security.Passwords
 import press.backend.security.Secrets
@@ -89,6 +90,7 @@ object UserProfileService:
                   generatedPlain = Some(plain)
                 c.commit()
                 press.backend.cache.PressCache.current.invalidateUserAuth(auth.userId)
+                UiUpdateNotifier.revokeTokensForUser(auth.userId)
                 Right(ProfileSaveResponse(generatedPlain))
         catch
           case e: Exception =>
@@ -108,5 +110,6 @@ object UserProfileService:
                 Left(ApiError("cannot delete the last admin", Some("FORBIDDEN")))
               else if JdbcUserRepository.deletePressUser(c, auth.userId) then
                 press.backend.cache.PressCache.current.invalidateUser(auth.userId)
+                UiUpdateNotifier.revokeTokensForUser(auth.userId)
                 Right(())
               else Left(ApiError("user not found", Some("NOT_FOUND")))

@@ -67,22 +67,25 @@ object UiUpdateNotifier:
       )
     )
 
-  def issueToken(userId: Long, ttlSeconds: Int = 300): (String, Int) =
-    cleanupExpiredTokens()
+  def issueToken(
+      userId: Long,
+      ttlSeconds: Int = 300,
+      nowMs: Long = Instant.now().toEpochMilli
+  ): (String, Int) =
+    cleanupExpiredTokens(nowMs)
     val b = new Array[Byte](24)
     random.nextBytes(b)
     val token = Base64.getUrlEncoder.withoutPadding().encodeToString(b)
-    val expiresAtMs = Instant.now().toEpochMilli + ttlSeconds.toLong * 1000L
-    tokenStore.put(token, TokenState(userId = userId, expiresAtMs = expiresAtMs))
+    val expiresAtMs = nowMs + ttlSeconds.toLong * 1000L
+    val _ = tokenStore.put(token, TokenState(userId = userId, expiresAtMs = expiresAtMs))
     (token, ttlSeconds)
 
-  def validateToken(token: String): Option[Long] =
-    val now = Instant.now().toEpochMilli
-    Option(tokenStore.get(token)).flatMap: st =>
-      if st.expiresAtMs < now then
-        tokenStore.remove(token)
-        None
-      else Some(st.userId)
+  def validateToken(token: String, nowMs: Long = Instant.now().toEpochMilli): Option[Long] =
+    cleanupExpiredTokens(nowMs)
+    Option(tokenStore.get(token)).filter(_.expiresAtMs > nowMs).map(_.userId)
+
+  def revokeTokensForUser(userId: Long): Unit =
+    val _ = tokenStore.entrySet().removeIf(_.getValue.userId == userId)
 
   def subscribe(userId: Long)(using ExecutionContext): Source[UiUpdateEvent, NotUsed] =
     val sid = subscriberIds.incrementAndGet()
@@ -125,7 +128,14 @@ object UiUpdateNotifier:
     while it.hasNext do total += it.next().size()
     total
 
-  def activeTokenCount: Int = tokenStore.size()
+  def activeTokenCount: Int = activeTokenCountAt(Instant.now().toEpochMilli)
+
+  private[backend] def activeTokenCountAt(nowMs: Long): Int =
+    cleanupExpiredTokens(nowMs)
+    tokenStore.size()
+
+  private[backend] def clearTokensForTest(): Unit =
+    tokenStore.clear()
 
   private def publish(userId: Long, event: UiUpdateEvent): Unit =
     Option(subscribers.get(userId)).foreach: byUser =>
@@ -133,9 +143,5 @@ object UiUpdateNotifier:
         val res = q.offer(event)
         PressMetrics.current.recordSseEvent(delivered = res == QueueOfferResult.Enqueued)
 
-  private def cleanupExpiredTokens(): Unit =
-    val now = Instant.now().toEpochMilli
-    tokenStore.entrySet().asScala.foreach: e =>
-      if e.getValue.expiresAtMs < now then
-        tokenStore.remove(e.getKey)
-        ()
+  private def cleanupExpiredTokens(nowMs: Long): Unit =
+    val _ = tokenStore.entrySet().removeIf(_.getValue.expiresAtMs <= nowMs)

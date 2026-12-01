@@ -17,8 +17,38 @@ import scala.concurrent.duration.DurationInt
 final class UiUpdateNotifierSpec extends AnyFunSuite, Matchers:
 
   test("issued token validates to the same user"):
+    UiUpdateNotifier.clearTokensForTest()
     val (token, _) = UiUpdateNotifier.issueToken(77L, ttlSeconds = 30)
     UiUpdateNotifier.validateToken(token) shouldBe Some(77L)
+
+  test("activeTokenCountAt prunes expired tokens and validateToken stays reusable within TTL"):
+    UiUpdateNotifier.clearTokensForTest()
+    val t0 = 1_000_000L
+    val (token, ttl) = UiUpdateNotifier.issueToken(42L, ttlSeconds = 300, nowMs = t0)
+    ttl shouldBe 300
+
+    UiUpdateNotifier.activeTokenCountAt(t0) shouldBe 1
+    UiUpdateNotifier.validateToken(token, nowMs = t0 + 10_000L) shouldBe Some(42L)
+    UiUpdateNotifier.validateToken(token, nowMs = t0 + 299_999L) shouldBe Some(42L)
+    UiUpdateNotifier.activeTokenCountAt(t0 + 299_999L) shouldBe 1
+
+    UiUpdateNotifier.activeTokenCountAt(t0 + 300_000L) shouldBe 0
+    UiUpdateNotifier.validateToken(token, nowMs = t0 + 300_000L) shouldBe None
+
+  test("revokeTokensForUser removes only the target user tokens"):
+    UiUpdateNotifier.clearTokensForTest()
+    val t0 = 2_000_000L
+    val (tokA1, _) = UiUpdateNotifier.issueToken(10L, ttlSeconds = 300, nowMs = t0)
+    val (tokA2, _) = UiUpdateNotifier.issueToken(10L, ttlSeconds = 300, nowMs = t0)
+    val (tokB, _) = UiUpdateNotifier.issueToken(20L, ttlSeconds = 300, nowMs = t0)
+    UiUpdateNotifier.activeTokenCountAt(t0) shouldBe 3
+
+    UiUpdateNotifier.revokeTokensForUser(10L)
+
+    UiUpdateNotifier.activeTokenCountAt(t0) shouldBe 1
+    UiUpdateNotifier.validateToken(tokA1, nowMs = t0) shouldBe None
+    UiUpdateNotifier.validateToken(tokA2, nowMs = t0) shouldBe None
+    UiUpdateNotifier.validateToken(tokB, nowMs = t0) shouldBe Some(20L)
 
   test("sse frames use event ui-update and a single data json line"):
     val sse =
@@ -49,4 +79,3 @@ final class UiUpdateNotifierSpec extends AnyFunSuite, Matchers:
       user2Events.exists(_.contains("test")) shouldBe false
     finally
       val _ = Await.result(summon[ActorSystem].terminate(), 5.seconds)
-

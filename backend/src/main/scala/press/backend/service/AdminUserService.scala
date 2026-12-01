@@ -7,6 +7,7 @@ import press.backend.api.dto.ApiError
 import press.backend.api.dto.UserModel
 import press.backend.config.AppConfig
 import press.backend.greader.GReaderSessionStore
+import press.backend.realtime.UiUpdateNotifier
 import press.backend.repository.jdbc.JdbcUserRepository
 import press.backend.repository.jdbc.JdbcUserSettingsRepository
 import press.backend.security.Passwords
@@ -122,6 +123,7 @@ object AdminUserService:
               case Right(id) =>
                 c.commit()
                 press.backend.cache.PressCache.current.invalidateUser(id)
+                if req.id.isDefined then UiUpdateNotifier.revokeTokensForUser(id)
                 val action = if req.id.isEmpty then "user.create" else "user.update"
                 log.info(
                   "audit admin action={} actorUserId={} targetUserId={}",
@@ -149,6 +151,7 @@ object AdminUserService:
       Using.resource(ds.getConnection): c =>
         if JdbcUserRepository.deletePressUser(c, userId) then
           press.backend.cache.PressCache.current.invalidateUser(userId)
+          UiUpdateNotifier.revokeTokensForUser(userId)
           log.info(
             "audit admin action={} actorUserId={} targetUserId={}",
             "user.delete",
