@@ -801,3 +801,109 @@ final class GReaderRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
           withClue(s"path=$path body=$body"):
             status shouldBe StatusCodes.Unauthorized
             responseAs[String] shouldBe "Unauthorized"
+
+  test("edit-tag, subscription/edit, rename-tag, and disable-tag return 200 OK with valid action token"):
+    val (route, ds) = routeWithDataSource("greader_valid_mutations")
+    Post(
+      "/rest/user/initialSetup",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"mut","password":"webpass123","email":"mut@ex"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    val subId = insertFeedWithUnreadEntry(ds, 1L)
+    val web = BasicHttpCredentials("mut", "webpass123")
+    var apiPass = ""
+    Post(
+      "/rest/user/profile",
+      HttpEntity(
+        ContentTypes.`application/json`,
+        """{"currentPassword":"webpass123","generateReaderApiPassword":true}"""
+      )
+    ) ~> addCredentials(web) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      apiPass = responseAs[String].parseJson.convertTo[ProfileSaveResponse].readerApiPassword.getOrElse(
+        fail("expected generated reader API password")
+      )
+    var authVal = ""
+    Get(s"/api/greader.php/accounts/ClientLogin?Email=mut&Passwd=$apiPass") ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      authVal =
+        responseAs[String]
+          .linesIterator
+          .find(_.startsWith("Auth="))
+          .getOrElse(fail("no Auth"))
+          .stripPrefix("Auth=")
+          .trim
+    val authH = RawHeader("Authorization", s"GoogleLogin auth=$authVal")
+    var statusId = 0L
+    Get(
+      s"/api/greader.php/reader/api/0/stream/items/ids?output=json&n=10&s=${GReaderService.ReadingListStream}"
+    ) ~> addHeader(authH) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      val refs = responseAs[String].parseJson.asJsObject.fields("itemRefs").asInstanceOf[JsArray].elements
+      refs should have length 1
+      statusId = refs.head.asJsObject.fields("id").asInstanceOf[JsString].value.toLong
+    var tok = ""
+    Get("/api/greader.php/reader/api/0/token") ~> addHeader(authH) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      tok = responseAs[String].trim
+    val tEnc = java.net.URLEncoder.encode(tok, "UTF-8")
+    val itemEnc = java.net.URLEncoder.encode(
+      s"tag:google.com,2005:reader/item/${java.lang.Long.toHexString(statusId)}",
+      "UTF-8"
+    )
+    val readEnc = java.net.URLEncoder.encode(GReaderService.ReadStateStream, "UTF-8")
+
+    Post(
+      "/api/greader.php/reader/api/0/edit-tag",
+      HttpEntity(ContentTypes.`application/x-www-form-urlencoded`, s"T=$tEnc&i=$itemEnc&a=$readEnc")
+    ) ~> addHeader(authH) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+
+    Get("/api/greader.php/reader/api/0/unread-count?output=json") ~> addHeader(authH) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      responseAs[String].parseJson.asJsObject.fields("max").asInstanceOf[JsNumber].value.toInt shouldBe 0
+
+    val techStreamEnc = java.net.URLEncoder.encode(GReaderService.labelStreamId("Tech"), "UTF-8")
+    Post(
+      "/api/greader.php/reader/api/0/subscription/edit",
+      HttpEntity(
+        ContentTypes.`application/x-www-form-urlencoded`,
+        s"T=$tEnc&ac=edit&s=feed%2F$subId&t=RenamedSub&a=$techStreamEnc"
+      )
+    ) ~> addHeader(authH) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+
+    val engStreamEnc = java.net.URLEncoder.encode(GReaderService.labelStreamId("Engineering"), "UTF-8")
+    Post(
+      "/api/greader.php/reader/api/0/rename-tag",
+      HttpEntity(
+        ContentTypes.`application/x-www-form-urlencoded`,
+        s"T=$tEnc&s=$techStreamEnc&dest=$engStreamEnc"
+      )
+    ) ~> addHeader(authH) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+
+    Get("/api/greader.php/reader/api/0/tag/list?output=json") ~> addHeader(authH) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      val tagIds = responseAs[String].parseJson.asJsObject
+        .fields("tags")
+        .asInstanceOf[JsArray]
+        .elements
+        .map(_.asJsObject.fields("id").asInstanceOf[JsString].value)
+      tagIds should contain(GReaderService.labelStreamId("Engineering"))
+      tagIds should not contain GReaderService.labelStreamId("Tech")
+
+    Post(
+      "/api/greader.php/reader/api/0/disable-tag",
+      HttpEntity(ContentTypes.`application/x-www-form-urlencoded`, s"T=$tEnc&s=$engStreamEnc")
+    ) ~> addHeader(authH) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+
+    Get("/api/greader.php/reader/api/0/tag/list?output=json") ~> addHeader(authH) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      val tagIds = responseAs[String].parseJson.asJsObject
+        .fields("tags")
+        .asInstanceOf[JsArray]
+        .elements
+        .map(_.asJsObject.fields("id").asInstanceOf[JsString].value)
+      tagIds should not contain GReaderService.labelStreamId("Engineering")
