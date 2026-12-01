@@ -187,7 +187,7 @@ named volume above. For JVM Compose, prefer **`docker-compose.bind-data.yml`** a
 
 ## Implemented (MVP)
 
-- Gradle multi-module: `shared`, `backend`, `frontend` (see [settings.gradle](settings.gradle))
+- Gradle multi-module: `backend`, `frontend` (see [settings.gradle](settings.gradle))
 - H2 migrations `V001`–`V009`, JDBC repositories, feed refresh scheduler, SSE unread/tree hints (`/rest/ui/events`)
 - CommaFeed-style REST under `/rest/…` (categories, feeds, entries, OPML, admin users, image proxy when enabled); contract in [docs/openapi/press-api.yaml](docs/openapi/press-api.yaml)
 - HTTP Basic and `X-Press-Api-Key` for authenticated routes; optional `POST /rest/user/profile/deleteAccount` (blocks last admin / configured demo user)

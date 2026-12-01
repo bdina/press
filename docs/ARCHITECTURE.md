@@ -57,8 +57,6 @@ backend/src/main/scala/press/
     realtime/UiUpdateNotifier.scala
 ```
 
-`shared/`: JVM `press` DTOs for JSON and reuse where helpful.
-
 `frontend/`: `press.frontend` with `components/`, `pages/`, `ApiClient.scala`, `Router.scala`.
 
 ## Configuration (Typesafe Config / HOCON)
@@ -97,12 +95,6 @@ press {
 ```
 
 ## Modules
-
-### `shared`
-
-- Case classes / opaque types for IDs where helpful.
-- Enums: `ReadingMode` (`ALL` | `UNREAD`), `ReadingOrder` (`ASC` | `DESC`).
-- No JVM-only dependencies unless the module is JVM-only for MVP (see IMPLEMENTATION_PLAN).
 
 ### `backend`
 

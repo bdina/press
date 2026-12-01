@@ -24,7 +24,6 @@ target. Design references: [CommaFeed](https://github.com/Athou/commafeed),
 
 | Path | Role |
 |------|------|
-| `shared/` | JVM DTOs and JSON codecs kept in sync with OpenAPI (MVP hand parity). |
 | `backend/` | Pekko HTTP routes (`api/PressRoutes`, `api/GReaderRoutes`), services, JDBC, refresh scheduler, OPML. |
 | `frontend/` | Scala.js + scalajs-react UI. |
 | `docs/` | Architecture, OpenAPI contract, migrations mirror under `docs/db/`, ADRs. |

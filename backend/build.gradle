@@ -23,7 +23,6 @@ configurations {
 }
 
 dependencies {
-  implementation project(':shared')
   implementation "org.scala-lang:scala3-library_${scalaMaj}:${scalaVer}"
   replCompiler "org.scala-lang:scala3-compiler_${scalaMaj}:${scalaVer}"
   implementation 'ch.qos.logback:logback-classic:1.6.8'
