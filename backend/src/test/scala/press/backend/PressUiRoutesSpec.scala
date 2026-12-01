@@ -47,9 +47,25 @@ final class PressUiRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
     Get("/") ~> route ~> check:
       status shouldBe StatusCodes.OK
       val html = responseAs[String]
+      html should include("""<meta name="color-scheme" content="light dark"/>""")
+      html should include("""<script src="/assets/theme-init.js"></script>""")
+      html should include("""<link rel="stylesheet" href="/assets/press.css"/>""")
       html should include("""<script type="module" src="/assets/press-frontend.js"></script>""")
       html should include(""""react": "https://esm.sh/react@19.3.1"""")
       html should include(""""react-dom/client": "https://esm.sh/react-dom@19.3.1/client"""")
+
+    Get("/assets/press.css") ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      val css = responseAs[String]
+      css should include("@media (prefers-color-scheme: dark)")
+      css should include("""[data-theme="dark"]""")
+      css should include("--nnw-accent")
+
+    Get("/assets/theme-init.js") ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      val initJs = responseAs[String]
+      initJs should include("press.theme.mode")
+      initJs should include("prefers-color-scheme: dark")
 
     Get("/assets/press-frontend.js") ~> route ~> check:
       status shouldBe StatusCodes.OK

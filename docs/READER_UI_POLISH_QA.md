@@ -35,3 +35,10 @@
 - On narrow screens, verify controls wrap without overlap and remain clickable.
 - Drag subscription and listing pane resizers, then resize browser; verify pane widths remain constrained and usable.
 - Verify long feed names, entry titles, and meta text truncate with ellipsis instead of overflowing.
+
+## Theme & appearance checks
+- Open the app on a fresh browser session and verify the default mode is `System`, matching the operating system light/dark setting immediately on first paint without flash.
+- Toggle the OS light/dark appearance while Press is open in `System` mode and verify the UI updates live without reload.
+- Switch between `System`, `Light`, and `Dark` from both the top toolbar switcher and `Settings → Appearance` (as well as the sign-in screen).
+- Reload the browser and verify the selected mode persists via `localStorage` (`press.theme.mode`) and synchronizes across open tabs.
+- Verify NetNewsWire-inspired visual hierarchy in both Light and Dark modes: distinct sidebar surface, blue unread indicator dots, dimmed read titles, gold stars, focused/selected row contrast, readable article body typography, and styled scrollbars/form controls.

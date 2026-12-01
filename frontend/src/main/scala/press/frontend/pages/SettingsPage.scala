@@ -6,13 +6,24 @@ import japgolly.scalajs.react.component.ScalaFn
 import japgolly.scalajs.react.vdom.html_<^.*
 import org.scalajs.dom
 import press.frontend.ApiClient
+import press.frontend.ResolvedTheme
 import press.frontend.Session
+import press.frontend.Theme
+import press.frontend.ThemePreference
+import press.frontend.components.ThemeSwitcher
+import press.frontend.components.ThemeSwitcherProps
 import scala.scalajs.concurrent.JSExecutionContext.Implicits.queue
 import scala.util.Failure
 import scala.util.Success
 import ujson.*
 
-final case class SettingsProps(onBack: Callback, onUnauthorized: Callback)
+final case class SettingsProps(
+    onBack: Callback,
+    onUnauthorized: Callback,
+    themePreference: ThemePreference,
+    resolvedTheme: ResolvedTheme,
+    onSelectTheme: ThemePreference => Callback
+)
 
 object SettingsPage:
   given Reusability[SettingsProps] = Reusability.always
@@ -207,115 +218,198 @@ object SettingsPage:
         def dismissReaderSecret: Callback =
           ctx.hook10.setState(None)
         <.div(
-          ^.padding := "1rem",
-          ^.maxWidth := "32rem",
-          <.h2("Settings"),
-          err.fold[TagMod](EmptyVdom)(m => <.p(^.color := "crimson", m)),
-          if loading then <.p("Loading…")
+          ^.className := "press-page-container press-page-container-narrow",
+          <.h2(^.className := "press-page-title", "Settings"),
+          err.fold[TagMod](EmptyVdom)(m => <.p(^.className := "press-alert press-alert-error", m)),
+          <.section(
+            ^.className := "press-card",
+            <.h3(^.className := "press-card-title", "Appearance"),
+            <.p(^.className := "press-card-subtitle", "NetNewsWire-inspired theme aligned with your operating system."),
+            <.div(
+              ^.className := "press-setting-row",
+              <.span(^.className := "press-field-label", ^.marginBottom := "0", "Color mode"),
+              ThemeSwitcher.component(
+                ThemeSwitcherProps(
+                  preference = props.themePreference,
+                  resolved = props.resolvedTheme,
+                  onSelect = props.onSelectTheme
+                )
+              )
+            ),
+            <.p(^.className := "press-hint", Theme.description(props.themePreference, props.resolvedTheme))
+          ),
+          if loading then <.p(^.className := "press-hint", "Loading…")
           else
             TagMod(
-              <.p("Default reading filter for the reader (matches server reading mode)."),
-              <.div(
-                ^.marginBottom := "0.75rem",
-                <.span("Reading mode: "),
-                <.button(
-                  ^.marginRight := "0.35rem",
-                  ^.onClick --> setMode("ALL"),
-                  if readingMode == "ALL" then <.strong("All entries") else "All entries"
+              <.section(
+                ^.className := "press-card",
+                <.h3(^.className := "press-card-title", "Reading & preview"),
+                <.p(
+                  ^.className := "press-card-subtitle",
+                  "Default reading filter for the reader (matches server reading mode)."
                 ),
-                <.button(
-                  ^.onClick --> setMode("UNREAD"),
-                  if readingMode == "UNREAD" then <.strong("Unread only") else "Unread only"
-                )
-              ),
-              <.label(^.display := "block", ^.marginBottom := "0.35rem", "Auto-mark as read delay (seconds)"),
-              <.input(
-                ^.`type` := "number",
-                ^.min := "1",
-                ^.value := dwellSeconds,
-                ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
-                  ctx.hook5.setState.value(e.target.value)
-                )
-              ),
-              <.label(^.display := "block", ^.margin := "0.5rem 0 0.35rem", "Preview max characters"),
-              <.input(
-                ^.`type` := "number",
-                ^.min := "100",
-                ^.value := previewMaxChars,
-                ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
-                  ctx.hook6.setState.value(e.target.value)
-                )
-              ),
-              <.label(
-                ^.display := "block",
-                ^.margin := "0.5rem 0",
-                <.input(
-                  ^.`type` := "checkbox",
-                  ^.checked := previewIncludeImages,
-                  ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
-                    ctx.hook7.setState.value(e.target.checked)
+                <.div(
+                  ^.className := "press-field press-setting-row",
+                  <.span(^.className := "press-field-label", ^.marginBottom := "0", "Reading mode"),
+                  <.div(
+                    ^.className := "press-segmented",
+                    ^.role := "group",
+                    ^.aria.label := "Default reading mode",
+                    <.button(
+                      ^.`type` := "button",
+                      ^.className := (if readingMode == "ALL" then "press-segmented-btn is-active" else "press-segmented-btn"),
+                      ^.onClick --> setMode("ALL"),
+                      "All entries"
+                    ),
+                    <.button(
+                      ^.`type` := "button",
+                      ^.className := (if readingMode == "UNREAD" then "press-segmented-btn is-active" else "press-segmented-btn"),
+                      ^.onClick --> setMode("UNREAD"),
+                      "Unread only"
+                    )
                   )
                 ),
-                " Include images in preview"
-              ),
-              <.label(^.display := "block", ^.margin := "0.5rem 0 0.35rem", "Root folder label (reader)"),
-              <.input(
-                ^.`type` := "text",
-                ^.width := "100%",
-                ^.placeholder := "Press",
-                ^.value := treeRootLabel,
-                ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
-                  ctx.hook12.setState.value(e.target.value)
-                )
-              ),
-              <.p(^.fontSize := "0.85rem", ^.color := "#555", ^.margin := "0.35rem 0 0", "Leave empty for the default name."),
-              <.hr(^.margin := "1.25rem 0"),
-              <.h3(^.fontSize := "1.1rem", "NetNewsWire (FreshRSS-compatible API)"),
-              readerMsg.fold[TagMod](EmptyVdom)(m =>
-                <.p(
-                  ^.color := (
-                    if m.contains("removed") || m.contains("generated") || m.contains("updated") then "green"
-                    else "crimson"
-                  ),
-                  m
-                )
-              ),
-              readerShownSecret.fold[TagMod](EmptyVdom)(secret =>
-                TagMod(
-                  <.p(^.fontSize := "0.9rem", ^.fontWeight := "bold", "Copy now — this is shown only once."),
+                <.div(
+                  ^.className := "press-field",
+                  <.label(^.className := "press-field-label", "Auto-mark as read delay (seconds)"),
                   <.input(
-                    ^.readOnly := true,
+                    ^.`type` := "number",
+                    ^.className := "press-input press-input-compact",
+                    ^.min := "1",
+                    ^.value := dwellSeconds,
+                    ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                      ctx.hook5.setState.value(e.target.value)
+                    )
+                  )
+                ),
+                <.div(
+                  ^.className := "press-field",
+                  <.label(^.className := "press-field-label", "Preview max characters"),
+                  <.input(
+                    ^.`type` := "number",
+                    ^.className := "press-input press-input-compact",
+                    ^.min := "100",
+                    ^.value := previewMaxChars,
+                    ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                      ctx.hook6.setState.value(e.target.value)
+                    )
+                  )
+                ),
+                <.div(
+                  ^.className := "press-field",
+                  <.label(
+                    ^.className := "press-checkbox-label",
+                    <.input(
+                      ^.`type` := "checkbox",
+                      ^.checked := previewIncludeImages,
+                      ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                        ctx.hook7.setState.value(e.target.checked)
+                      )
+                    ),
+                    "Include images in preview"
+                  )
+                ),
+                <.div(
+                  ^.className := "press-field",
+                  <.label(^.className := "press-field-label", "Root folder label (reader)"),
+                  <.input(
                     ^.`type` := "text",
-                    ^.width := "100%",
-                    ^.value := secret,
-                    ^.onClick ==> ((e: japgolly.scalajs.react.ReactEventFromInput) => Callback(e.target.select())),
-                    ^.marginBottom := "0.35rem"
+                    ^.className := "press-input",
+                    ^.placeholder := "Press",
+                    ^.value := treeRootLabel,
+                    ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                      ctx.hook12.setState.value(e.target.value)
+                    )
                   ),
-                  <.button(^.onClick --> dismissReaderSecret, "Dismiss")
+                  <.p(^.className := "press-hint", "Leave empty for the default name.")
                 )
               ),
-              <.p(^.fontSize := "0.9rem", "Status: ", if readerConfigured then "configured" else "not set"),
-              <.p(^.fontSize := "0.85rem", ^.wordBreak := "break-all", "In NetNewsWire: Add Account → FreshRSS. API URL: ", greaderBase),
-              <.label(^.display := "block", ^.marginBottom := "0.35rem", "Your login password (for verification)"),
-              <.input(
-                ^.`type` := "password",
-                ^.width := "100%",
-                ^.value := readerCur,
-                ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
-                  ctx.hook9.setState.value(e.target.value)
+              <.section(
+                ^.className := "press-card",
+                <.h3(^.className := "press-card-title", "NetNewsWire (FreshRSS-compatible API)"),
+                readerMsg.fold[TagMod](EmptyVdom)(m =>
+                  val isOk = m.contains("removed") || m.contains("generated") || m.contains("updated")
+                  <.p(
+                    ^.className := (if isOk then "press-alert press-alert-success" else "press-alert press-alert-error"),
+                    m
+                  )
+                ),
+                readerShownSecret.fold[TagMod](EmptyVdom)(secret =>
+                  <.div(
+                    ^.className := "press-secret-box",
+                    <.p(
+                      ^.className := "press-field-label",
+                      "Copy now — this is shown only once."
+                    ),
+                    <.input(
+                      ^.readOnly := true,
+                      ^.`type` := "text",
+                      ^.className := "press-input",
+                      ^.marginBottom := "0.5rem",
+                      ^.value := secret,
+                      ^.onClick ==> ((e: japgolly.scalajs.react.ReactEventFromInput) => Callback(e.target.select()))
+                    ),
+                    <.button(
+                      ^.`type` := "button",
+                      ^.className := "press-btn press-btn-sm",
+                      ^.onClick --> dismissReaderSecret,
+                      "Dismiss"
+                    )
+                  )
+                ),
+                <.p(
+                  ^.className := "press-card-subtitle",
+                  "Status: ",
+                  <.strong(if readerConfigured then "configured" else "not set")
+                ),
+                <.p(
+                  ^.className := "press-hint",
+                  ^.marginBottom := "0.85rem",
+                  "In NetNewsWire: Add Account → FreshRSS. API URL: ",
+                  <.span(^.className := "press-mono-wrap", greaderBase)
+                ),
+                <.div(
+                  ^.className := "press-field",
+                  <.label(^.className := "press-field-label", "Your login password (for verification)"),
+                  <.input(
+                    ^.`type` := "password",
+                    ^.className := "press-input",
+                    ^.value := readerCur,
+                    ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                      ctx.hook9.setState.value(e.target.value)
+                    )
+                  )
+                ),
+                <.div(
+                  ^.className := "press-btn-row",
+                  <.button(
+                    ^.`type` := "button",
+                    ^.className := "press-btn",
+                    ^.onClick --> generateReaderApi,
+                    if readerConfigured then "Regenerate Reader API password" else "Generate Reader API password"
+                  ),
+                  <.button(
+                    ^.`type` := "button",
+                    ^.className := "press-btn press-btn-danger",
+                    ^.onClick --> clearReaderApi,
+                    "Clear Reader API password"
+                  )
                 )
               ),
               <.div(
-                ^.marginTop := "0.5rem",
+                ^.className := "press-btn-row",
                 <.button(
-                  ^.marginRight := "0.5rem",
-                  ^.onClick --> generateReaderApi,
-                  if readerConfigured then "Regenerate Reader API password" else "Generate Reader API password"
+                  ^.`type` := "button",
+                  ^.className := "press-btn press-btn-primary",
+                  ^.onClick --> save,
+                  "Save"
                 ),
-                <.button(^.onClick --> clearReaderApi, "Clear Reader API password")
-              ),
-              <.hr(^.margin := "1.25rem 0"),
-              <.button(^.marginRight := "0.5rem", ^.onClick --> save, "Save"),
-              <.button(^.onClick --> props.onBack, "Cancel")
+                <.button(
+                  ^.`type` := "button",
+                  ^.className := "press-btn",
+                  ^.onClick --> props.onBack,
+                  "Cancel"
+                )
+              )
             )
         )

@@ -189,103 +189,125 @@ object AdminUsersPage:
             }
         if !Session.loadAdmin() then
           <.div(
-            ^.padding := "1rem",
-            <.p("You do not have access to user management."),
-            <.p(^.fontSize := "0.9rem", "Sign in as an administrator to use this page.")
+            ^.className := "press-page-container press-page-container-narrow",
+            <.section(
+              ^.className := "press-card",
+              <.h2(^.className := "press-card-title", "Restricted area"),
+              <.p("You do not have access to user management."),
+              <.p(^.className := "press-hint", "Sign in as an administrator to use this page.")
+            )
           )
         else
           <.div(
-            ^.padding := "1rem",
-            ^.maxWidth := "48rem",
-            <.h2("Users"),
-            err.fold[TagMod](EmptyVdom)(m => <.p(^.color := "crimson", m)),
-            if loading then <.p("Loading…")
+            ^.className := "press-page-container",
+            <.h2(^.className := "press-page-title", "Users"),
+            err.fold[TagMod](EmptyVdom)(m => <.p(^.className := "press-alert press-alert-error", m)),
+            if loading then <.p(^.className := "press-hint", "Loading…")
             else
-              TagMod(
+              <.section(
+                ^.className := "press-card",
                 <.div(
+                  ^.className := "press-btn-row",
                   ^.marginBottom := "0.75rem",
-                  <.button(^.marginRight := "0.5rem", ^.onClick --> selectNew, "New user"),
-                  TagMod.when(formOpen)(<.button(^.onClick --> closeForm, "Close"))
+                  <.button(^.`type` := "button", ^.className := "press-btn press-btn-primary", ^.onClick --> selectNew, "New user"),
+                  TagMod.when(formOpen)(
+                    <.button(^.`type` := "button", ^.className := "press-btn press-btn-subtle", ^.onClick --> closeForm, "Close")
+                  )
                 ),
-                <.table(
-                  ^.width := "100%",
-                  ^.borderCollapse := "collapse",
-                  <.thead(
-                    <.tr(
-                      <.th(^.textAlign := "left", "Id"),
-                      <.th(^.textAlign := "left", "Full name"),
-                      <.th(^.textAlign := "left", "Username"),
-                      <.th(^.textAlign := "left", "Email")
-                    )
-                  ),
-                  <.tbody(
-                    rows.map: r =>
-                      val selected = selId.contains(r.id)
+                <.div(
+                  ^.className := "press-table-wrap",
+                  <.table(
+                    ^.className := "press-table",
+                    <.thead(
                       <.tr(
-                        ^.key := r.id.toString,
-                        ^.cursor := "pointer",
-                        ^.background := (if selected then "#e8f4ff" else "transparent"),
-                        ^.onClick --> selectUser(r.id),
-                        <.td(r.id.toString),
-                        <.td(r.fullName.getOrElse("")),
-                        <.td(r.name),
-                        <.td(r.email.getOrElse(""))
+                        <.th("Id"),
+                        <.th("Full name"),
+                        <.th("Username"),
+                        <.th("Email")
                       )
-                    .toIndexedSeq*
+                    ),
+                    <.tbody(
+                      rows.map: r =>
+                        val selected = selId.contains(r.id)
+                        <.tr(
+                          ^.key := r.id.toString,
+                          ^.className := (if selected then "is-selected" else ""),
+                          ^.onClick --> selectUser(r.id),
+                          <.td(r.id.toString),
+                          <.td(r.fullName.getOrElse("")),
+                          <.td(r.name),
+                          <.td(r.email.getOrElse(""))
+                        )
+                      .toIndexedSeq*
+                    )
                   )
                 ),
                 TagMod.when(formOpen):
-                  TagMod(
+                  <.div(
+                    ^.marginTop := "1rem",
                     <.h3(
-                      ^.marginTop := "1rem",
+                      ^.className := "press-card-title",
                       if selId.isEmpty then "New user" else s"Edit user ${selId.get}"
                     ),
-                    <.label(^.htmlFor := "adm-fn", "Full name"),
-                    <.input(
-                      ^.`type` := "text",
-                      ^.id := "adm-fn",
-                      ^.width := "100%",
-                      ^.value := fullNameV,
-                      ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
-                        ctx.hook4.setState.value(e.target.value)
+                    <.div(
+                      ^.className := "press-field",
+                      <.label(^.className := "press-field-label", ^.htmlFor := "adm-fn", "Full name"),
+                      <.input(
+                        ^.`type` := "text",
+                        ^.id := "adm-fn",
+                        ^.className := "press-input",
+                        ^.value := fullNameV,
+                        ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                          ctx.hook4.setState.value(e.target.value)
+                        )
                       )
                     ),
-                    <.label(^.htmlFor := "adm-n", "Username"),
-                    <.input(
-                      ^.`type` := "text",
-                      ^.id := "adm-n",
-                      ^.width := "100%",
-                      ^.value := nameV,
-                      ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
-                        ctx.hook5.setState.value(e.target.value)
+                    <.div(
+                      ^.className := "press-field",
+                      <.label(^.className := "press-field-label", ^.htmlFor := "adm-n", "Username"),
+                      <.input(
+                        ^.`type` := "text",
+                        ^.id := "adm-n",
+                        ^.className := "press-input",
+                        ^.value := nameV,
+                        ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                          ctx.hook5.setState.value(e.target.value)
+                        )
                       )
                     ),
-                    <.label(^.htmlFor := "adm-e", "Email"),
-                    <.input(
-                      ^.`type` := "text",
-                      ^.id := "adm-e",
-                      ^.width := "100%",
-                      ^.value := emailV,
-                      ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
-                        ctx.hook6.setState.value(e.target.value)
+                    <.div(
+                      ^.className := "press-field",
+                      <.label(^.className := "press-field-label", ^.htmlFor := "adm-e", "Email"),
+                      <.input(
+                        ^.`type` := "text",
+                        ^.id := "adm-e",
+                        ^.className := "press-input",
+                        ^.value := emailV,
+                        ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                          ctx.hook6.setState.value(e.target.value)
+                        )
                       )
                     ),
-                    <.label(^.htmlFor := "adm-p", "Password"),
-                    <.input(
-                      ^.`type` := "password",
-                      ^.id := "adm-p",
-                      ^.width := "100%",
-                      ^.placeholder := "Required for new users; leave blank to keep when editing",
-                      ^.value := passwordV,
-                      ^.autoComplete := "new-password",
-                      ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
-                        ctx.hook7.setState.value(e.target.value)
+                    <.div(
+                      ^.className := "press-field",
+                      <.label(^.className := "press-field-label", ^.htmlFor := "adm-p", "Password"),
+                      <.input(
+                        ^.`type` := "password",
+                        ^.id := "adm-p",
+                        ^.className := "press-input",
+                        ^.placeholder := "Required for new users; leave blank to keep when editing",
+                        ^.value := passwordV,
+                        ^.autoComplete := "new-password",
+                        ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                          ctx.hook7.setState.value(e.target.value)
+                        )
                       )
                     ),
                     TagMod.when(selId.isDefined)(
                       <.div(
-                        ^.marginTop := "0.35rem",
+                        ^.className := "press-field",
                         <.label(
+                          ^.className := "press-checkbox-label",
                           <.input(
                             ^.`type` := "checkbox",
                             ^.checked := expirePwdV,
@@ -293,13 +315,14 @@ object AdminUsersPage:
                               ctx.hook10.setState.value(e.target.checked)
                             )
                           ),
-                          " Require password change on next sign-in (user signs in with the current password, then sets a new one)"
+                          "Require password change on next sign-in (user signs in with the current password, then sets a new one)"
                         )
                       )
                     ),
                     <.div(
-                      ^.marginTop := "0.35rem",
+                      ^.className := "press-field",
                       <.label(
+                        ^.className := "press-checkbox-label",
                         <.input(
                           ^.`type` := "checkbox",
                           ^.checked := enabledV,
@@ -307,12 +330,13 @@ object AdminUsersPage:
                             ctx.hook8.setState.value(e.target.checked)
                           )
                         ),
-                        " Enabled"
+                        "Enabled"
                       )
                     ),
                     <.div(
-                      ^.marginTop := "0.35rem",
+                      ^.className := "press-field",
                       <.label(
+                        ^.className := "press-checkbox-label",
                         <.input(
                           ^.`type` := "checkbox",
                           ^.checked := roleAdminV,
@@ -320,13 +344,15 @@ object AdminUsersPage:
                             ctx.hook9.setState.value(e.target.checked)
                           )
                         ),
-                        " Admin"
+                        "Admin"
                       )
                     ),
                     <.div(
-                      ^.marginTop := "0.75rem",
-                      <.button(^.marginRight := "0.5rem", ^.onClick --> save, "Save"),
-                      TagMod.when(selId.isDefined)(<.button(^.onClick --> deleteSelected, "Delete user"))
+                      ^.className := "press-btn-row",
+                      <.button(^.`type` := "button", ^.className := "press-btn press-btn-primary", ^.onClick --> save, "Save"),
+                      TagMod.when(selId.isDefined)(
+                        <.button(^.`type` := "button", ^.className := "press-btn press-btn-danger", ^.onClick --> deleteSelected, "Delete user")
+                      )
                     )
                   )
               )

@@ -324,268 +324,294 @@ object SubscriptionsPage:
                       ctx.hook7.setState.value(Some(ex.getMessage)).runNow()
           }
         <.div(
-          ^.padding := "1rem",
-          ^.maxWidth := "48rem",
-          <.h2("Subscriptions"),
-          err.fold[TagMod](EmptyVdom)(m => <.p(^.color := "crimson", m)),
-          if loading then <.p("Loading…")
+          ^.className := "press-page-container",
+          <.h2(^.className := "press-page-title", "Subscriptions"),
+          err.fold[TagMod](EmptyVdom)(m => <.p(^.className := "press-alert press-alert-error", m)),
+          if loading then <.p(^.className := "press-hint", "Loading…")
           else
             TagMod(
-              <.div(
-                ^.marginBottom := "1rem",
-                ^.padding := "0.75rem",
-                ^.border := "1px solid #ddd",
-                ^.borderRadius := "4px",
-                <.h3(^.marginTop := "0", "Folders"),
+              <.section(
+                ^.className := "press-card",
+                <.h3(^.className := "press-card-title", "Folders"),
                 <.p(
-                  ^.fontSize := "0.85rem",
-                  ^.color := "#555",
-                  ^.marginBottom := "0.5rem",
+                  ^.className := "press-card-subtitle",
                   "Deleting a folder uncategorizes its subscriptions and moves subfolders to the top level."
                 ),
                 <.div(
+                  ^.className := "press-btn-row",
                   ^.marginBottom := "0.75rem",
-                  <.button(^.marginRight := "0.5rem", ^.onClick --> selectNewFolder, "New folder"),
-                  TagMod.when(folderFormOpen)(<.button(^.onClick --> closeFolderForm, "Close"))
+                  <.button(^.`type` := "button", ^.className := "press-btn", ^.onClick --> selectNewFolder, "New folder"),
+                  TagMod.when(folderFormOpen)(
+                    <.button(^.`type` := "button", ^.className := "press-btn press-btn-subtle", ^.onClick --> closeFolderForm, "Close")
+                  )
                 ),
-                <.table(
-                  ^.width := "100%",
-                  ^.borderCollapse := "collapse",
-                  <.thead(
-                    <.tr(
-                      <.th(^.textAlign := "left", "Id"),
-                      <.th(^.textAlign := "left", "Folder")
-                    )
-                  ),
-                  <.tbody(
-                    folderOptsOnly.map: (fid, lab) =>
-                      val selected = folderFormOpen && folderSelId.contains(fid)
+                <.div(
+                  ^.className := "press-table-wrap",
+                  <.table(
+                    ^.className := "press-table",
+                    <.thead(
                       <.tr(
-                        ^.key := s"fld-$fid",
-                        ^.cursor := "pointer",
-                        ^.background := (if selected then "#e8f4ff" else "transparent"),
-                        ^.onClick --> selectFolderRow(fid, lab),
-                        <.td(fid),
-                        <.td(^.fontSize := "0.9rem", lab)
+                        <.th("Id"),
+                        <.th("Folder")
                       )
-                    .toIndexedSeq*
+                    ),
+                    <.tbody(
+                      folderOptsOnly.map: (fid, lab) =>
+                        val selected = folderFormOpen && folderSelId.contains(fid)
+                        <.tr(
+                          ^.key := s"fld-$fid",
+                          ^.className := (if selected then "is-selected" else ""),
+                          ^.onClick --> selectFolderRow(fid, lab),
+                          <.td(fid),
+                          <.td(lab)
+                        )
+                      .toIndexedSeq*
+                    )
                   )
                 ),
                 TagMod.when(folderFormOpen):
                   TagMod(
                     TagMod.when(folderSelId.isEmpty)(
-                      TagMod(
-                        <.h3(^.marginTop := "1rem", "New folder"),
-                        <.label(^.htmlFor := "fld-new-name", "Name"),
-                        <.input(
-                          ^.`type` := "text",
-                          ^.id := "fld-new-name",
-                          ^.width := "100%",
-                          ^.marginTop := "0.35rem",
-                          ^.value := folderName,
-                          ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
-                            ctx.hook14.setState.value(e.target.value)
+                      <.div(
+                        ^.marginTop := "1rem",
+                        <.h3(^.className := "press-card-title", "New folder"),
+                        <.div(
+                          ^.className := "press-field",
+                          <.label(^.className := "press-field-label", ^.htmlFor := "fld-new-name", "Name"),
+                          <.input(
+                            ^.`type` := "text",
+                            ^.id := "fld-new-name",
+                            ^.className := "press-input",
+                            ^.value := folderName,
+                            ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                              ctx.hook14.setState.value(e.target.value)
+                            )
                           )
                         ),
-                        <.label(
-                          ^.htmlFor := "fld-new-parent",
-                          ^.display := "block",
-                          ^.marginTop := "0.5rem",
-                          "Parent"
-                        ),
-                        <.select(
-                          ^.id := "fld-new-parent",
-                          ^.width := "100%",
-                          ^.marginTop := "0.35rem",
-                          ^.value := folderParent,
-                          ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
-                            ctx.hook15.setState.value(e.target.value)
+                        <.div(
+                          ^.className := "press-field",
+                          <.label(^.className := "press-field-label", ^.htmlFor := "fld-new-parent", "Parent"),
+                          <.select(
+                            ^.id := "fld-new-parent",
+                            ^.className := "press-select",
+                            ^.value := folderParent,
+                            ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                              ctx.hook15.setState.value(e.target.value)
+                            )
+                          )(
+                            catOpts.map: (cid, lab) =>
+                              <.option(^.key := s"np-$cid", ^.value := cid, lab)
+                            .toIndexedSeq*
                           )
-                        )(
-                          catOpts.map: (cid, lab) =>
-                            <.option(^.key := s"np-$cid", ^.value := cid, lab)
-                          .toIndexedSeq*
                         ),
-                        <.div(^.marginTop := "0.75rem", <.button(^.onClick --> createFolder, "Create folder"))
+                        <.div(
+                          ^.className := "press-btn-row",
+                          <.button(
+                            ^.`type` := "button",
+                            ^.className := "press-btn press-btn-primary",
+                            ^.onClick --> createFolder,
+                            "Create folder"
+                          )
+                        )
                       )
                     ),
                     TagMod.when(folderSelId.isDefined)(
-                      TagMod(
+                      <.div(
+                        ^.marginTop := "1rem",
                         <.h3(
-                          ^.marginTop := "1rem",
+                          ^.className := "press-card-title",
                           folderSelId match
                             case Some(id) =>
                               val t = folderOptsOnly.find(_._1 == id).map(_._2).getOrElse("folder")
                               s"Edit folder ($id): $t"
                             case None => "Edit folder"
                         ),
-                        <.label(^.htmlFor := "fld-edit-name", "Name"),
-                        <.input(
-                          ^.`type` := "text",
-                          ^.id := "fld-edit-name",
-                          ^.width := "100%",
-                          ^.marginTop := "0.35rem",
-                          ^.value := folderName,
-                          ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
-                            ctx.hook14.setState.value(e.target.value)
+                        <.div(
+                          ^.className := "press-field",
+                          <.label(^.className := "press-field-label", ^.htmlFor := "fld-edit-name", "Name"),
+                          <.input(
+                            ^.`type` := "text",
+                            ^.id := "fld-edit-name",
+                            ^.className := "press-input",
+                            ^.value := folderName,
+                            ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                              ctx.hook14.setState.value(e.target.value)
+                            )
                           )
-                        ),
-                        <.label(
-                          ^.htmlFor := "fld-edit-parent",
-                          ^.display := "block",
-                          ^.marginTop := "0.5rem",
-                          "Parent"
-                        ),
-                        <.select(
-                          ^.id := "fld-edit-parent",
-                          ^.width := "100%",
-                          ^.marginTop := "0.35rem",
-                          ^.value := folderParent,
-                          ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
-                            ctx.hook15.setState.value(e.target.value)
-                          )
-                        )(
-                          editParentOpts.map: (cid, lab) =>
-                            <.option(^.key := s"ep-$cid", ^.value := cid, lab)
-                          .toIndexedSeq*
                         ),
                         <.div(
-                          ^.marginTop := "0.75rem",
-                          <.button(^.marginRight := "0.5rem", ^.onClick --> saveFolder, "Save"),
-                          <.button(^.onClick --> deleteFolder, "Delete")
+                          ^.className := "press-field",
+                          <.label(^.className := "press-field-label", ^.htmlFor := "fld-edit-parent", "Parent"),
+                          <.select(
+                            ^.id := "fld-edit-parent",
+                            ^.className := "press-select",
+                            ^.value := folderParent,
+                            ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                              ctx.hook15.setState.value(e.target.value)
+                            )
+                          )(
+                            editParentOpts.map: (cid, lab) =>
+                              <.option(^.key := s"ep-$cid", ^.value := cid, lab)
+                            .toIndexedSeq*
+                          )
+                        ),
+                        <.div(
+                          ^.className := "press-btn-row",
+                          <.button(^.`type` := "button", ^.className := "press-btn press-btn-primary", ^.onClick --> saveFolder, "Save"),
+                          <.button(^.`type` := "button", ^.className := "press-btn press-btn-danger", ^.onClick --> deleteFolder, "Delete")
                         )
                       )
                     )
                   )
               ),
-              <.div(
-                ^.marginBottom := "0.75rem",
-                <.button(^.marginRight := "0.5rem", ^.onClick --> selectNew, "New subscription"),
-                TagMod.when(formOpen)(<.button(^.onClick --> closeForm, "Close"))
-              ),
-              <.div(
-                ^.marginBottom := "0.75rem",
-                <.button(^.marginRight := "0.5rem", ^.onClick --> exportOpml, "Export OPML"),
-                <.label(
-                  ^.marginRight := "0.5rem",
-                  ^.display := "inline-block",
-                  <.input(
-                    ^.`type` := "file",
-                    ^.accept := ".opml,application/xml,text/xml",
-                    ^.onChange ==> importOpmlFile
+              <.section(
+                ^.className := "press-card",
+                <.h3(^.className := "press-card-title", "Feeds"),
+                <.div(
+                  ^.className := "press-btn-row",
+                  ^.marginBottom := "0.75rem",
+                  <.button(^.`type` := "button", ^.className := "press-btn press-btn-primary", ^.onClick --> selectNew, "New subscription"),
+                  TagMod.when(formOpen)(
+                    <.button(^.`type` := "button", ^.className := "press-btn press-btn-subtle", ^.onClick --> closeForm, "Close")
                   ),
-                  " Import OPML"
-                ),
-                <.button(
-                  ^.disabled := refreshAllInProgress,
-                  ^.onClick --> refreshAllFeeds,
-                  "Refresh all feeds"
-                ),
-                IndeterminateRefreshProgress.when(refreshAllInProgress)
-              ),
-              <.table(
-                ^.width := "100%",
-                ^.borderCollapse := "collapse",
-                <.thead(
-                  <.tr(
-                    <.th(^.textAlign := "left", "Id"),
-                    <.th(^.textAlign := "left", "Feed"),
-                    <.th(^.textAlign := "left", "URL"),
-                    <.th(^.textAlign := "right", "Unread")
+                  <.button(^.`type` := "button", ^.className := "press-btn", ^.onClick --> exportOpml, "Export OPML"),
+                  <.label(
+                    ^.className := "press-checkbox-label",
+                    <.input(
+                      ^.`type` := "file",
+                      ^.className := "press-file-input",
+                      ^.accept := ".opml,application/xml,text/xml",
+                      ^.onChange ==> importOpmlFile
+                    ),
+                    "Import OPML"
+                  ),
+                  <.button(
+                    ^.`type` := "button",
+                    ^.className := "press-btn",
+                    ^.disabled := refreshAllInProgress,
+                    ^.onClick --> refreshAllFeeds,
+                    "Refresh all feeds"
                   )
                 ),
-                <.tbody(
-                  feeds.map: r =>
-                    val selected = selId.contains(r.id)
-                    <.tr(
-                      ^.key := r.id.toString,
-                      ^.cursor := "pointer",
-                      ^.background := (if selected then "#e8f4ff" else "transparent"),
-                      ^.onClick --> selectFeed(r),
-                      <.td(r.id.toString),
-                      <.td(r.title),
-                      <.td(^.fontSize := "0.85rem", r.feedUrl),
-                      <.td(^.textAlign := "right", r.unread.toString)
-                    )
-                  .toIndexedSeq*
-                )
-              ),
-              TagMod.when(formOpen):
-                TagMod(
-                  TagMod.when(selId.isEmpty)(
-                    TagMod(
-                      <.h3(^.marginTop := "1rem", "New subscription"),
-                      AddFeedForm.component(
-                        AddFeedProps(
-                          onDone = closeForm >> refresh,
-                          onUnauthorized = props.onUnauthorized
-                        )
+                IndeterminateRefreshProgress.when(refreshAllInProgress),
+                <.div(
+                  ^.className := "press-table-wrap",
+                  ^.marginTop := "0.5rem",
+                  <.table(
+                    ^.className := "press-table",
+                    <.thead(
+                      <.tr(
+                        <.th("Id"),
+                        <.th("Feed"),
+                        <.th("URL"),
+                        <.th(^.className := "press-table-num", "Unread")
                       )
+                    ),
+                    <.tbody(
+                      feeds.map: r =>
+                        val selected = selId.contains(r.id)
+                        <.tr(
+                          ^.key := r.id.toString,
+                          ^.className := (if selected then "is-selected" else ""),
+                          ^.onClick --> selectFeed(r),
+                          <.td(r.id.toString),
+                          <.td(r.title),
+                          <.td(^.className := "press-table-url", r.feedUrl),
+                          <.td(^.className := "press-table-num", r.unread.toString)
+                        )
+                      .toIndexedSeq*
                     )
-                  ),
-                  TagMod.when(selId.isDefined)(
-                    TagMod(
-                      <.h3(
-                        ^.marginTop := "1rem",
-                        selId match
-                          case Some(id) =>
-                            val t = feeds.find(_.id == id).map(_.title).getOrElse("subscription")
-                            s"Edit subscription ($id): $t"
-                          case None => "Edit subscription"
-                      ),
-                      <.label(^.htmlFor := "sub-name", "Display name"),
-                      <.input(
-                        ^.`type` := "text",
-                        ^.id := "sub-name",
-                        ^.width := "100%",
-                        ^.value := editName,
-                        ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
-                          ctx.hook5.setState.value(e.target.value)
-                        )
-                      ),
-                      <.label(^.htmlFor := "sub-folder", "Folder"),
-                      <.select(
-                        ^.id := "sub-folder",
-                        ^.width := "100%",
-                        ^.marginTop := "0.35rem",
-                        ^.value := editCat,
-                        ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
-                          ctx.hook6.setState.value(e.target.value)
-                        )
-                      )(
-                        catOpts.map: (cid, label) =>
-                          <.option(^.key := s"cat-$cid", ^.value := cid, label)
-                        .toIndexedSeq*
-                      ),
-                      <.label(^.htmlFor := "sub-url", "Feed URL"),
-                      <.input(
-                        ^.`type` := "text",
-                        ^.id := "sub-url",
-                        ^.width := "100%",
-                        ^.marginTop := "0.35rem",
-                        ^.value := editUrl,
-                        ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
-                          ctx.hook16.setState.value(e.target.value)
-                        )
-                      ),
-                      <.label(^.htmlFor := "sub-filter", "Keyword filter (optional)"),
-                      <.input(
-                        ^.`type` := "text",
-                        ^.id := "sub-filter",
-                        ^.width := "100%",
-                        ^.placeholder := "Only show posts matching this text in title or body",
-                        ^.value := editFilter,
-                        ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
-                          ctx.hook9.setState.value(e.target.value)
-                        )
-                      ),
+                  )
+                ),
+                TagMod.when(formOpen):
+                  TagMod(
+                    TagMod.when(selId.isEmpty)(
                       <.div(
-                        ^.marginTop := "0.75rem",
-                        <.button(^.marginRight := "0.5rem", ^.onClick --> saveEdit, "Save"),
-                        <.button(^.onClick --> removeSelected, "Remove")
+                        ^.marginTop := "1rem",
+                        <.h3(^.className := "press-card-title", "New subscription"),
+                        AddFeedForm.component(
+                          AddFeedProps(
+                            onDone = closeForm >> refresh,
+                            onUnauthorized = props.onUnauthorized
+                          )
+                        )
+                      )
+                    ),
+                    TagMod.when(selId.isDefined)(
+                      <.div(
+                        ^.marginTop := "1rem",
+                        <.h3(
+                          ^.className := "press-card-title",
+                          selId match
+                            case Some(id) =>
+                              val t = feeds.find(_.id == id).map(_.title).getOrElse("subscription")
+                              s"Edit subscription ($id): $t"
+                            case None => "Edit subscription"
+                        ),
+                        <.div(
+                          ^.className := "press-field",
+                          <.label(^.className := "press-field-label", ^.htmlFor := "sub-name", "Display name"),
+                          <.input(
+                            ^.`type` := "text",
+                            ^.id := "sub-name",
+                            ^.className := "press-input",
+                            ^.value := editName,
+                            ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                              ctx.hook5.setState.value(e.target.value)
+                            )
+                          )
+                        ),
+                        <.div(
+                          ^.className := "press-field",
+                          <.label(^.className := "press-field-label", ^.htmlFor := "sub-folder", "Folder"),
+                          <.select(
+                            ^.id := "sub-folder",
+                            ^.className := "press-select",
+                            ^.value := editCat,
+                            ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                              ctx.hook6.setState.value(e.target.value)
+                            )
+                          )(
+                            catOpts.map: (cid, label) =>
+                              <.option(^.key := s"cat-$cid", ^.value := cid, label)
+                            .toIndexedSeq*
+                          )
+                        ),
+                        <.div(
+                          ^.className := "press-field",
+                          <.label(^.className := "press-field-label", ^.htmlFor := "sub-url", "Feed URL"),
+                          <.input(
+                            ^.`type` := "text",
+                            ^.id := "sub-url",
+                            ^.className := "press-input",
+                            ^.value := editUrl,
+                            ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                              ctx.hook16.setState.value(e.target.value)
+                            )
+                          )
+                        ),
+                        <.div(
+                          ^.className := "press-field",
+                          <.label(^.className := "press-field-label", ^.htmlFor := "sub-filter", "Keyword filter (optional)"),
+                          <.input(
+                            ^.`type` := "text",
+                            ^.id := "sub-filter",
+                            ^.className := "press-input",
+                            ^.placeholder := "Only show posts matching this text in title or body",
+                            ^.value := editFilter,
+                            ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                              ctx.hook9.setState.value(e.target.value)
+                            )
+                          )
+                        ),
+                        <.div(
+                          ^.className := "press-btn-row",
+                          <.button(^.`type` := "button", ^.className := "press-btn press-btn-primary", ^.onClick --> saveEdit, "Save"),
+                          <.button(^.`type` := "button", ^.className := "press-btn press-btn-danger", ^.onClick --> removeSelected, "Remove")
+                        )
                       )
                     )
                   )
-                )
+              )
             )
         )

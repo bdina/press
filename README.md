@@ -196,7 +196,7 @@ named volume above. For JVM Compose, prefer **`docker-compose.bind-data.yml`** a
 
 ## Frontend
 
-Scala.js + scalajs-react UI lives in the `frontend` Gradle module (Phase 6 in [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md)). Link output is copied into the backend JAR as `public/assets/press-frontend.js`; open `http://<host>:<port>/` after `./scripts/docker-build gradle :backend:run` (or `:backend:shadowJar`). Build the bundle with `./scripts/docker-build gradle :frontend:link` (Node is available in the `graalvm-dev` / CI toolchain image; the Scala.js plugin can also provision Node on the host).
+Scala.js + scalajs-react UI lives in the `frontend` Gradle module (Phase 6 in [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md)). Link output is copied into the backend JAR as `public/assets/press-frontend.js`, alongside the NetNewsWire-inspired stylesheet (`public/assets/press.css`) and pre-paint theme initializer (`public/assets/theme-init.js`) supporting `System` (OS `prefers-color-scheme`), `Light`, and `Dark` appearance modes. Open `http://<host>:<port>/` after `./scripts/docker-build gradle :backend:run` (or `:backend:shadowJar`). Build the bundle with `./scripts/docker-build gradle :frontend:link` (Node is available in the `graalvm-dev` / CI toolchain image; the Scala.js plugin can also provision Node on the host).
 
 ## NetNewsWire
 

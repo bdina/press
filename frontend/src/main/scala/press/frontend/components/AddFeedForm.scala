@@ -58,25 +58,35 @@ object AddFeedForm:
                           else ctx.hook3.setState.value(Some(msg)).runNow()
           }
         <.div(
-          err.fold[TagMod](EmptyVdom)(m => <.p(^.color := "crimson", m)),
-          <.input(
-            ^.`type` := "text",
-            ^.placeholder := "Title (optional)",
-            ^.value := title,
-            ^.width := "100%",
-            ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
-              ctx.hook1.setState.value(e.target.value)
+          err.fold[TagMod](EmptyVdom)(m => <.p(^.className := "press-alert press-alert-error", m)),
+          <.div(
+            ^.className := "press-field",
+            <.input(
+              ^.`type` := "text",
+              ^.className := "press-input",
+              ^.placeholder := "Title (optional)",
+              ^.value := title,
+              ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                ctx.hook1.setState.value(e.target.value)
+              )
             )
           ),
-          <.input(
-            ^.`type` := "url",
-            ^.placeholder := "https://…/feed.xml",
-            ^.value := url,
-            ^.width := "100%",
-            ^.marginTop := "0.25rem",
-            ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
-              ctx.hook2.setState.value(e.target.value)
+          <.div(
+            ^.className := "press-field",
+            <.input(
+              ^.`type` := "url",
+              ^.className := "press-input",
+              ^.placeholder := "https://…/feed.xml",
+              ^.value := url,
+              ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                ctx.hook2.setState.value(e.target.value)
+              )
             )
           ),
-          <.button(^.marginTop := "0.35rem", ^.onClick --> submit, "Subscribe")
+          <.button(
+            ^.`type` := "button",
+            ^.className := "press-btn press-btn-primary",
+            ^.onClick --> submit,
+            "Subscribe"
+          )
         )

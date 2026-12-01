@@ -1153,78 +1153,52 @@ object ReaderPage:
           (e: ReactMouseEventFrom[dom.html.Element]) =>
             Callback(e.stopPropagation()) >> postCategoryCollapse(categoryId, serverExpanded)
         def feedRowVdom(fr: CategoryTreeParse.FeedRow, depthPx: Int) =
+          val isSelected = selFeed.contains(fr.id)
+          val countClass =
+            if fr.unread == 0 then "press-sidebar-count is-zero"
+            else "press-sidebar-count"
           <.div(
             ^.key := s"feed-${fr.id}",
-            ^.boxSizing := "border-box",
-            ^.textAlign := "left",
-            ^.margin := "0.1rem 0",
-            ^.padding := "0.25rem 0.35rem",
+            ^.className := (if isSelected then "press-sidebar-item is-selected" else "press-sidebar-item"),
             ^.paddingLeft := s"${depthPx}px",
-            ^.borderRadius := "4px",
-            ^.cursor := "pointer",
-            ^.display := "flex",
-            ^.alignItems := "center",
-            ^.justifyContent := "space-between",
-            ^.backgroundColor := (if selFeed.contains(fr.id) then "#f0f7ff" else "transparent"),
             ^.onClick --> setSel(Some(fr.id)),
             <.span(
-              ^.display := "flex",
-              ^.alignItems := "center",
-              ^.flex := "1",
-              ^.minWidth := "0",
-              ^.overflow := "hidden",
-              ^.whiteSpace := "nowrap",
-              ^.textOverflow := "ellipsis",
+              ^.className := "press-sidebar-label",
               ReaderEntryModel.subscriptionFaviconUrl(fr.feedUrl).fold[TagMod](EmptyVdom): icon =>
                 <.img(
                   ^.src := icon,
-                  ^.width := "14px",
-                  ^.height := "14px",
-                  ^.marginRight := "0.35rem",
+                  ^.className := "press-sidebar-favicon",
                   ^.alt := ""
                 ),
               fr.title
             ),
             <.span(
-              ^.color := "#555",
-              ^.flexShrink := "0",
-              ^.marginLeft := "0.4rem",
+              ^.className := countClass,
               fr.unread.toString
             )
           )
         def categoryBlock(cat: CategoryTreeParse.SubscriptionPaneCategory, depth: Int): TagMod =
-          val headerPad = 4 + depth * 12
-          val feedPad = 10 + depth * 12
+          val headerPad = 6 + depth * 12
+          val feedPad = 14 + depth * 12
+          val countClass =
+            if cat.subtreeUnread == 0 then "press-sidebar-count is-zero"
+            else "press-sidebar-count"
           TagMod(
             <.div(
               ^.key := s"cat-${cat.id}",
-              ^.boxSizing := "border-box",
-              ^.display := "flex",
-              ^.alignItems := "center",
-              ^.justifyContent := "space-between",
-              ^.padding := "0.2rem 0.35rem",
+              ^.className := "press-sidebar-folder",
               ^.paddingLeft := s"${headerPad}px",
-              ^.cursor := "pointer",
-              ^.fontWeight := "600",
-              ^.fontSize := "0.85rem",
               ^.onClick ==> categoryHeaderClick(cat.id, cat.serverExpanded),
               <.span(
-                ^.marginRight := "0.35rem",
-                ^.flexShrink := "0",
-                (if cat.displayExpanded then "▼" else "▶")
+                ^.className := "press-sidebar-disclosure",
+                if cat.displayExpanded then "▾" else "▸"
               ),
               <.span(
-                ^.flex := "1",
-                ^.minWidth := "0",
-                ^.overflow := "hidden",
-                ^.whiteSpace := "nowrap",
-                ^.textOverflow := "ellipsis",
+                ^.className := "press-sidebar-label",
                 cat.name
               ),
               <.span(
-                ^.color := "#555",
-                ^.flexShrink := "0",
-                ^.marginLeft := "0.4rem",
+                ^.className := countClass,
                 cat.subtreeUnread.toString
               )
             ),
@@ -1235,192 +1209,166 @@ object ReaderPage:
               )
             else EmptyVdom
           )
+        val isCompact = layoutMode == ReaderLayoutModel.LayoutMode.Compact
         <.div(
-          ^.display := "flex",
-          ^.height := "100%",
-          ^.minHeight := "0",
-          ^.overflow := "hidden",
-          ^.fontFamily := "system-ui, sans-serif",
+          ^.className := "press-reader-root",
           if effectiveCollapsed then EmptyVdom
           else
             <.aside(
+              ^.className := "press-sidebar",
               ^.width := s"${effectiveSubscriptionPanePx}px",
-              ^.flexShrink := "0",
-              ^.display := "flex",
-              ^.flexDirection := "column",
-              ^.minHeight := "0",
-              ^.overflow := "hidden",
-              ^.boxSizing := "border-box",
-              ^.borderRight := "1px solid #ccc",
-              ^.padding := "0.5rem",
               <.div(
-                ^.display := "flex",
-                ^.alignItems := "center",
-                ^.justifyContent := "space-between",
-                ^.columnGap := "0.35rem",
-                ^.minWidth := "0",
-                ^.marginBottom := "0.35rem",
-                <.strong(
-                  ^.overflow := "hidden",
-                  ^.whiteSpace := "nowrap",
-                  ^.textOverflow := "ellipsis",
-                  "Subscriptions"
-                ),
+                ^.className := "press-sidebar-header",
+                <.span(^.className := "press-sidebar-title", "Subscriptions"),
                 <.button(
-                  ^.fontSize := "0.75rem",
-                  ^.padding := "0.15rem 0.35rem",
-                  ^.flexShrink := "0",
+                  ^.`type` := "button",
+                  ^.className := "press-btn press-btn-sm press-btn-subtle",
                   ^.onClick --> toggleSubscriptionCollapsed,
                   "Hide"
                 )
               ),
-            <.input(
-              ^.`type` := "text",
-              ^.placeholder := "Search subscriptions",
-              ^.width := "100%",
-              ^.boxSizing := "border-box",
-              ^.margin := "0.35rem 0",
-              ^.value := subscriptionSearch,
-              ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
-                ctx.hook10.setState.value(e.target.value)
-              )
-            ),
-            <.div(
-              ^.boxSizing := "border-box",
-              ^.margin := "0.25rem 0",
-              ^.onClick --> setSel(None),
-              ^.cursor := "pointer",
-              ^.padding := "0.25rem 0.35rem",
-              ^.borderRadius := "4px",
-              ^.backgroundColor := (if selFeed.isEmpty then "#f0f7ff" else "transparent"),
-              if selFeed.isEmpty then <.strong(s"$treeRootDisplayName feeds")
-              else s"$treeRootDisplayName feeds"
-            ),
-            <.div(
-              ^.flex := "1",
-              ^.minHeight := "0",
-              ^.overflowY := "auto",
-              ^.overflowX := "hidden",
-              TagMod(
-                (rootFeeds.map(f => feedRowVdom(f, 4)) ++ topCategories.map(c => categoryBlock(c, 0)))*
-              )
-            ),
-            <.hr(),
-            <.div(
+              <.input(
+                ^.`type` := "search",
+                ^.className := "press-search-input press-sidebar-search",
+                ^.placeholder := "Search subscriptions",
+                ^.value := subscriptionSearch,
+                ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                  ctx.hook10.setState.value(e.target.value)
+                )
+              ),
+              <.div(
+                ^.className := (
+                  if selFeed.isEmpty then "press-sidebar-item press-sidebar-item-all is-selected"
+                  else "press-sidebar-item press-sidebar-item-all"
+                ),
+                ^.onClick --> setSel(None),
+                <.span(^.className := "press-sidebar-label", s"$treeRootDisplayName feeds")
+              ),
+              <.div(
+                ^.className := "press-sidebar-scroll",
+                TagMod(
+                  (rootFeeds.map(f => feedRowVdom(f, 8)) ++ topCategories.map(c => categoryBlock(c, 0)))*
+                )
+              ),
+              <.div(
+                ^.className := "press-sidebar-footer",
                 <.button(
-                  ^.width := "100%",
-                  ^.marginBottom := "0.2rem",
+                  ^.`type` := "button",
+                  ^.className := "press-btn press-btn-sm press-btn-full",
                   ^.onClick --> markCategoryScope(true),
                   "Mark all read"
                 ),
                 <.button(
-                  ^.width := "100%",
-                  ^.marginBottom := "0.2rem",
+                  ^.`type` := "button",
+                  ^.className := "press-btn press-btn-sm press-btn-full",
                   ^.onClick --> markCategoryScope(false),
                   "Mark all unread"
                 ),
                 if selFeed.isEmpty then
-                  <.p(^.fontSize := "0.8rem", ^.color := "#666", ^.marginTop := "0.35rem", "Applies to all feeds or current subscription.")
+                  <.p(^.className := "press-sidebar-footer-note", "Applies to all feeds or current subscription.")
                 else
                   TagMod(
                     <.button(
-                      ^.width := "100%",
+                      ^.`type` := "button",
+                      ^.className := "press-btn press-btn-sm press-btn-full",
                       ^.disabled := feedRefreshInProgress || refreshAllInProgress,
                       ^.onClick --> refreshSelectedFeed,
                       "Refresh feed"
                     ),
                     IndeterminateRefreshProgress.when(feedRefreshInProgress)
-                  )
-              ),
-            <.div(
-              ^.marginTop := "0.35rem",
-              <.button(
-                ^.width := "100%",
-                ^.disabled := refreshAllInProgress || feedRefreshInProgress,
-                ^.onClick --> refreshAllFeeds,
-                "Refresh all feeds"
-              ),
-              IndeterminateRefreshProgress.when(refreshAllInProgress)
+                  ),
+                <.button(
+                  ^.`type` := "button",
+                  ^.className := "press-btn press-btn-sm press-btn-full",
+                  ^.disabled := refreshAllInProgress || feedRefreshInProgress,
+                  ^.onClick --> refreshAllFeeds,
+                  "Refresh all feeds"
+                ),
+                IndeterminateRefreshProgress.when(refreshAllInProgress),
+                <.p(
+                  ^.className := "press-sidebar-manage-link",
+                  <.a(^.href := "#/subscriptions", "Manage subscriptions…")
+                )
+              )
             ),
-            <.p(^.marginTop := "0.5rem", ^.fontSize := "0.9rem", <.a(^.href := "#/subscriptions", "Manage subscriptions…"))
-          ),
           if effectiveCollapsed then EmptyVdom
           else
             <.div(
-              ^.width := "6px",
-              ^.cursor := "col-resize",
-              ^.backgroundColor := "#efefef",
-              ^.flexShrink := "0",
+              ^.className := "press-resizer",
               ^.onMouseDown ==> ((e: japgolly.scalajs.react.ReactMouseEventFrom[dom.html.Element]) =>
                 Callback(e.preventDefault()) >> startSubscriptionResizeFrom(e.clientX)
               )
             ),
           <.main(
-            ^.flexGrow := "1",
-            ^.display := "flex",
-            ^.flexDirection := (if layoutMode == ReaderLayoutModel.LayoutMode.Compact then "column" else "row"),
-            ^.minWidth := "0",
-            ^.minHeight := "0",
-            ^.overflow := "hidden",
-            ^.padding := "0.75rem",
+            ^.className := "press-main",
+            ^.flexDirection := (if isCompact then "column" else "row"),
             if effectiveCollapsed then
               <.div(
-                ^.flexShrink := "0",
-                ^.marginRight := "0.5rem",
-                ^.paddingTop := "0.25rem",
-                <.button(^.onClick --> expandSubscriptionSidebar, "Feeds")
+                ^.className := (if isCompact then "press-collapsed-feeds-bar is-compact" else "press-collapsed-feeds-bar"),
+                <.button(
+                  ^.`type` := "button",
+                  ^.className := "press-btn press-btn-sm",
+                  ^.onClick --> expandSubscriptionSidebar,
+                  "Feeds"
+                )
               )
             else EmptyVdom,
             <.div(
-              ^.width := (if layoutMode == ReaderLayoutModel.LayoutMode.Compact then "100%" else s"${effectiveListingPanePx}px"),
-              ^.flexShrink := (if layoutMode == ReaderLayoutModel.LayoutMode.Compact then "1" else "0"),
-              ^.display := "flex",
-              ^.flexDirection := "column",
-              ^.minWidth := "0",
-              ^.minHeight := "0",
-              ^.height := (if layoutMode == ReaderLayoutModel.LayoutMode.Compact then "45%" else "auto"),
-              ^.borderRight := "1px solid #e0e0e0",
-              ^.borderBottom := (if layoutMode == ReaderLayoutModel.LayoutMode.Compact then "1px solid #e0e0e0" else "none"),
-              ^.paddingRight := "0.75rem",
-              err.fold[TagMod](EmptyVdom)(m => <.p(^.color := "crimson", m)),
+              ^.className := (if isCompact then "press-timeline is-compact" else "press-timeline"),
+              ^.width := (if isCompact then "100%" else s"${effectiveListingPanePx}px"),
+              ^.flexShrink := (if isCompact then "1" else "0"),
+              ^.height := (if isCompact then "45%" else "auto"),
+              err.fold[TagMod](EmptyVdom)(m =>
+                <.div(
+                  ^.className := "press-timeline-error-wrap",
+                  <.p(^.className := "press-alert press-alert-error", m)
+                )
+              ),
               <.div(
-                ^.flexShrink := "0",
-                ^.marginBottom := "0.5rem",
-                ^.display := "flex",
-                ^.alignItems := "center",
-                ^.columnGap := "0.35rem",
-                ^.minWidth := "0",
-                ^.flexWrap := "wrap",
-                <.span(^.flexShrink := "0", "Show: "),
-                <.button(
-                  ^.flexShrink := "0",
-                  ^.onClick --> setRead("ALL"),
-                  if readType == "ALL" then <.strong("All") else "All"
+                ^.className := "press-timeline-toolbar",
+                <.div(
+                  ^.className := "press-segmented press-segmented-compact",
+                  ^.role := "group",
+                  ^.aria.label := "Entry read filter",
+                  <.button(
+                    ^.`type` := "button",
+                    ^.className := (if readType == "ALL" then "press-segmented-btn is-active" else "press-segmented-btn"),
+                    ^.onClick --> setRead("ALL"),
+                    "All"
+                  ),
+                  <.button(
+                    ^.`type` := "button",
+                    ^.className := (if readType == "UNREAD" then "press-segmented-btn is-active" else "press-segmented-btn"),
+                    ^.onClick --> setRead("UNREAD"),
+                    "Unread"
+                  ),
+                  <.button(
+                    ^.`type` := "button",
+                    ^.className := (if readType == "READ" then "press-segmented-btn is-active" else "press-segmented-btn"),
+                    ^.onClick --> setRead("READ"),
+                    "Read"
+                  )
+                ),
+                <.div(
+                  ^.className := "press-segmented press-segmented-compact",
+                  ^.role := "group",
+                  ^.aria.label := "Entry sort order",
+                  <.button(
+                    ^.`type` := "button",
+                    ^.className := (if order == "DESC" then "press-segmented-btn is-active" else "press-segmented-btn"),
+                    ^.onClick --> setOrder("DESC"),
+                    "Newest"
+                  ),
+                  <.button(
+                    ^.`type` := "button",
+                    ^.className := (if order == "ASC" then "press-segmented-btn is-active" else "press-segmented-btn"),
+                    ^.onClick --> setOrder("ASC"),
+                    "Oldest"
+                  )
                 ),
                 <.button(
-                  ^.flexShrink := "0",
-                  ^.onClick --> setRead("UNREAD"),
-                  if readType == "UNREAD" then <.strong("Unread") else "Unread"
-                ),
-                <.button(
-                  ^.flexShrink := "0",
-                  ^.onClick --> setRead("READ"),
-                  if readType == "READ" then <.strong("Read") else "Read"
-                ),
-                <.span(^.marginLeft := "0.3rem", ^.flexShrink := "0", "Order: "),
-                <.button(
-                  ^.flexShrink := "0",
-                  ^.onClick --> setOrder("DESC"),
-                  if order == "DESC" then <.strong("Newest") else "Newest"
-                ),
-                <.button(
-                  ^.flexShrink := "0",
-                  ^.onClick --> setOrder("ASC"),
-                  if order == "ASC" then <.strong("Oldest") else "Oldest"
-                ),
-                <.button(
-                  ^.marginLeft := "0.3rem",
-                  ^.flexShrink := "0",
+                  ^.`type` := "button",
+                  ^.className := "press-btn press-btn-sm press-timeline-refresh",
                   ^.title := "Refresh post list",
                   ^.onClick --> refreshListView,
                   "Refresh"
@@ -1428,20 +1376,17 @@ object ReaderPage:
               ),
               if shortcutsHelpOpen then
                 <.div(
-                  ^.fontSize := "0.75rem",
-                  ^.border := "1px solid #ccc",
-                  ^.padding := "0.35rem",
-                  ^.marginBottom := "0.5rem",
-                  ^.backgroundColor := "#fafafa",
-                  <.p(
-                    "j/k next or previous · m read/unread · s star · v open original · Shift+A mark all read · h hide or show feeds"
+                  ^.className := "press-timeline-error-wrap",
+                  <.div(
+                    ^.className := "press-shortcuts-banner",
+                    <.p(
+                      "j/k next or previous · m read/unread · s star · v open original · Shift+A mark all read · h hide or show feeds"
+                    )
                   )
                 )
               else EmptyVdom,
               <.div(
-                ^.flex := "1",
-                ^.minHeight := "0",
-                ^.overflowY := "auto",
+                ^.className := "press-timeline-list",
                 ^.onScroll ==> ((e: japgolly.scalajs.react.ReactUIEventFrom[dom.html.Element]) =>
                   Callback {
                     val el = e.currentTarget
@@ -1449,12 +1394,12 @@ object ReaderPage:
                     if remainingPx <= 220 then loadMoreEntries.runNow()
                   }
                 ),
-                entriesForListing.fold[TagMod](<.p("Loading…")): jv =>
+                entriesForListing.fold[TagMod](<.p(^.className := "press-timeline-empty", "Loading…")): jv =>
                   val entries: Arr = jv.obj.get("entries") match
                     case Some(a: Arr) => a
                     case _ => Arr()
                   val entryList = entries.value.toList
-                  if entryList.isEmpty then <.p(^.color := "#666", "No posts in this view.")
+                  if entryList.isEmpty then <.p(^.className := "press-timeline-empty", "No posts in this view.")
                   else
                     TagMod(
                       <.div(
@@ -1473,61 +1418,43 @@ object ReaderPage:
                               val published = formatPublished(eo.get("published").collect { case Num(n) => n.toLong })
                               val rowFocused = selEntry.contains(id)
                               val rowSelected = selectedEntryIds.contains(id)
+                              val rowClasses = List(
+                                Some("press-entry-row"),
+                                Option.when(rowFocused)("is-focused"),
+                                Option.when(rowSelected)("is-selected"),
+                                Option.when(read)("is-read")
+                              ).flatten.mkString(" ")
                               <.div(
                                 ^.key := id,
-                                ^.padding := "0.35rem 0.4rem",
-                                ^.borderBottom := "1px solid #eee",
-                                ^.cursor := "pointer",
-                                ^.borderLeft := (if rowFocused then "3px solid #3b82f6" else "3px solid transparent"),
-                                ^.backgroundColor := (if rowSelected then "#f0f7ff" else "transparent"),
+                                ^.className := rowClasses,
                                 ^.onClick --> focusRow(id, ev),
                                 <.div(
-                                  ^.display := "flex",
-                                  ^.alignItems := "center",
-                                  ^.minWidth := "0",
+                                  ^.className := "press-entry-top",
                                   <.input(
                                     ^.`type` := "checkbox",
+                                    ^.className := "press-entry-checkbox",
                                     ^.checked := rowSelected,
-                                    ^.marginRight := "0.4rem",
                                     ^.onClick ==> ((e: ReactMouseEventFrom[dom.html.Input]) =>
-                                        Callback(e.stopPropagation()) >>
+                                      Callback(e.stopPropagation()) >>
                                         toggleRowSelection(id, e.shiftKey, focusAfterToggle = false, focusedRow = None)
                                     )
                                   ),
-                                  if starred then
-                                    <.span(^.marginRight := "0.25rem", ^.flexShrink := "0", "★")
+                                  <.span(
+                                    ^.className := (if read then "press-unread-dot is-read" else "press-unread-dot"),
+                                    ^.aria.hidden := true
+                                  ),
+                                  if starred then <.span(^.className := "press-star-icon", "★")
                                   else EmptyVdom,
-                                  if read then
-                                    <.span(
-                                      ^.color := "#888",
-                                      ^.overflow := "hidden",
-                                      ^.whiteSpace := "nowrap",
-                                      ^.textOverflow := "ellipsis",
-                                      title
-                                    )
-                                  else
-                                    <.strong(
-                                      ^.overflow := "hidden",
-                                      ^.whiteSpace := "nowrap",
-                                      ^.textOverflow := "ellipsis",
-                                      title
-                                    )
+                                  <.span(
+                                    ^.className := (if read then "press-entry-title is-read" else "press-entry-title"),
+                                    title
+                                  )
                                 ),
                                 <.div(
-                                  ^.fontSize := "0.8rem",
-                                  ^.color := "#666",
-                                  ^.display := "flex",
-                                  ^.alignItems := "center",
-                                  ^.columnGap := "0.35rem",
-                                  ^.minWidth := "0",
-                                  <.span(
-                                    ^.overflow := "hidden",
-                                    ^.whiteSpace := "nowrap",
-                                    ^.textOverflow := "ellipsis",
-                                    feedName.getOrElse("")
-                                  ),
-                                  <.span(^.flexShrink := "0", published)
-                                ),
+                                  ^.className := "press-entry-meta",
+                                  <.span(^.className := "press-entry-feed", feedName.getOrElse("")),
+                                  <.span(^.className := "press-entry-date", published)
+                                )
                               )
                           .toIndexedSeq*
                       ),
@@ -1535,26 +1462,21 @@ object ReaderPage:
                     )
               ),
               <.div(
-                ^.flexShrink := "0",
-                ^.marginTop := "0.5rem",
-                ^.display := "flex",
-                ^.alignItems := "center",
-                ^.columnGap := "0.35rem",
-                ^.minWidth := "0",
-                ^.flexWrap := "wrap",
+                ^.className := "press-timeline-footer",
                 <.span(
-                  ^.flexShrink := "0",
-                  ^.fontSize := "0.85rem",
+                  ^.className := "press-timeline-selected-count",
                   s"Selected: ${selectedEntryIds.size}"
                 ),
                 <.button(
-                  ^.flex := "0 1 auto",
+                  ^.`type` := "button",
+                  ^.className := "press-btn press-btn-sm",
                   ^.disabled := selectedEntryIds.isEmpty,
                   ^.onClick --> markMultiple(true),
                   "Mark Read"
                 ),
                 <.button(
-                  ^.flex := "0 1 auto",
+                  ^.`type` := "button",
+                  ^.className := "press-btn press-btn-sm",
                   ^.disabled := selectedEntryIds.isEmpty,
                   ^.onClick --> markMultiple(false),
                   "Mark Unread"
@@ -1563,27 +1485,23 @@ object ReaderPage:
             ),
             if showListingResizer then
               <.div(
-                ^.width := "6px",
-                ^.cursor := "col-resize",
-                ^.backgroundColor := "#efefef",
-                ^.flexShrink := "0",
+                ^.className := "press-resizer",
                 ^.onMouseDown ==> ((e: japgolly.scalajs.react.ReactMouseEventFrom[dom.html.Element]) =>
                   Callback(e.preventDefault()) >> startListingResizeFrom(e.clientX)
                 )
               )
             else EmptyVdom,
             <.div(
-              ^.flex := "1",
-              ^.minWidth := "0",
-              ^.minHeight := "0",
-              ^.height := (if layoutMode == ReaderLayoutModel.LayoutMode.Compact then "55%" else "auto"),
-              ^.paddingLeft := "0.75rem",
-              ^.overflowY := "auto",
+              ^.className := "press-detail",
+              ^.height := (if isCompact then "55%" else "auto"),
               entryJv.fold[TagMod](
-                <.p(^.color := "#888", "Select an article to read.")
+                <.p(^.className := "press-empty-state", "Select an article to read.")
               ): dj =>
                 val o = dj.obj
                 val title = o.get("title").collect { case Str(s) => s }.getOrElse("(no title)")
+                val feedName = o.get("feedName").collect { case Str(s) if s.nonEmpty => s }
+                val author = o.get("author").collect { case Str(s) if s.nonEmpty => s }
+                val published = formatPublished(o.get("published").collect { case Num(n) => n.toLong })
                 val url = o.get("url").collect { case Str(s) => s }
                 val content = o.get("content").collect { case Str(s) => s }.getOrElse("")
                 val maxChars = if fullArticle then 10_000_000 else settings.previewMaxChars
@@ -1592,83 +1510,104 @@ object ReaderPage:
                 val selectedRead = o.get("read").exists(_.bool)
                 val starred = o.get("starred").exists(_.bool)
                 val eid = ReaderEntryModel.entryIdString(dj)
-                <.div(
-                  <.h2(^.fontSize := "1.15rem", ^.marginTop := "0", title),
-                  <.div(
-                    ^.display := "flex",
-                    ^.alignItems := "center",
-                    ^.columnGap := "0.35rem",
-                    ^.flexWrap := (if layoutMode == ReaderLayoutModel.LayoutMode.Wide then "nowrap" else "wrap"),
-                    <.button(^.marginRight := "0.35rem", ^.onClick --> markSelected(true), "Mark read"),
-                    <.button(^.marginRight := "0.35rem", ^.onClick --> markSelected(false), "Mark unread"),
-                    <.button(
-                      ^.marginRight := "0.35rem",
-                      ^.onClick --> toggleStar,
-                      if starred then "Unstar" else "Star"
-                    ),
-                    " ",
-                    if selectedRead then <.span(^.color := "#666", "read") else <.span(^.color := "#1a6f2b", "unread")
-                  ),
-                  <.p(
-                    <.label(
-                      <.input(
-                        ^.`type` := "checkbox",
-                        ^.checked := fullArticle,
-                        ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
-                          Callback {
-                            val checked = e.target.checked
-                            val c = ctx.hook19.value
-                            ctx.hook19.setState.value(c.copy(fullArticle = checked)).runNow()
-                            Option(dom.window.localStorage).foreach: ls =>
-                              ls.setItem(fullArticleStorageKey, if checked then "1" else "0")
-                          }
-                        )
+                <.article(
+                  ^.className := "press-article-container",
+                  <.header(
+                    ^.className := "press-article-header",
+                    <.div(
+                      ^.className := "press-article-eyebrow",
+                      feedName.fold[TagMod](EmptyVdom)(fn => <.span(^.className := "press-article-feed-name", fn)),
+                      author.fold[TagMod](EmptyVdom)(a =>
+                        <.span(if feedName.isDefined then s"· $a" else a)
                       ),
-                      " Full article (no truncation)"
-                    )
-                  ),
-                  url.fold[TagMod](EmptyVdom): u =>
-                    TagMod(
-                      <.p(
+                      <.span(
+                        ^.className := "press-article-date",
+                        if feedName.isDefined || author.isDefined then s"· $published" else published
+                      ),
+                      if selectedRead then <.span(^.className := "press-article-status is-read", "read")
+                      else <.span(^.className := "press-article-status is-unread", "unread")
+                    ),
+                    <.h2(^.className := "press-article-title", title),
+                    <.div(
+                      ^.className := "press-article-actions",
+                      ^.flexWrap := (if layoutMode == ReaderLayoutModel.LayoutMode.Wide then "nowrap" else "wrap"),
+                      <.button(
+                        ^.`type` := "button",
+                        ^.className := "press-btn press-btn-sm",
+                        ^.onClick --> markSelected(true),
+                        "Mark read"
+                      ),
+                      <.button(
+                        ^.`type` := "button",
+                        ^.className := "press-btn press-btn-sm",
+                        ^.onClick --> markSelected(false),
+                        "Mark unread"
+                      ),
+                      <.button(
+                        ^.`type` := "button",
+                        ^.className := "press-btn press-btn-sm",
+                        ^.onClick --> toggleStar,
+                        if starred then TagMod(<.span(^.className := "press-star-icon", "★"), "Unstar")
+                        else "Star"
+                      ),
+                      url.fold[TagMod](EmptyVdom): u =>
                         <.a(
+                          ^.className := "press-btn press-btn-sm press-article-original-link",
                           ^.href := "#",
                           ^.onClick ==> ((e: japgolly.scalajs.react.ReactEvent) =>
                             Callback(e.preventDefault()) >> openArticleUrl(u, eid)
                           ),
                           "Open original in new tab →"
                         )
-                      ),
-                      <.p(
-                        <.button(
-                          ^.fontSize := "0.85rem",
-                          ^.onClick --> toggleSiteIframe,
-                          if showSiteIframe then "Hide embedded site view" else "View on site (embedded, may be blocked)"
-                        )
-                      ),
-                      if showSiteIframe then
-                        <.iframe(
-                          ^.title := "Embedded origin (prefer Open original for untrusted sites)",
-                          ^.src := u,
-                          ^.width := "100%",
-                          ^.height := "480px",
-                          ^.border := "1px solid #ccc",
-                          ^.marginTop := "0.35rem"
-                        )
-                      else EmptyVdom
                     ),
+                    <.div(
+                      ^.className := "press-article-toggles",
+                      <.label(
+                        ^.className := "press-checkbox-label",
+                        <.input(
+                          ^.`type` := "checkbox",
+                          ^.checked := fullArticle,
+                          ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
+                            Callback {
+                              val checked = e.target.checked
+                              val c = ctx.hook19.value
+                              ctx.hook19.setState.value(c.copy(fullArticle = checked)).runNow()
+                              Option(dom.window.localStorage).foreach: ls =>
+                                ls.setItem(fullArticleStorageKey, if checked then "1" else "0")
+                            }
+                          )
+                        ),
+                        "Full article (no truncation)"
+                      ),
+                      url.fold[TagMod](EmptyVdom): _ =>
+                        <.button(
+                          ^.`type` := "button",
+                          ^.className := "press-btn press-btn-sm press-btn-subtle",
+                          ^.onClick --> toggleSiteIframe,
+                          if showSiteIframe then "Hide embedded site view"
+                          else "View on site (embedded, may be blocked)"
+                        )
+                    )
+                  ),
+                  url.fold[TagMod](EmptyVdom): u =>
+                    if showSiteIframe then
+                      <.iframe(
+                        ^.className := "press-article-iframe",
+                        ^.title := "Embedded origin (prefer Open original for untrusted sites)",
+                        ^.src := u
+                      )
+                    else EmptyVdom
+                  ,
+                  // TODO(security): sanitize RSS HTML previews before rendering (e.g., server-side or DOMPurify).
                   if settings.previewIncludeImages then
-                    <.div(^.dangerouslySetInnerHtml := previewHtml)
+                    <.div(^.className := "press-article-body", ^.dangerouslySetInnerHtml := previewHtml)
                   else
                     <.pre(
-                      ^.whiteSpace := "pre-wrap",
-                      ^.fontFamily := "system-ui, sans-serif",
-                      ^.fontSize := "0.95rem",
-                      ^.lineHeight := "1.5",
+                      ^.className := "press-article-plain",
                       previewTextOnly
                     ),
                   <.p(
-                    ^.fontSize := "0.8rem",
-                    ^.color := "#666",
+                    ^.className := "press-article-footnote",
                     if fullArticle then
                       "Full article shown. Auto-mark after " + settings.dwellSeconds.toString + "s or when opening the link."
                     else
