@@ -87,12 +87,12 @@ final class DataModelDocSpec extends AnyFunSuite, Matchers:
       val resBytes = Files.readAllBytes(backendResDir.resolve(file))
       assert(java.util.Arrays.equals(docBytes, resBytes), s"Migration file $file differs between docs/db and backend resources")
 
-  test("MIGRATIONS.md catalogs migrations V001 through V009"):
+  test("MIGRATIONS.md catalogs migrations V001 through V010"):
     val migrationsDocPath = resolveUnderRepo("docs", "MIGRATIONS.md")
     val content = Files.readString(migrationsDocPath, StandardCharsets.UTF_8)
 
-    assert(content.contains("V001 through V009"), "MIGRATIONS.md should note V001 through V009 mirror")
-    for i <- 1 to 9 do
+    assert(content.contains("V001 through V010"), "MIGRATIONS.md should note V001 through V010 mirror")
+    for i <- 1 to 10 do
       val prefix = f"V$i%03d"
       assert(content.contains(prefix), s"MIGRATIONS.md should catalog migration $prefix")
 

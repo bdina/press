@@ -68,7 +68,7 @@ object ReaderPage:
   private val fullArticleStorageKey = "press.reader.fullArticle"
 
   private def entriesPath(
-      sel: Option[Long],
+      sel: Option[String],
       readType: String,
       order: String,
       offset: Int,
@@ -85,7 +85,7 @@ object ReaderPage:
       case None =>
         s"/rest/category/entries?id=all&readType=$rt&order=$ord&offset=$offset&limit=$limit&includeContent=false$kwPart"
       case Some(id) =>
-        s"/rest/feed/entries?id=$id&readType=$rt&order=$ord&offset=$offset&limit=$limit&includeContent=false$kwPart"
+        s"/rest/feed/entries?id=${URIUtils.encodeURIComponent(id)}&readType=$rt&order=$ord&offset=$offset&limit=$limit&includeContent=false$kwPart"
 
   private def formatPublished(epochMillis: Option[Long]): String =
     epochMillis
@@ -109,7 +109,7 @@ object ReaderPage:
     cp
 
   private object ReaderPageSync:
-    @volatile var selFeed: Option[Long] = None
+    @volatile var selFeed: Option[String] = None
     @volatile var selEntry: Option[String] = None
     @volatile var readType: String = "UNREAD"
     @volatile var order: String = "DESC"
@@ -121,7 +121,7 @@ object ReaderPage:
     @volatile var hasMoreEntries: Boolean = true
     @volatile var loadMoreInFlight: Boolean = false
     @volatile var pollHandle: Option[Int] = None
-    def updateKeys(sf: Option[Long], se: Option[String], rt: String, o: String, lim: Int, kw: String, collapsed: Boolean): Unit =
+    def updateKeys(sf: Option[String], se: Option[String], rt: String, o: String, lim: Int, kw: String, collapsed: Boolean): Unit =
       selFeed = sf
       selEntry = se
       readType = rt
@@ -158,7 +158,7 @@ object ReaderPage:
     ScalaFn
       .withHooks[ReaderProps]
       .useState(Option.empty[Value])
-      .useState(Option.empty[Long])
+      .useState(Option.empty[String])
       .useState("UNREAD")
       .useState(EntriesViewState(None, Vector.empty))
       .useState(Option.empty[String])
@@ -666,7 +666,7 @@ object ReaderPage:
           }
         def refreshListView: Callback =
           refreshEntries(clearRetained = true, resetPageLimit = true) >> refreshTree
-        def setSel(f: Option[Long]): Callback =
+        def setSel(f: Option[String]): Callback =
           if f == selFeed then refreshListView
           else ctx.hook2.setState.value(f)
         def setRead(t: String): Callback =
@@ -858,7 +858,7 @@ object ReaderPage:
                     ApiClient
                       .postJson(
                         "/rest/feed/mark",
-                        Obj("id" -> Str(fid.toString), "read" -> Bool(readValue)),
+                        Obj("id" -> Str(fid), "read" -> Bool(readValue)),
                         Some(c)
                       )
                       .onComplete:
@@ -875,9 +875,7 @@ object ReaderPage:
           (selEntry, entryJv) match
             case (Some(eid), Some(jv)) =>
               val o = jv.obj
-              val fidOpt = o.get("feedId") match
-                case Some(Num(n)) => Some(n.toLong)
-                case _ => None
+              val fidOpt = o.get("feedId").collect { case Str(s) if s.nonEmpty => s }
               val starred = o.get("starred").exists(_.bool)
               fidOpt.fold(Callback.empty): fid =>
                 Callback {
@@ -889,7 +887,7 @@ object ReaderPage:
                           "/rest/entry/star",
                           Obj(
                             "id" -> Str(eid),
-                            "feedId" -> Num(fid.toDouble),
+                            "feedId" -> Str(fid),
                             "starred" -> Bool(!starred)
                           ),
                           Some(c)
@@ -1013,7 +1011,7 @@ object ReaderPage:
                 case None => ()
                 case Some(c) =>
                   ctx.hook14.setState.value(true).runNow()
-                  ApiClient.getIgnoreBody(s"/rest/feed/refresh?id=$fid", Some(c)).onComplete:
+                  ApiClient.getIgnoreBody(s"/rest/feed/refresh?id=${URIUtils.encodeURIComponent(fid)}", Some(c)).onComplete:
                     case Success(Right(_)) =>
                       ctx.hook14.setState.value(false).runNow()
                       refreshListView.runNow()
@@ -1133,12 +1131,12 @@ object ReaderPage:
             ctx.hook19.setState.value(c.copy(subscriptionCollapsed = false)).runNow()
             persistCollapsed(false).runNow()
           }
-        def postCategoryCollapse(categoryId: Long, serverExpanded: Boolean): Callback =
+        def postCategoryCollapse(categoryId: String, serverExpanded: Boolean): Callback =
           Callback {
             creds match
               case None => ()
               case Some(c) =>
-                val body = Obj("id" -> Num(categoryId.toDouble), "collapse" -> Bool(serverExpanded))
+                val body = Obj("id" -> Str(categoryId), "collapse" -> Bool(serverExpanded))
                 ApiClient.postJson("/rest/category/collapse", body, Some(c)).onComplete:
                   case Success(Right(_)) => refreshTree.runNow()
                   case Success(Left(msg)) =>
@@ -1147,7 +1145,7 @@ object ReaderPage:
                   case Failure(_) => ()
           }
         def categoryHeaderClick(
-            categoryId: Long,
+            categoryId: String,
             serverExpanded: Boolean
         ): ReactMouseEventFrom[dom.html.Element] => Callback =
           (e: ReactMouseEventFrom[dom.html.Element]) =>

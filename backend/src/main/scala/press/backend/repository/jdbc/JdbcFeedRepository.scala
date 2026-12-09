@@ -3,38 +3,38 @@ package press.backend.repository.jdbc
 import java.sql.Connection
 import java.sql.Timestamp
 import java.time.Instant
+import java.util.UUID
 import scala.util.Using
 
 final case class SubscribedFeedRow(
-  id: Long,
+  id: UUID,
   rssUrl: String,
   errorCount: Int,
   lastRefresh: Option[Instant]
 )
 
 object JdbcFeedRepository:
-  def findIdByRssUrl(c: Connection, rssUrl: String): Option[Long] =
+  def findIdByRssUrl(c: Connection, rssUrl: String): Option[UUID] =
     Using.resource(c.prepareStatement("SELECT id FROM feed WHERE rss_url = ?")): st =>
       st.setString(1, rssUrl)
       Using.resource(st.executeQuery()): rs =>
-        if rs.next() then Some(rs.getLong(1)) else None
+        if rs.next() then Some(ResourceId.getUuid(rs, 1)) else None
 
-  def insertBare(c: Connection, rssUrl: String): Long =
+  def insertBare(c: Connection, rssUrl: String): UUID =
+    val id = ResourceId.newId()
     Using.resource(
       c.prepareStatement(
-        "INSERT INTO feed (rss_url, error_count) VALUES (?, 0)",
-        java.sql.Statement.RETURN_GENERATED_KEYS
+        "INSERT INTO feed (id, rss_url, error_count) VALUES (?, ?, 0)"
       )
     ): st =>
-      st.setString(1, rssUrl)
-      st.executeUpdate()
-      Using.resource(st.getGeneratedKeys): k =>
-        k.next()
-        k.getLong(1)
+      ResourceId.setUuid(st, 1, id)
+      st.setString(2, rssUrl)
+      val _ = st.executeUpdate()
+      id
 
   def updateAfterSuccessfulFetch(
       c: Connection,
-      feedId: Long,
+      feedId: UUID,
       title: Option[String],
       link: Option[String],
       refreshedAt: Instant
@@ -48,13 +48,13 @@ object JdbcFeedRepository:
       st.setString(1, title.orNull)
       st.setString(2, link.orNull)
       st.setTimestamp(3, Timestamp.from(refreshedAt))
-      st.setLong(4, feedId)
-      st.executeUpdate()
+      ResourceId.setUuid(st, 4, feedId)
+      val _ = st.executeUpdate()
       ()
 
   def recordFetchSuccessTimestamp(
       c: Connection,
-      feedId: Long,
+      feedId: UUID,
       refreshedAt: Instant
   ): Unit =
     Using.resource(
@@ -64,13 +64,13 @@ object JdbcFeedRepository:
       )
     ): st =>
       st.setTimestamp(1, Timestamp.from(refreshedAt))
-      st.setLong(2, feedId)
+      ResourceId.setUuid(st, 2, feedId)
       val _ = st.executeUpdate()
       ()
 
   def batchUpdateLastRefresh(
       c: Connection,
-      updates: Seq[(Long, Instant)]
+      updates: Seq[(UUID, Instant)]
   ): Int =
     if updates.isEmpty then 0
     else
@@ -83,7 +83,7 @@ object JdbcFeedRepository:
         var updated = 0
         updates.foreach: (feedId, refreshedAt) =>
           st.setTimestamp(1, Timestamp.from(refreshedAt))
-          st.setLong(2, feedId)
+          ResourceId.setUuid(st, 2, feedId)
           updated += st.executeUpdate()
         updated
 
@@ -98,17 +98,16 @@ object JdbcFeedRepository:
       Using.resource(st.executeQuery()): rs =>
         val b = Seq.newBuilder[SubscribedFeedRow]
         while rs.next() do
-          val lr =
-            Option(rs.getTimestamp(4)).map(ts => ts.toInstant)
+          val lr = Option(rs.getTimestamp(4)).map(_.toInstant)
           b += SubscribedFeedRow(
-            id = rs.getLong(1),
+            id = ResourceId.getUuid(rs, 1),
             rssUrl = rs.getString(2),
             errorCount = rs.getInt(3),
             lastRefresh = lr
           )
         b.result()
 
-  def recordFetchFailure(c: Connection, feedId: Long, message: String): Unit =
+  def recordFetchFailure(c: Connection, feedId: UUID, message: String): Unit =
     Using.resource(
       c.prepareStatement(
         """UPDATE feed SET message = ?, error_count = error_count + 1, last_refresh = CURRENT_TIMESTAMP
@@ -116,6 +115,6 @@ object JdbcFeedRepository:
       )
     ): st =>
       st.setString(1, message.take(2048))
-      st.setLong(2, feedId)
-      st.executeUpdate()
+      ResourceId.setUuid(st, 2, feedId)
+      val _ = st.executeUpdate()
       ()

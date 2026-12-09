@@ -8,8 +8,15 @@ import press.backend.api.JsonFormats.given
 import press.backend.api.dto.*
 import spray.json.*
 
+import java.util.UUID
+
 @RunWith(classOf[JUnitRunner])
 final class JsonFormatsSpec extends AnyFunSuite, Matchers:
+  private val id5 = "01900000-0000-7000-8000-000000000005"
+  private val id7 = "01900000-0000-7000-8000-000000000007"
+  private val id8 = "01900000-0000-7000-8000-000000000008"
+  private val id10 = "01900000-0000-7000-8000-000000000010"
+  private val id2 = "01900000-0000-7000-8000-000000000002"
 
   test("Settings preserves defaults, clears on null/empty string, and round-trips"):
     val emptyObj = "{}".parseJson.convertTo[Settings]
@@ -27,14 +34,14 @@ final class JsonFormatsSpec extends AnyFunSuite, Matchers:
     patched.toJson.convertTo[Settings] shouldBe patched
 
   test("FeedModificationRequest preserves tri-state filter and rejects invalid filter type"):
-    val absent = """{"id":5,"name":"News"}""".parseJson.convertTo[FeedModificationRequest]
+    val absent = s"""{"id":"$id5","name":"News"}""".parseJson.convertTo[FeedModificationRequest]
     absent.filter shouldBe None
     absent.name shouldBe Some("News")
 
-    val cleared = """{"id":5,"filter":null}""".parseJson.convertTo[FeedModificationRequest]
+    val cleared = s"""{"id":"$id5","filter":null}""".parseJson.convertTo[FeedModificationRequest]
     cleared.filter shouldBe Some(None)
 
-    val set = """{"id":5,"filter":"scala","pushNotificationsEnabled":true,"autoMarkAsReadAfterDays":14}"""
+    val set = s"""{"id":"$id5","filter":"scala","pushNotificationsEnabled":true,"autoMarkAsReadAfterDays":14}"""
       .parseJson
       .convertTo[FeedModificationRequest]
     set.filter shouldBe Some(Some("scala"))
@@ -43,7 +50,7 @@ final class JsonFormatsSpec extends AnyFunSuite, Matchers:
     set.toJson.convertTo[FeedModificationRequest] shouldBe set
 
     val ex = intercept[DeserializationException]:
-      """{"id":5,"filter":123}""".parseJson.convertTo[FeedModificationRequest]
+      s"""{"id":"$id5","filter":123}""".parseJson.convertTo[FeedModificationRequest]
     ex.getMessage should include("filter must be string or null")
 
   test("ProfileModificationRequest maps null email to empty string and rejects legacy readerApiPassword"):
@@ -69,21 +76,27 @@ final class JsonFormatsSpec extends AnyFunSuite, Matchers:
     val badFullName = """{"name":"bob","fullName":42}""".parseJson.convertTo[AdminSaveUserRequest]
     badFullName.fullName shouldBe None
 
-    val setFullName = """{"id":7,"name":"carol","email":"carol@example.com","fullName":"Carol","admin":false}"""
+    val setFullName = s"""{"id":"$id7","name":"carol","email":"carol@example.com","fullName":"Carol","admin":false}"""
       .parseJson
       .convertTo[AdminSaveUserRequest]
-    setFullName.id shouldBe Some(7L)
+    setFullName.id shouldBe Some(id7)
     setFullName.email shouldBe Some("carol@example.com")
     setFullName.fullName shouldBe Some(Some("Carol"))
     setFullName.toJson.convertTo[AdminSaveUserRequest] shouldBe setFullName
 
-    val omittedEmail = """{"id":8,"name":"dave"}""".parseJson.convertTo[AdminSaveUserRequest]
+    val omittedEmail = s"""{"id":"$id8","name":"dave"}""".parseJson.convertTo[AdminSaveUserRequest]
     omittedEmail.email shouldBe None
     omittedEmail.toJson.asJsObject.fields("email") shouldBe JsNull
 
-  test("Category, Entry, Entries, and list formats round-trip with null optional fields"):
+  test("Category, Entry, Entries, UUID, and list formats round-trip with null optional fields"):
+    val parsedUuid = JsString(id10).convertTo[UUID]
+    parsedUuid shouldBe UUID.fromString(id10)
+    parsedUuid.toJson shouldBe JsString(id10)
+    intercept[DeserializationException]:
+      JsString("not-a-uuid").convertTo[UUID]
+
     val sub = Subscription(
-      id = Some(10L),
+      id = Some(id10),
       name = Some("Feed A"),
       feedUrl = Some("https://example.com/rss"),
       message = None,
@@ -91,7 +104,7 @@ final class JsonFormatsSpec extends AnyFunSuite, Matchers:
       lastRefresh = None,
       lastForceRefresh = None,
       unread = Some(3),
-      categoryId = Some("2"),
+      categoryId = Some(id2),
       position = Some(1),
       filter = None
     )
@@ -103,14 +116,14 @@ final class JsonFormatsSpec extends AnyFunSuite, Matchers:
       parentId = None,
       parentName = None,
       children = List(
-        Category("2", "Tech", expanded = false, position = Some(0), parentId = None, parentName = None, Nil, List(sub))
+        Category(id2, "Tech", expanded = false, position = Some(0), parentId = None, parentName = None, Nil, List(sub))
       ),
       feeds = Nil
     )
     cat.toJson.convertTo[Category] shouldBe cat
 
     val entry = Entry(
-      id = "e-1-10",
+      id = s"e-1-$id10",
       guid = Some("g1"),
       title = Some("Hello"),
       url = Some("https://example.com/1"),
@@ -123,7 +136,7 @@ final class JsonFormatsSpec extends AnyFunSuite, Matchers:
       author = None,
       feedName = Some("Feed A"),
       feedUrl = Some("https://example.com/rss"),
-      feedId = Some(10L),
+      feedId = Some(id10),
       iconUrl = None
     )
     val entries = Entries(
@@ -140,7 +153,7 @@ final class JsonFormatsSpec extends AnyFunSuite, Matchers:
     )
     entries.toJson.convertTo[Entries] shouldBe entries
 
-    val counts = List(UnreadCount(10L, 3), UnreadCount(2L, 3))
+    val counts = List(UnreadCount(id10, 3), UnreadCount(id2, 3))
     counts.toJson.convertTo[List[UnreadCount]] shouldBe counts
     intercept[DeserializationException]:
       "{}".parseJson.convertTo[List[UnreadCount]]

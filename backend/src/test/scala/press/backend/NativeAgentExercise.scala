@@ -215,10 +215,15 @@ object NativeAgentExercise:
     val _ = get("/rest/category/unreadCount", adminAuth)
     val _ = get("/rest/category/entries?id=all&readType=all&offset=0&limit=10&includeContent=true", adminAuth)
     val _ = get("/rest/category/entriesAsFeed?id=all&readType=all&offset=0&limit=10", adminAuth)
-    val _ = postJson("/rest/category/modify", """{"id":"all","title":"All Entries"}""", adminAuth)
+    val missingUuid = "01900000-0000-7000-8000-000000999999"
+    val _ = postJson(
+      "/rest/category/modify",
+      s"""{"id":"$missingUuid","name":"All Entries"}""",
+      adminAuth
+    )
     val _ = postJson(
       "/rest/category/mark",
-      """{"id":"all","as":"read","olderThan":null}""",
+      """{"id":"all","read":true,"olderThan":null}""",
       adminAuth
     )
     val _ = postJsonAllowError(
@@ -226,46 +231,46 @@ object NativeAgentExercise:
       """{"url":"http://127.0.0.1:9/unreachable.xml"}""",
       adminAuth
     )
-    val _ = getAllowError("/rest/feed/entries?id=999999&readType=all&offset=0&limit=5&includeContent=false", adminAuth)
-    val _ = getAllowError("/rest/feed/entriesAsFeed?id=999999&readType=all&offset=0&limit=5", adminAuth)
-    val _ = getAllowError("/rest/feed/refresh?id=999999", adminAuth)
-    val _ = getAllowError("/rest/feed/favicon/999999", adminAuth)
-    val _ = getAllowError("/rest/feed/get/999999", adminAuth)
+    val _ = getAllowError(s"/rest/feed/entries?id=$missingUuid&readType=ALL&offset=0&limit=5&includeContent=false", adminAuth)
+    val _ = getAllowError(s"/rest/feed/entriesAsFeed?id=$missingUuid&readType=ALL&offset=0&limit=5", adminAuth)
+    val _ = getAllowError(s"/rest/feed/refresh?id=$missingUuid", adminAuth)
+    val _ = getAllowError(s"/rest/feed/favicon/$missingUuid", adminAuth)
+    val _ = getAllowError(s"/rest/feed/get/$missingUuid", adminAuth)
     val _ = get("/rest/feed/export", adminAuth)
     val _ = postJson(
       "/rest/feed/modify",
-      """{"id":999999,"title":"Missing Feed","folder":"all","position":0}""",
+      s"""{"id":"$missingUuid","name":"Missing Feed","categoryId":"all","position":0}""",
       adminAuth
     )
     val _ = postJson(
       "/rest/feed/unsubscribe",
-      """{"id":999999}""",
+      s"""{"id":"$missingUuid"}""",
       adminAuth
     )
     val _ = postJson(
       "/rest/feed/mark",
-      """{"id":"999999","as":"read","olderThan":null}""",
+      s"""{"id":"$missingUuid","read":true,"olderThan":null}""",
       adminAuth
     )
-    val _ = getAllowError("/rest/entry/get?id=tag:google.com,2005:reader/item/deadbeef", adminAuth)
+    val _ = getAllowError("/rest/entry/get?id=1", adminAuth)
     val _ = postJson(
       "/rest/entry/mark",
-      """{"id":"tag:google.com,2005:reader/item/deadbeef","as":"read","olderThan":null}""",
+      """{"id":"1","read":true}""",
       adminAuth
     )
     val _ = postJson(
       "/rest/entry/markMultiple",
-      """{"ids":["tag:google.com,2005:reader/item/deadbeef"],"as":"read"}""",
+      """{"requests":[{"id":"1","read":true}]}""",
       adminAuth
     )
     val _ = postJson(
       "/rest/entry/star",
-      """{"id":"tag:google.com,2005:reader/item/deadbeef","starred":true}""",
+      s"""{"id":"1","feedId":"$missingUuid","starred":true}""",
       adminAuth
     )
     val _ = postJson(
       "/rest/entry/tag",
-      """{"entryId":"tag:google.com,2005:reader/item/deadbeef","tag":"native-agent"}""",
+      """{"entryId":"1","tags":["native-agent"]}""",
       adminAuth
     )
     val _ = get("/rest/entry/tags", adminAuth)

@@ -40,7 +40,7 @@ object InitialSetupService:
           JdbcUserSettingsRepository.insertDefaults(c, id)
           JdbcUserRepository.setApiKey(c, id, Some(UUID.randomUUID.toString))
           c.commit()
-          log.info("initialSetupCompleted userId={}", java.lang.Long.valueOf(id))
+          log.info("initialSetupCompleted userId={}", id.toString)
           Right(())
       catch
         case e: Exception =>

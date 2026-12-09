@@ -22,11 +22,14 @@ import press.backend.db.DataSourceBuilder
 import press.backend.db.SchemaMigrationRunner
 import press.backend.greader.GReaderService
 import press.backend.greader.GReaderSessionStore
+import press.backend.repository.jdbc.JdbcUserRepository
+import press.backend.repository.jdbc.ResourceId
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import spray.json.*
 
 import java.sql.Statement
+import java.util.UUID
 import scala.concurrent.duration.*
 import scala.util.Using
 
@@ -60,41 +63,42 @@ final class GReaderRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
     given scala.concurrent.ExecutionContext = system.dispatcher
     (PressRoutes.build(ds, cfg, PressRouteTestSupport.blockingDispatcher(using system)), ds)
 
-  private def insertFeedWithUnreadEntry(ds: javax.sql.DataSource, userId: Long): Long =
+  private def userIdByName(ds: javax.sql.DataSource, name: String): UUID =
     Using.resource(ds.getConnection): c =>
-      val feedId = Using.resource(
-        c.prepareStatement("INSERT INTO feed (rss_url, title, error_count) VALUES (?, ?, 0)", Statement.RETURN_GENERATED_KEYS)
+      JdbcUserRepository.findByName(c, name).map(_.id).getOrElse(fail(s"user $name missing"))
+
+  private def insertFeedWithUnreadEntry(ds: javax.sql.DataSource, userId: UUID): UUID =
+    Using.resource(ds.getConnection): c =>
+      val feedId = ResourceId.newId()
+      Using.resource(
+        c.prepareStatement("INSERT INTO feed (id, rss_url, title, error_count) VALUES (?, ?, ?, 0)")
       ): st =>
-        st.setString(1, "https://example.com/feed.xml")
-        st.setString(2, "Example")
-        st.executeUpdate()
-        Using.resource(st.getGeneratedKeys): k =>
-          k.next()
-          k.getLong(1)
-      val subId = Using.resource(
+        ResourceId.setUuid(st, 1, feedId)
+        st.setString(2, "https://example.com/feed.xml")
+        st.setString(3, "Example")
+        val _ = st.executeUpdate()
+      val subId = ResourceId.newId()
+      Using.resource(
         c.prepareStatement(
-          """INSERT INTO feed_subscription (user_id, feed_id, category_id, title, position)
-            |VALUES (?, ?, NULL, ?, 0)""".stripMargin,
-          Statement.RETURN_GENERATED_KEYS
+          """INSERT INTO feed_subscription (id, user_id, feed_id, category_id, title, position)
+            |VALUES (?, ?, ?, NULL, ?, 0)""".stripMargin
         )
       ): st =>
-        st.setLong(1, userId)
-        st.setLong(2, feedId)
-        st.setString(3, "My sub")
-        st.executeUpdate()
-        Using.resource(st.getGeneratedKeys): k =>
-          k.next()
-          k.getLong(1)
+        ResourceId.setUuid(st, 1, subId)
+        ResourceId.setUuid(st, 2, userId)
+        ResourceId.setUuid(st, 3, feedId)
+        st.setString(4, "My sub")
+        val _ = st.executeUpdate()
       val entryId = Using.resource(
         c.prepareStatement(
           "INSERT INTO feed_entry (feed_id, guid, url) VALUES (?, ?, ?)",
           Statement.RETURN_GENERATED_KEYS
         )
       ): st =>
-        st.setLong(1, feedId)
+        ResourceId.setUuid(st, 1, feedId)
         st.setString(2, "guid-1")
         st.setString(3, "https://example.com/p/1")
-        st.executeUpdate()
+        val _ = st.executeUpdate()
         Using.resource(st.getGeneratedKeys): k =>
           k.next()
           k.getLong(1)
@@ -106,17 +110,17 @@ final class GReaderRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
         st.setLong(1, entryId)
         st.setString(2, "Post title")
         st.setString(3, "Hello")
-        st.executeUpdate()
+        val _ = st.executeUpdate()
       Using.resource(
         c.prepareStatement(
           """INSERT INTO feed_entry_status (user_id, subscription_id, entry_id, is_read, starred)
             |VALUES (?, ?, ?, FALSE, FALSE)""".stripMargin
         )
       ): st =>
-        st.setLong(1, userId)
-        st.setLong(2, subId)
+        ResourceId.setUuid(st, 1, userId)
+        ResourceId.setUuid(st, 2, subId)
         st.setLong(3, entryId)
-        st.executeUpdate()
+        val _ = st.executeUpdate()
       c.commit()
       subId
 
@@ -234,6 +238,9 @@ final class GReaderRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
           val subObj = responseAs[String].parseJson.asJsObject
           val subs = subObj.fields("subscriptions").asInstanceOf[JsArray].elements
           subs should have length 1
+          val streamId = subs.head.asJsObject.fields("id").asInstanceOf[JsString].value
+          streamId should startWith("feed/")
+          ResourceId.parse(streamId.stripPrefix("feed/")).map(_.version()) shouldBe Some(7)
           val cats = subs.head.asJsObject.fields("categories").asInstanceOf[JsArray].elements
           cats should have length 1
           cats.head.asJsObject.fields("label").asInstanceOf[JsString].value shouldBe "Uncategorized"
@@ -252,7 +259,8 @@ final class GReaderRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
     Post("/rest/user/initialSetup", HttpEntity(ContentTypes.`application/json`, """{"name":"u2","password":"webpass123","email":"a@b.c"}""")) ~>
       route ~> check:
       status shouldBe StatusCodes.OK
-    val subId = insertFeedWithUnreadEntry(ds, 1L)
+    val userId = userIdByName(ds, "u2")
+    val subId = insertFeedWithUnreadEntry(ds, userId)
     val web = BasicHttpCredentials("u2", "webpass123")
     var apiPass = ""
     Post(
@@ -310,17 +318,19 @@ final class GReaderRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
         val cj = responseAs[String].parseJson.asJsObject
         val items = cj.fields("items").asInstanceOf[JsArray].elements
         items should have length 1
+        val originStream = items.head.asJsObject.fields("origin").asJsObject.fields("streamId").asInstanceOf[JsString].value
+        originStream shouldBe s"feed/$subId"
         val publishedSec = items.head.asJsObject.fields("published").asInstanceOf[JsNumber].value.toLong
         publishedSec should be > 0L
     Using.resource(ds.getConnection): c =>
       Using.resource(
         c.prepareStatement("UPDATE feed_entry_status SET is_read = TRUE WHERE user_id = ? AND id = ?")
       ): st =>
-        st.setLong(1, 1L)
+        ResourceId.setUuid(st, 1, userId)
         st.setLong(2, unreadStatusId)
-        st.executeUpdate()
+        val _ = st.executeUpdate()
       c.commit()
-    press.backend.cache.PressCache.current.invalidateUnreadStats(1L)
+    press.backend.cache.PressCache.current.invalidateUnreadStats(userId)
     Get("/api/greader.php/reader/api/0/unread-count?output=json") ~> addHeader(authH) ~> route ~> check:
       status shouldBe StatusCodes.OK
       responseAs[String].parseJson.asJsObject.fields("max").asInstanceOf[JsNumber].value.toInt shouldBe 0
@@ -336,38 +346,39 @@ final class GReaderRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
     Post("/rest/user/initialSetup", HttpEntity(ContentTypes.`application/json`, """{"name":"u3a","password":"webpass123","email":"a@b.c"}""")) ~>
       route ~> check:
       status shouldBe StatusCodes.OK
+    val u3aId = userIdByName(ds, "u3a")
     val insertedAt = java.time.Instant.now.minusSeconds(60)
     Using.resource(ds.getConnection): c =>
-      val feedId = Using.resource(
-        c.prepareStatement("INSERT INTO feed (rss_url, title, error_count) VALUES (?, ?, 0)", Statement.RETURN_GENERATED_KEYS)
+      val feedId = ResourceId.newId()
+      Using.resource(
+        c.prepareStatement("INSERT INTO feed (id, rss_url, title, error_count) VALUES (?, ?, ?, 0)")
       ): st =>
-        st.setString(1, "https://example.com/np.xml")
-        st.setString(2, "Np")
-        st.executeUpdate()
-        Using.resource(st.getGeneratedKeys): k =>
-          k.next()
-          k.getLong(1)
+        ResourceId.setUuid(st, 1, feedId)
+        st.setString(2, "https://example.com/np.xml")
+        st.setString(3, "Np")
+        val _ = st.executeUpdate()
       Using.resource(
         c.prepareStatement(
-          """INSERT INTO feed_subscription (user_id, feed_id, category_id, title, position)
-            |VALUES (?, ?, NULL, ?, 0)""".stripMargin
+          """INSERT INTO feed_subscription (id, user_id, feed_id, category_id, title, position)
+            |VALUES (?, ?, ?, NULL, ?, 0)""".stripMargin
         )
       ): st =>
-        st.setLong(1, 1L)
-        st.setLong(2, feedId)
-        st.setString(3, "Np")
-        st.executeUpdate()
+        ResourceId.setUuid(st, 1, ResourceId.newId())
+        ResourceId.setUuid(st, 2, u3aId)
+        ResourceId.setUuid(st, 3, feedId)
+        st.setString(4, "Np")
+        val _ = st.executeUpdate()
       val eId = Using.resource(
         c.prepareStatement(
           "INSERT INTO feed_entry (feed_id, guid, url, published, inserted_at) VALUES (?, ?, ?, NULL, ?)",
           Statement.RETURN_GENERATED_KEYS
         )
       ): st =>
-        st.setLong(1, feedId)
+        ResourceId.setUuid(st, 1, feedId)
         st.setString(2, "guid-np")
         st.setString(3, "https://example.com/np/1")
         st.setTimestamp(4, java.sql.Timestamp.from(insertedAt))
-        st.executeUpdate()
+        val _ = st.executeUpdate()
         Using.resource(st.getGeneratedKeys): k =>
           k.next()
           k.getLong(1)
@@ -412,40 +423,41 @@ final class GReaderRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
     Post("/rest/user/initialSetup", HttpEntity(ContentTypes.`application/json`, """{"name":"u3b","password":"webpass123","email":"a@b.c"}""")) ~>
       route ~> check:
       status shouldBe StatusCodes.OK
+    val u3bId = userIdByName(ds, "u3b")
     val backdatedPublished = java.time.Instant.now.minusSeconds(7L * 24 * 3600)
     val recentInsertedAt = java.time.Instant.now.minusSeconds(60)
     Using.resource(ds.getConnection): c =>
-      val feedId = Using.resource(
-        c.prepareStatement("INSERT INTO feed (rss_url, title, error_count) VALUES (?, ?, 0)", Statement.RETURN_GENERATED_KEYS)
+      val feedId = ResourceId.newId()
+      Using.resource(
+        c.prepareStatement("INSERT INTO feed (id, rss_url, title, error_count) VALUES (?, ?, ?, 0)")
       ): st =>
-        st.setString(1, "https://example.com/backdated.xml")
-        st.setString(2, "Backdated")
-        st.executeUpdate()
-        Using.resource(st.getGeneratedKeys): k =>
-          k.next()
-          k.getLong(1)
+        ResourceId.setUuid(st, 1, feedId)
+        st.setString(2, "https://example.com/backdated.xml")
+        st.setString(3, "Backdated")
+        val _ = st.executeUpdate()
       Using.resource(
         c.prepareStatement(
-          """INSERT INTO feed_subscription (user_id, feed_id, category_id, title, position)
-            |VALUES (?, ?, NULL, ?, 0)""".stripMargin
+          """INSERT INTO feed_subscription (id, user_id, feed_id, category_id, title, position)
+            |VALUES (?, ?, ?, NULL, ?, 0)""".stripMargin
         )
       ): st =>
-        st.setLong(1, 1L)
-        st.setLong(2, feedId)
-        st.setString(3, "Backdated")
-        st.executeUpdate()
+        ResourceId.setUuid(st, 1, ResourceId.newId())
+        ResourceId.setUuid(st, 2, u3bId)
+        ResourceId.setUuid(st, 3, feedId)
+        st.setString(4, "Backdated")
+        val _ = st.executeUpdate()
       val eId = Using.resource(
         c.prepareStatement(
           "INSERT INTO feed_entry (feed_id, guid, url, published, inserted_at) VALUES (?, ?, ?, ?, ?)",
           Statement.RETURN_GENERATED_KEYS
         )
       ): st =>
-        st.setLong(1, feedId)
+        ResourceId.setUuid(st, 1, feedId)
         st.setString(2, "guid-backdated")
         st.setString(3, "https://example.com/backdated/p1")
         st.setTimestamp(4, java.sql.Timestamp.from(backdatedPublished))
         st.setTimestamp(5, java.sql.Timestamp.from(recentInsertedAt))
-        st.executeUpdate()
+        val _ = st.executeUpdate()
         Using.resource(st.getGeneratedKeys): k =>
           k.next()
           k.getLong(1)
@@ -490,40 +502,41 @@ final class GReaderRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
     Post("/rest/user/initialSetup", HttpEntity(ContentTypes.`application/json`, """{"name":"u3c","password":"webpass123","email":"a@b.c"}""")) ~>
       route ~> check:
       status shouldBe StatusCodes.OK
+    val u3cId = userIdByName(ds, "u3c")
     val oldInsertedAt = java.time.Instant.now.minusSeconds(7L * 24 * 3600)
     val newerPublished = java.time.Instant.now.minusSeconds(120)
     Using.resource(ds.getConnection): c =>
-      val feedId = Using.resource(
-        c.prepareStatement("INSERT INTO feed (rss_url, title, error_count) VALUES (?, ?, 0)", Statement.RETURN_GENERATED_KEYS)
+      val feedId = ResourceId.newId()
+      Using.resource(
+        c.prepareStatement("INSERT INTO feed (id, rss_url, title, error_count) VALUES (?, ?, ?, 0)")
       ): st =>
-        st.setString(1, "https://example.com/pubwin.xml")
-        st.setString(2, "PubWin")
-        st.executeUpdate()
-        Using.resource(st.getGeneratedKeys): k =>
-          k.next()
-          k.getLong(1)
+        ResourceId.setUuid(st, 1, feedId)
+        st.setString(2, "https://example.com/pubwin.xml")
+        st.setString(3, "PubWin")
+        val _ = st.executeUpdate()
       Using.resource(
         c.prepareStatement(
-          """INSERT INTO feed_subscription (user_id, feed_id, category_id, title, position)
-            |VALUES (?, ?, NULL, ?, 0)""".stripMargin
+          """INSERT INTO feed_subscription (id, user_id, feed_id, category_id, title, position)
+            |VALUES (?, ?, ?, NULL, ?, 0)""".stripMargin
         )
       ): st =>
-        st.setLong(1, 1L)
-        st.setLong(2, feedId)
-        st.setString(3, "PubWin")
-        st.executeUpdate()
+        ResourceId.setUuid(st, 1, ResourceId.newId())
+        ResourceId.setUuid(st, 2, u3cId)
+        ResourceId.setUuid(st, 3, feedId)
+        st.setString(4, "PubWin")
+        val _ = st.executeUpdate()
       val eId = Using.resource(
         c.prepareStatement(
           "INSERT INTO feed_entry (feed_id, guid, url, published, inserted_at) VALUES (?, ?, ?, ?, ?)",
           Statement.RETURN_GENERATED_KEYS
         )
       ): st =>
-        st.setLong(1, feedId)
+        ResourceId.setUuid(st, 1, feedId)
         st.setString(2, "guid-pubwin")
         st.setString(3, "https://example.com/pubwin/p1")
         st.setTimestamp(4, java.sql.Timestamp.from(newerPublished))
         st.setTimestamp(5, java.sql.Timestamp.from(oldInsertedAt))
-        st.executeUpdate()
+        val _ = st.executeUpdate()
         Using.resource(st.getGeneratedKeys): k =>
           k.next()
           k.getLong(1)
@@ -596,30 +609,31 @@ final class GReaderRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
     Post("/rest/user/initialSetup", HttpEntity(ContentTypes.`application/json`, """{"name":"u3d","password":"webpass123","email":"a@b.c"}""")) ~>
       route ~> check:
       status shouldBe StatusCodes.OK
+    val u3dId = userIdByName(ds, "u3d")
     val tNewerPub = java.time.Instant.now.minusSeconds(120)
     val tOldPub = java.time.Instant.now.minusSeconds(7L * 24 * 3600)
     val tInsertOld = java.time.Instant.now.minusSeconds(7L * 24 * 3600)
     val tInsert30s = java.time.Instant.now.minusSeconds(30)
     val tInsert60s = java.time.Instant.now.minusSeconds(60)
     Using.resource(ds.getConnection): c =>
-      val feedId = Using.resource(
-        c.prepareStatement("INSERT INTO feed (rss_url, title, error_count) VALUES (?, ?, 0)", Statement.RETURN_GENERATED_KEYS)
+      val feedId = ResourceId.newId()
+      Using.resource(
+        c.prepareStatement("INSERT INTO feed (id, rss_url, title, error_count) VALUES (?, ?, ?, 0)")
       ): st =>
-        st.setString(1, "https://example.com/ord.xml")
-        st.setString(2, "Ord")
-        st.executeUpdate()
-        Using.resource(st.getGeneratedKeys): k =>
-          k.next()
-          k.getLong(1)
+        ResourceId.setUuid(st, 1, feedId)
+        st.setString(2, "https://example.com/ord.xml")
+        st.setString(3, "Ord")
+        val _ = st.executeUpdate()
       Using.resource(
         c.prepareStatement(
-          """INSERT INTO feed_subscription (user_id, feed_id, category_id, title, position)
-            |VALUES (?, ?, NULL, ?, 0)""".stripMargin
+          """INSERT INTO feed_subscription (id, user_id, feed_id, category_id, title, position)
+            |VALUES (?, ?, ?, NULL, ?, 0)""".stripMargin
         )
       ): st =>
-        st.setLong(1, 1L)
-        st.setLong(2, feedId)
-        st.setString(3, "Ord")
+        ResourceId.setUuid(st, 1, ResourceId.newId())
+        ResourceId.setUuid(st, 2, u3dId)
+        ResourceId.setUuid(st, 3, feedId)
+        st.setString(4, "Ord")
         val _ = st.executeUpdate()
       def insEntry(guid: String, title: String, pub: Option[java.time.Instant], insAt: java.time.Instant): Unit =
         val eId = Using.resource(
@@ -628,7 +642,7 @@ final class GReaderRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
             Statement.RETURN_GENERATED_KEYS
           )
         ): st =>
-          st.setLong(1, feedId)
+          ResourceId.setUuid(st, 1, feedId)
           st.setString(2, guid)
           st.setString(3, s"https://example.com/ord/$guid")
           pub match
@@ -746,6 +760,9 @@ final class GReaderRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
         status shouldBe StatusCodes.OK
         val j = responseAs[String].parseJson.asJsObject
         j.fields("numResults").asInstanceOf[JsNumber].value.toInt shouldBe 1
+        val sid = j.fields("streamId").asInstanceOf[JsString].value
+        sid should startWith("feed/")
+        ResourceId.parse(sid.stripPrefix("feed/")).map(_.version()) shouldBe Some(7)
     finally server.shutdown()
 
   test("GoogleLogin auth value with slash is rejected by strict HTTP Authorization parse"):
@@ -809,7 +826,7 @@ final class GReaderRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
       HttpEntity(ContentTypes.`application/json`, """{"name":"mut","password":"webpass123","email":"mut@ex"}""")
     ) ~> route ~> check:
       status shouldBe StatusCodes.OK
-    val subId = insertFeedWithUnreadEntry(ds, 1L)
+    val subId = insertFeedWithUnreadEntry(ds, userIdByName(ds, "mut"))
     val web = BasicHttpCredentials("mut", "webpass123")
     var apiPass = ""
     Post(

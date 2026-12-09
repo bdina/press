@@ -6,6 +6,7 @@ import press.backend.repository.jdbc.JdbcFeedCategoryRepository
 import press.backend.repository.jdbc.JdbcFeedEntryRepository
 import press.backend.repository.jdbc.JdbcFeedSubscriptionRepository
 import press.backend.repository.jdbc.JdbcUserRepository
+import press.backend.repository.jdbc.ResourceId
 import press.backend.security.Passwords
 import press.backend.service.FeedService
 import press.backend.service.OpmlService
@@ -16,18 +17,22 @@ import spray.json.*
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.util.UUID
 import javax.sql.DataSource
+import org.slf4j.LoggerFactory
 import scala.util.Using
 import scala.util.matching.Regex
 
 object GReaderService:
+  private val log = LoggerFactory.getLogger(getClass.getName.stripSuffix("$"))
   val ReadingListStream: String = "user/-/state/com.google/reading-list"
   val StarredStream: String = "user/-/state/com.google/starred"
   val ReadStateStream: String = "user/-/state/com.google/read"
   val UncategorizedFolderStreamName: String = "All"
   private val UncategorizedDisplayLabel = "Uncategorized"
 
-  private val feedStreamPat: Regex = """^feed/(\d+)$""".r
+  private val feedStreamPat: Regex =
+    """^feed/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$""".r
   private val itemTagPat: Regex = """tag:google\.com,2005:reader/item/([0-9a-fA-F]+)""".r
 
   def clientLogin(ds: DataSource, sessions: GReaderSessionStore, email: String, passwd: String): String =
@@ -55,7 +60,7 @@ object GReaderService:
               PressMetrics.current.recordGReaderLogin(success = true)
               s"SID=$wireAuth\nLSID=null\nAuth=$wireAuth\n"
 
-  def userInfoJson(ds: DataSource, userId: Long): String =
+  def userInfoJson(ds: DataSource, userId: UUID): String =
     Using.resource(ds.getConnection): c =>
       JdbcUserRepository.findById(c, userId) match
         case None =>
@@ -87,7 +92,7 @@ object GReaderService:
         case _: Exception => None
     else None
 
-  def authUser(ds: DataSource, userId: Long): Option[AuthUser] =
+  def authUser(ds: DataSource, userId: UUID): Option[AuthUser] =
     Using.resource(ds.getConnection): c =>
       JdbcUserRepository.findById(c, userId).map: u =>
         AuthUser(u.id, u.name, JdbcUserRepository.isAdmin(c, u.id), u.passwordChangeRequired)
@@ -98,7 +103,7 @@ object GReaderService:
       "label" -> JsString(UncategorizedDisplayLabel)
     )
 
-  def subscriptionListJson(ds: DataSource, userId: Long): String =
+  def subscriptionListJson(ds: DataSource, userId: UUID): String =
     Using.resource(ds.getConnection): c =>
       val subs = JdbcFeedSubscriptionRepository.listByUser(c, userId)
       val cats = JdbcFeedCategoryRepository.listByUser(c, userId).map(x => x.id -> x).toMap
@@ -122,14 +127,14 @@ object GReaderService:
       .toVector)
       JsObject("subscriptions" -> arr).compactPrint
 
-  private def feedLinkForFeed(c: java.sql.Connection, feedId: Long): Option[String] =
+  private def feedLinkForFeed(c: java.sql.Connection, feedId: UUID): Option[String] =
     Using.resource(c.prepareStatement("SELECT link FROM feed WHERE id = ?")): st =>
-      st.setLong(1, feedId)
+      ResourceId.setUuid(st, 1, feedId)
       Using.resource(st.executeQuery()): rs =>
         if !rs.next() then None
         else Option(rs.getString(1)).filter(_.nonEmpty)
 
-  def tagListJson(ds: DataSource, userId: Long): String =
+  def tagListJson(ds: DataSource, userId: UUID): String =
     Using.resource(ds.getConnection): c =>
       val cats = JdbcFeedCategoryRepository.listByUser(c, userId)
       val system: Vector[JsObject] = Vector(
@@ -147,7 +152,7 @@ object GReaderService:
         )
       JsObject("tags" -> JsArray((system ++ folders).toVector)).compactPrint
 
-  def unreadCountJson(ds: DataSource, userId: Long, allParam: Option[String]): String =
+  def unreadCountJson(ds: DataSource, userId: UUID, allParam: Option[String]): String =
     val includeZero =
       allParam.exists: a =>
         val t = a.trim
@@ -161,8 +166,8 @@ object GReaderService:
         press.backend.cache.PressCache.current.categoriesForUser(userId)(
           JdbcFeedCategoryRepository.listByUser(c, userId)
         )
-      def unreadForSub(sid: Long): Int = stats.get(sid).map(_._1).getOrElse(0)
-      def newestMsForSub(sid: Long): Option[Long] = stats.get(sid).flatMap(_._2)
+      def unreadForSub(sid: UUID): Int = stats.get(sid).map(_._1).getOrElse(0)
+      def newestMsForSub(sid: UUID): Option[Long] = stats.get(sid).flatMap(_._2)
       val out = List.newBuilder[JsObject]
       subs.foreach: s =>
         val cnt = unreadForSub(s.id)
@@ -214,17 +219,19 @@ object GReaderService:
 
   private def restrictSubsForStream(
       c: java.sql.Connection,
-      userId: Long,
+      userId: UUID,
       stream: String
-  ): Either[String, Option[List[Long]]] =
+  ): Either[String, Option[List[UUID]]] =
     stream match
       case `ReadingListStream` => Right(None)
       case `StarredStream` => Right(None)
-      case feedStreamPat(subId) =>
-        val sid = subId.toLong
-        if JdbcFeedSubscriptionRepository.findByIdForUser(c, userId, sid).isEmpty then
-          Left("unknown stream")
-        else Right(Some(List(sid)))
+      case feedStreamPat(rawSubId) =>
+        ResourceId.parse(rawSubId) match
+          case None => Left("unknown stream")
+          case Some(sid) =>
+            if JdbcFeedSubscriptionRepository.findByIdForUser(c, userId, sid).isEmpty then
+              Left("unknown stream")
+            else Right(Some(List(sid)))
       case _ =>
         parseLabelStream(stream) match
           case None => Left("unknown stream")
@@ -250,7 +257,7 @@ object GReaderService:
 
   def streamItemsIdsJson(
       ds: DataSource,
-      userId: Long,
+      userId: UUID,
       stream: String,
       xt: Option[String],
       ot: Option[Long],
@@ -284,7 +291,7 @@ object GReaderService:
               val missingPairs = page.collect:
                 case row if row.statusIdOpt.isEmpty => (row.subscriptionId, row.entryId)
               val ensured =
-                if missingPairs.isEmpty then Map.empty[(Long, Long), Long]
+                if missingPairs.isEmpty then Map.empty[(UUID, Long), Long]
                 else JdbcFeedEntryRepository.ensureEntryStatusRows(c, userId, missingPairs)
               val statusIds = page.map: row =>
                 row.statusIdOpt.getOrElse(ensured((row.subscriptionId, row.entryId)))
@@ -300,7 +307,7 @@ object GReaderService:
     val t = c.trim
     if t.startsWith("press-") then t.drop("press-".length).toIntOption else None
 
-  def streamItemsContentsJson(ds: DataSource, userId: Long, itemTagValues: List[String]): String =
+  def streamItemsContentsJson(ds: DataSource, userId: UUID, itemTagValues: List[String]): String =
     val ids = itemTagValues.flatMap(parseItemHexToStatusId).distinct
     if ids.isEmpty then
       JsObject(
@@ -353,7 +360,7 @@ object GReaderService:
       )
     )
 
-  def editTag(ds: DataSource, userId: Long, itemTags: List[String], postFields: Map[String, String]): Boolean =
+  def editTag(ds: DataSource, userId: UUID, itemTags: List[String], postFields: Map[String, String]): Boolean =
     val statusIds = itemTags.flatMap(parseItemHexToStatusId).distinct
     val markRead = postFields.get("a").contains(ReadStateStream)
     val markUnread = postFields.get("r").contains(ReadStateStream)
@@ -378,21 +385,21 @@ object GReaderService:
           UiUpdateNotifier.publishTreeAndEntries(userId, "greader.editTag")
         ok
 
-  private def markStarForStatus(c: java.sql.Connection, userId: Long, statusId: Long, starred: Boolean): Unit =
+  private def markStarForStatus(c: java.sql.Connection, userId: UUID, statusId: Long, starred: Boolean): Unit =
     Using.resource(
       c.prepareStatement(
         """SELECT subscription_id FROM feed_entry_status WHERE user_id = ? AND id = ?"""
       )
     ): st =>
-      st.setLong(1, userId)
+      ResourceId.setUuid(st, 1, userId)
       st.setLong(2, statusId)
       Using.resource(st.executeQuery()): rs =>
         if rs.next() then
-          val subId = rs.getLong(1)
+          val subId = ResourceId.getUuid(rs, 1)
           val _ = JdbcFeedEntryRepository.setStarredByStatusId(c, userId, subId, statusId, starred)
           ()
 
-  def quickAdd(ds: DataSource, userId: Long, quickaddUrl: String): String =
+  def quickAdd(ds: DataSource, userId: UUID, quickaddUrl: String): String =
     val url = quickaddUrl.trim
     if url.isEmpty then """{"numResults":0,"error":"empty url"}"""
     else
@@ -404,11 +411,12 @@ object GReaderService:
               JsObject("numResults" -> JsNumber(0), "error" -> JsString(e.error)).compactPrint
             case Right(subId) =>
               UiUpdateNotifier.publishTreeAndEntries(userId, "greader.quickAdd")
+              log.debug("greaderQuickAdd userId={} subscriptionId={}", userId.toString, subId.toString)
               JsObject("numResults" -> JsNumber(1), "streamId" -> JsString(s"feed/$subId")).compactPrint
 
   def subscriptionEdit(
       ds: DataSource,
-      userId: Long,
+      userId: UUID,
       postFields: Map[String, String]
   ): Boolean =
     val ac = postFields.getOrElse("ac", "")
@@ -420,71 +428,80 @@ object GReaderService:
       ac match
         case "unsubscribe" =>
           s match
-            case feedStreamPat(sid) =>
-              val ok = FeedService.unsubscribe(ds, auth, sid.toLong).isRight
-              if ok then UiUpdateNotifier.publishTreeAndEntries(userId, "greader.subscriptionEdit")
-              ok
+            case feedStreamPat(rawSid) =>
+              ResourceId.parse(rawSid) match
+                case None => false
+                case Some(subId) =>
+                  val ok = FeedService.unsubscribe(ds, auth, subId).isRight
+                  if ok then
+                    UiUpdateNotifier.publishTreeAndEntries(userId, "greader.subscriptionEdit")
+                    log.debug("greaderSubscriptionEdit userId={} action=unsubscribe subscriptionId={}", userId.toString, subId.toString)
+                  ok
             case _ => false
         case "edit" =>
           s match
-            case feedStreamPat(sid) =>
-              val subId = sid.toLong
-              postFields.get("t").foreach: t =>
-                if t.trim.nonEmpty then
-                  Using.resource(ds.getConnection): c =>
-                    val _ = JdbcFeedSubscriptionRepository.updateModify(
-                      c,
-                      userId,
-                      subId,
-                      title = Some(t.trim),
-                      categoryId = None,
-                      position = None,
-                      filter = None
-                    )
-                    ()
-              val addLab = postFields.get("a").flatMap(parseLabelStream)
-              val remLab = postFields.get("r").flatMap(parseLabelStream)
-              (addLab, remLab) match
-                case (None, None) =>
-                  press.backend.cache.PressCache.current.invalidateCategoryTree(userId)
-                  UiUpdateNotifier.publishTree(userId, "greader.subscriptionEdit")
-                  true
-                case _ =>
-                  Using.resource(ds.getConnection): c =>
-                    JdbcFeedSubscriptionRepository.findByIdForUser(c, userId, subId) match
-                      case None => false
-                      case Some(row) =>
-                        var catOpt: Option[Long] = row.categoryId
-                        remLab.foreach: oldNm =>
-                          if row.categoryId
-                            .flatMap(JdbcFeedCategoryRepository.findByIdForUser(c, userId, _).map(_.name))
-                            .contains(oldNm)
-                          then catOpt = None
-                        addLab.foreach: nm =>
-                          if nm == UncategorizedFolderStreamName then catOpt = None
-                          else
-                            JdbcFeedCategoryRepository.findByUserAndName(c, userId, nm) match
-                              case Some(cat) => catOpt = Some(cat.id)
-                              case None =>
-                                val nid = JdbcFeedCategoryRepository.insert(c, userId, nm, None)
-                                catOpt = Some(nid)
-                        val ok = JdbcFeedSubscriptionRepository.updateModify(
+            case feedStreamPat(rawSid) =>
+              ResourceId.parse(rawSid) match
+                case None => false
+                case Some(subId) =>
+                  postFields.get("t").foreach: t =>
+                    if t.trim.nonEmpty then
+                      Using.resource(ds.getConnection): c =>
+                        val _ = JdbcFeedSubscriptionRepository.updateModify(
                           c,
                           userId,
                           subId,
-                          title = None,
-                          categoryId = Some(catOpt),
+                          title = Some(t.trim),
+                          categoryId = None,
                           position = None,
                           filter = None
                         )
-                        if ok then
-                          press.backend.cache.PressCache.current.invalidateCategoryTree(userId)
-                          UiUpdateNotifier.publishTreeAndEntries(userId, "greader.subscriptionEdit")
-                        ok
+                        ()
+                  val addLab = postFields.get("a").flatMap(parseLabelStream)
+                  val remLab = postFields.get("r").flatMap(parseLabelStream)
+                  (addLab, remLab) match
+                    case (None, None) =>
+                      press.backend.cache.PressCache.current.invalidateCategoryTree(userId)
+                      UiUpdateNotifier.publishTree(userId, "greader.subscriptionEdit")
+                      log.debug("greaderSubscriptionEdit userId={} action=edit subscriptionId={}", userId.toString, subId.toString)
+                      true
+                    case _ =>
+                      Using.resource(ds.getConnection): c =>
+                        JdbcFeedSubscriptionRepository.findByIdForUser(c, userId, subId) match
+                          case None => false
+                          case Some(row) =>
+                            var catOpt: Option[UUID] = row.categoryId
+                            remLab.foreach: oldNm =>
+                              if row.categoryId
+                                .flatMap(JdbcFeedCategoryRepository.findByIdForUser(c, userId, _).map(_.name))
+                                .contains(oldNm)
+                              then catOpt = None
+                            addLab.foreach: nm =>
+                              if nm == UncategorizedFolderStreamName then catOpt = None
+                              else
+                                JdbcFeedCategoryRepository.findByUserAndName(c, userId, nm) match
+                                  case Some(cat) => catOpt = Some(cat.id)
+                                  case None =>
+                                    val nid = JdbcFeedCategoryRepository.insert(c, userId, nm, None)
+                                    catOpt = Some(nid)
+                            val ok = JdbcFeedSubscriptionRepository.updateModify(
+                              c,
+                              userId,
+                              subId,
+                              title = None,
+                              categoryId = Some(catOpt),
+                              position = None,
+                              filter = None
+                            )
+                            if ok then
+                              press.backend.cache.PressCache.current.invalidateCategoryTree(userId)
+                              UiUpdateNotifier.publishTreeAndEntries(userId, "greader.subscriptionEdit")
+                              log.debug("greaderSubscriptionEdit userId={} action=edit subscriptionId={}", userId.toString, subId.toString)
+                            ok
             case _ => false
         case _ => false
 
-  def renameTag(ds: DataSource, userId: Long, postFields: Map[String, String]): Boolean =
+  def renameTag(ds: DataSource, userId: UUID, postFields: Map[String, String]): Boolean =
     val s = postFields.getOrElse("s", "")
     val dest = postFields.getOrElse("dest", "")
     (parseLabelStream(s), parseLabelStream(dest)) match
@@ -508,7 +525,7 @@ object GReaderService:
               ok
       case _ => false
 
-  def disableTag(ds: DataSource, userId: Long, folderStream: String): Boolean =
+  def disableTag(ds: DataSource, userId: UUID, folderStream: String): Boolean =
     parseLabelStream(folderStream) match
       case None => false
       case Some(nm) if nm == UncategorizedFolderStreamName => false
@@ -524,7 +541,7 @@ object GReaderService:
               ok
 
 
-  def importOpml(ds: DataSource, userId: Long, bytes: Array[Byte]): Boolean =
+  def importOpml(ds: DataSource, userId: UUID, bytes: Array[Byte]): Boolean =
     authUser(ds, userId) match
       case None => false
       case Some(auth) =>

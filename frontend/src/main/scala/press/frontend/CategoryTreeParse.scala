@@ -4,7 +4,7 @@ import ujson.*
 
 object CategoryTreeParse:
   final case class FeedRow(
-      id: Long,
+      id: String,
       title: String,
       feedUrl: String,
       unread: Int,
@@ -13,7 +13,7 @@ object CategoryTreeParse:
   )
 
   final case class SubscriptionPaneCategory(
-      id: Long,
+      id: String,
       name: String,
       serverExpanded: Boolean,
       displayExpanded: Boolean,
@@ -43,7 +43,7 @@ object CategoryTreeParse:
       case a: Arr => a.value.toList.flatMap(n => feedsUnderNode(n.obj))
       case _ => Nil
 
-  def readerPairs(v: Value): List[(Long, String)] =
+  def readerPairs(v: Value): List[(String, String)] =
     feedsFromTree(v).map(r => (r.id, r.title))
 
   def categoryFolderOptions(v: Value): List[(String, String)] =
@@ -125,9 +125,7 @@ object CategoryTreeParse:
       case Some(a: Arr) =>
         a.value.toList.flatMap: f =>
           val fo = f.obj
-          val idOpt = fo.obj.get("id").flatMap:
-            case n: Num if n.num == n.num.toLong => Some(n.num.toLong)
-            case _ => None
+          val idOpt = fo.obj.get("id").collect { case Str(s) if s.nonEmpty => s }
           idOpt.map: id =>
             val title = fo.obj.get("name").collect { case Str(s) => s }.filter(_.nonEmpty).getOrElse("Feed")
             val url = fo.obj.get("feedUrl").collect { case Str(s) => s }.getOrElse("")
@@ -136,12 +134,6 @@ object CategoryTreeParse:
             val filt = fo.obj.get("filter").collect { case Str(s) if s.nonEmpty => s }
             FeedRow(id, title, url, unread, cat, filt)
       case _ => Nil
-
-  private def categoryIdLong(o: Obj): Option[Long] =
-    o.obj.get("id") match
-      case Some(Str(s)) if s.nonEmpty && s != "all" => s.toLongOption
-      case Some(n: Num) if n.num == n.num.toLong => Some(n.num.toLong)
-      case _ => None
 
   private def filterFeedsForSearch(rows: List[FeedRow], q: String): List[FeedRow] =
     if q.isEmpty then rows
@@ -153,7 +145,7 @@ object CategoryTreeParse:
       q: String,
       forceExpand: Boolean
   ): Option[SubscriptionPaneCategory] =
-    val idOpt = categoryIdLong(o)
+    val idOpt = nodeIdStr(o)
     val name = o.obj.get("name").collect { case Str(s) => s }.getOrElse("")
     val serverExpanded = o.obj.get("expanded").collect { case Bool(b) => b }.getOrElse(true)
     val feedsHere = filterFeedsForSearch(parseFeedsArray(o.obj.get("feeds")), q)

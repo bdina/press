@@ -170,14 +170,14 @@ final class UserAuthRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest
     ) ~> route ~> check:
       status shouldBe StatusCodes.OK
     val adm = BasicHttpCredentials("adm", "secret12")
-    var uid = 0L
+    var uid = ""
     Get("/rest/admin/user/getAll") ~> addCredentials(adm) ~> route ~> check:
       uid = responseAs[List[UserModel]].find(_.name == "tmp").map(_.id).getOrElse(fail("tmp"))
     Post(
       "/rest/admin/user/save",
       HttpEntity(
         ContentTypes.`application/json`,
-        s"""{"id":$uid,"name":"tmp","email":"t@b.c","enabled":true,"admin":false,"expirePassword":true}"""
+        s"""{"id":"$uid","name":"tmp","email":"t@b.c","enabled":true,"admin":false,"expirePassword":true}"""
       )
     ) ~> addCredentials(adm) ~> route ~> check:
       status shouldBe StatusCodes.OK

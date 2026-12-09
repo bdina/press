@@ -39,9 +39,12 @@ import spray.json.JsArray
 import spray.json.JsString
 import spray.json.enrichString
 
+import java.util.UUID
+
 @RunWith(classOf[JUnitRunner])
 final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
   given routeTestTimeout: RouteTestTimeout = RouteTestTimeout(15.seconds)
+  private val missingUuid = "01900000-0000-7000-8000-000000099999"
 
   private def routeWithDs(memName: String): (Route, AppConfig, javax.sql.DataSource) =
     val cfg = AppConfig(
@@ -111,8 +114,10 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
         )
       ) ~> addCredentials(creds) ~> route ~> check:
         status shouldBe StatusCodes.OK
-        val subId = responseAs[Long]
-        subId should be > 0L
+        val subUuid = responseAs[UUID]
+        subUuid.version() shouldBe 7
+        subUuid.variant() shouldBe 2
+        val subId = subUuid.toString
         Get(s"/rest/feed/entries?id=$subId&readType=ALL") ~> addCredentials(creds) ~> route ~> check:
           status shouldBe StatusCodes.OK
           val ent = responseAs[Entries]
@@ -210,8 +215,8 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
         HttpEntity(ContentTypes.`application/json`, s"""{"title":"Redir","url":"$feedUrl"}""")
       ) ~> addCredentials(creds) ~> route ~> check:
         status shouldBe StatusCodes.OK
-        val subId = responseAs[Long]
-        subId should be > 0L
+        val subId = responseAs[UUID]
+        subId.version() shouldBe 7
     finally server.shutdown()
 
   test("subscribe returns service unavailable when redirect limit is exceeded"):
@@ -366,8 +371,8 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
         HttpEntity(ContentTypes.`application/json`, s"""{"title":"NHPR","url":"$htmlPageUrl"}""")
       ) ~> addCredentials(creds) ~> route ~> check:
         status shouldBe StatusCodes.OK
-        val subId = responseAs[Long]
-        subId should be > 0L
+        val subId = responseAs[UUID]
+        subId.version() shouldBe 7
         Get(s"/rest/feed/get/$subId") ~> addCredentials(creds) ~> route ~> check:
           status shouldBe StatusCodes.OK
           val sub = responseAs[Subscription]
@@ -393,7 +398,7 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
       ) ~> route ~> check:
         status shouldBe StatusCodes.OK
       val creds = BasicHttpCredentials("opmlu", "secret12")
-      var subId = 0L
+      var subId = ""
       Post(
         "/rest/feed/subscribe",
         HttpEntity(
@@ -402,7 +407,7 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
         )
       ) ~> addCredentials(creds) ~> route ~> check:
         status shouldBe StatusCodes.OK
-        subId = responseAs[Long]
+        subId = responseAs[UUID].toString
       Get("/rest/category/entriesAsFeed?id=all&readType=ALL") ~> addCredentials(creds) ~> route ~> check:
         status shouldBe StatusCodes.OK
         val rss = responseAs[String]
@@ -419,7 +424,7 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
         "/rest/entry/star",
         HttpEntity(
           ContentTypes.`application/json`,
-          s"""{"id":"$entryId","feedId":$subId,"starred":true}"""
+          s"""{"id":"$entryId","feedId":"$subId","starred":true}"""
         )
       ) ~> addCredentials(creds) ~> route ~> check:
         status shouldBe StatusCodes.OK
@@ -490,7 +495,7 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
       ) ~> route ~> check:
         status shouldBe StatusCodes.OK
       val creds = BasicHttpCredentials("gmu", "secret12")
-      var subId = 0L
+      var subId = ""
       Post(
         "/rest/feed/subscribe",
         HttpEntity(
@@ -499,7 +504,7 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
         )
       ) ~> addCredentials(creds) ~> route ~> check:
         status shouldBe StatusCodes.OK
-        subId = responseAs[Long]
+        subId = responseAs[UUID].toString
       Get(s"/rest/feed/get/$subId") ~> addCredentials(creds) ~> route ~> check:
         status shouldBe StatusCodes.OK
         responseAs[Subscription].name shouldBe Some("Alpha")
@@ -507,7 +512,7 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
         "/rest/feed/modify",
         HttpEntity(
           ContentTypes.`application/json`,
-          s"""{"id":$subId,"name":"Beta"}"""
+          s"""{"id":"$subId","name":"Beta"}"""
         )
       ) ~> addCredentials(creds) ~> route ~> check:
         status shouldBe StatusCodes.OK
@@ -516,7 +521,7 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
         responseAs[Subscription].name shouldBe Some("Beta")
       Post(
         "/rest/feed/unsubscribe",
-        HttpEntity(ContentTypes.`application/json`, s"""{"id":$subId}""")
+        HttpEntity(ContentTypes.`application/json`, s"""{"id":"$subId"}""")
       ) ~> addCredentials(creds) ~> route ~> check:
         status shouldBe StatusCodes.OK
       Get(s"/rest/feed/get/$subId") ~> addCredentials(creds) ~> route ~> check:
@@ -540,14 +545,14 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
       ) ~> route ~> check:
         status shouldBe StatusCodes.OK
       val creds = BasicHttpCredentials("fr", "secret12")
-      var subId = 0L
+      var subId = ""
       var eid = ""
       Post(
         "/rest/feed/subscribe",
         HttpEntity(ContentTypes.`application/json`, s"""{"title":"F","url":"$feedUrl"}""")
       ) ~> addCredentials(creds) ~> route ~> check:
         status shouldBe StatusCodes.OK
-        subId = responseAs[Long]
+        subId = responseAs[UUID].toString
       Get(s"/rest/feed/entries?id=$subId&readType=ALL&includeContent=false") ~> addCredentials(creds) ~> route ~> check:
         val ent0 = responseAs[Entries]
         ent0.entries should have length 1
@@ -561,7 +566,7 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
         "/rest/feed/modify",
         HttpEntity(
           ContentTypes.`application/json`,
-          s"""{"id":$subId,"filter":"nomatch"}"""
+          s"""{"id":"$subId","filter":"nomatch"}"""
         )
       ) ~> addCredentials(creds) ~> route ~> check:
         status shouldBe StatusCodes.OK
@@ -571,7 +576,7 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
         responseAs[Entries].entries shouldBe empty
       Post(
         "/rest/feed/modify",
-        HttpEntity(ContentTypes.`application/json`, s"""{"id":$subId,"filter":"Hello"}""")
+        HttpEntity(ContentTypes.`application/json`, s"""{"id":"$subId","filter":"Hello"}""")
       ) ~> addCredentials(creds) ~> route ~> check:
         status shouldBe StatusCodes.OK
       Get(s"/rest/feed/entries?id=$subId&readType=ALL") ~> addCredentials(creds) ~> route ~> check:
@@ -604,13 +609,13 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
       ) ~> route ~> check:
         status shouldBe StatusCodes.OK
       val creds = BasicHttpCredentials("mc", "secret12")
-      var subId = 0L
+      var subId = ""
       Post(
         "/rest/feed/subscribe",
         HttpEntity(ContentTypes.`application/json`, s"""{"title":"M","url":"$feedUrl"}""")
       ) ~> addCredentials(creds) ~> route ~> check:
         status shouldBe StatusCodes.OK
-        subId = responseAs[Long]
+        subId = responseAs[UUID].toString
       var eid = ""
       Get(s"/rest/feed/entries?id=$subId&readType=ALL&includeContent=false") ~> addCredentials(creds) ~> route ~> check:
         status shouldBe StatusCodes.OK
@@ -645,18 +650,18 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
       ) ~> route ~> check:
         status shouldBe StatusCodes.OK
       val creds = BasicHttpCredentials("mfu", "secret12")
-      var subId = 0L
+      var subId = ""
       Post(
         "/rest/feed/subscribe",
         HttpEntity(ContentTypes.`application/json`, s"""{"title":"T","url":"$urlOne"}""")
       ) ~> addCredentials(creds) ~> route ~> check:
         status shouldBe StatusCodes.OK
-        subId = responseAs[Long]
+        subId = responseAs[UUID].toString
       Get(s"/rest/feed/get/$subId") ~> addCredentials(creds) ~> route ~> check:
         responseAs[Subscription].feedUrl shouldBe Some(urlOne)
       Post(
         "/rest/feed/modify",
-        HttpEntity(ContentTypes.`application/json`, s"""{"id":$subId,"url":"$urlTwo"}""")
+        HttpEntity(ContentTypes.`application/json`, s"""{"id":"$subId","url":"$urlTwo"}""")
       ) ~> addCredentials(creds) ~> route ~> check:
         status shouldBe StatusCodes.OK
       Get(s"/rest/feed/get/$subId") ~> addCredentials(creds) ~> route ~> check:
@@ -689,16 +694,16 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
         HttpEntity(ContentTypes.`application/json`, s"""{"title":"A","url":"$urlA"}""")
       ) ~> addCredentials(creds) ~> route ~> check:
         status shouldBe StatusCodes.OK
-      var subB = 0L
+      var subB = ""
       Post(
         "/rest/feed/subscribe",
         HttpEntity(ContentTypes.`application/json`, s"""{"title":"B","url":"$urlB"}""")
       ) ~> addCredentials(creds) ~> route ~> check:
         status shouldBe StatusCodes.OK
-        subB = responseAs[Long]
+        subB = responseAs[UUID].toString
       Post(
         "/rest/feed/modify",
-        HttpEntity(ContentTypes.`application/json`, s"""{"id":$subB,"url":"$urlA"}""")
+        HttpEntity(ContentTypes.`application/json`, s"""{"id":"$subB","url":"$urlA"}""")
       ) ~> addCredentials(creds) ~> route ~> check:
         status shouldBe StatusCodes.BadRequest
         responseAs[ApiError].error shouldBe "already subscribed"
@@ -706,7 +711,7 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
 
   test("feed refresh route returns unauthorized without credentials"):
     val (route, _, _) = routeWithDs("press_feed_refresh_auth")
-    Get("/rest/feed/refresh?id=1") ~> route ~> check:
+    Get(s"/rest/feed/refresh?id=$missingUuid") ~> route ~> check:
       status shouldBe StatusCodes.Unauthorized
 
   test("feed refresh route returns bad request for invalid subscription id format"):
@@ -719,6 +724,8 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
     val creds = BasicHttpCredentials("ref", "secret12")
     Get("/rest/feed/refresh?id=abc") ~> addCredentials(creds) ~> route ~> check:
       status shouldBe StatusCodes.BadRequest
+    Get("/rest/feed/refresh?id=999") ~> addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.BadRequest
 
   test("feed refresh route returns clear not found message for missing subscription id"):
     val (route, _, _) = routeWithDs("press_feed_refresh_missing")
@@ -728,12 +735,12 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
     ) ~> route ~> check:
       status shouldBe StatusCodes.OK
     val creds = BasicHttpCredentials("ref2", "secret12")
-    Get("/rest/feed/refresh?id=999") ~> addCredentials(creds) ~> route ~> check:
+    Get(s"/rest/feed/refresh?id=$missingUuid") ~> addCredentials(creds) ~> route ~> check:
       status shouldBe StatusCodes.NotFound
       val body = responseAs[ApiError]
       body.code shouldBe Some("NOT_FOUND")
 
-  test("favicon route rejects non-numeric subscription id"):
+  test("favicon route rejects invalid UUID subscription id"):
     val (route, _, _) = routeWithDs("press_feed_favicon_bad")
     Post(
       "/rest/user/initialSetup",
@@ -742,6 +749,8 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
       status shouldBe StatusCodes.OK
     val creds = BasicHttpCredentials("fv", "secret12")
     Get("/rest/feed/favicon/abc") ~> addCredentials(creds) ~> route ~> check:
+      status shouldBe StatusCodes.BadRequest
+    Get("/rest/feed/favicon/99999") ~> addCredentials(creds) ~> route ~> check:
       status shouldBe StatusCodes.BadRequest
 
   test("favicon route returns not found for unknown subscription"):
@@ -752,5 +761,51 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
     ) ~> route ~> check:
       status shouldBe StatusCodes.OK
     val creds = BasicHttpCredentials("fv2", "secret12")
-    Get("/rest/feed/favicon/99999") ~> addCredentials(creds) ~> route ~> check:
+    Get(s"/rest/feed/favicon/$missingUuid") ~> addCredentials(creds) ~> route ~> check:
       status shouldBe StatusCodes.NotFound
+
+  test("subscription UUIDs enforce per-user tenant isolation"):
+    val server = MockWebServer()
+    server.enqueue(
+      MockResponse()
+        .setBody(rssFixture)
+        .addHeader("Content-Type", "application/rss+xml; charset=utf-8")
+    )
+    server.start()
+    try
+      val feedUrl = server.url("/iso.xml").toString
+      val (route, _, _) = routeWithDs("press_feed_tenant_iso")
+      Post(
+        "/rest/user/initialSetup",
+        HttpEntity(ContentTypes.`application/json`, """{"name":"owner","password":"secret12","email":"o@b.c"}""")
+      ) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      Post(
+        "/rest/user/register",
+        HttpEntity(ContentTypes.`application/json`, """{"name":"intruder","password":"secret12","email":"i@b.c"}""")
+      ) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      val owner = BasicHttpCredentials("owner", "secret12")
+      val intruder = BasicHttpCredentials("intruder", "secret12")
+      var subId = ""
+      Post(
+        "/rest/feed/subscribe",
+        HttpEntity(ContentTypes.`application/json`, s"""{"title":"Owned","url":"$feedUrl"}""")
+      ) ~> addCredentials(owner) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+        subId = responseAs[UUID].toString
+      Get(s"/rest/feed/get/$subId") ~> addCredentials(intruder) ~> route ~> check:
+        status shouldBe StatusCodes.NotFound
+      Get(s"/rest/feed/entries?id=$subId") ~> addCredentials(intruder) ~> route ~> check:
+        status shouldBe StatusCodes.NotFound
+      Post(
+        "/rest/feed/modify",
+        HttpEntity(ContentTypes.`application/json`, s"""{"id":"$subId","name":"Stolen"}""")
+      ) ~> addCredentials(intruder) ~> route ~> check:
+        status shouldBe StatusCodes.NotFound
+      Post(
+        "/rest/feed/unsubscribe",
+        HttpEntity(ContentTypes.`application/json`, s"""{"id":"$subId"}""")
+      ) ~> addCredentials(intruder) ~> route ~> check:
+        status shouldBe StatusCodes.NotFound
+    finally server.shutdown()

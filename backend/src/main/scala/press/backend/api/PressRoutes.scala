@@ -41,6 +41,7 @@ import press.backend.api.dto.TagRequest
 import press.backend.api.dto.UiEventsTokenResponse
 import press.backend.config.AppConfig
 import press.backend.repository.jdbc.JdbcUserRepository
+import press.backend.repository.jdbc.ResourceId
 import press.backend.service.AdminUserService
 import press.backend.service.CategoryService
 import press.backend.service.EntryService
@@ -54,6 +55,7 @@ import press.backend.service.UserSettingsService
 import press.backend.greader.GReaderSessionStore
 import press.backend.metrics.PressMetrics
 import press.backend.realtime.UiUpdateNotifier
+import java.util.UUID
 import javax.sql.DataSource
 import scala.concurrent.ExecutionContext
 import scala.util.Using
@@ -106,8 +108,8 @@ object PressRoutes:
       completeEitherWith(work, fetchFailureStatus)(complete(_))
     def completeUnit(work: => Either[ApiError, Unit]): Route =
       completeEitherWith(work)(_ => complete(StatusCodes.OK))
-    def withLongId(raw: String)(inner: Long => Route): Route =
-      raw.toLongOption match
+    def withUuid(raw: String)(inner: UUID => Route): Route =
+      ResourceId.parse(raw) match
         case None => complete((StatusCodes.BadRequest, ApiError("invalid id", Some("BAD_REQUEST"))))
         case Some(id) => inner(id)
     val greaderSessions = GReaderSessionStore.create(ds)
@@ -293,7 +295,8 @@ object PressRoutes:
                 post:
                   path("delete"):
                     entity(as[IdRequest]): req =>
-                      completeUnit(CategoryService.deleteCategory(ds, auth, req.id)),
+                      withUuid(req.id): cid =>
+                        completeUnit(CategoryService.deleteCategory(ds, auth, cid)),
                 post:
                   path("modify"):
                     entity(as[CategoryModificationRequest]): req =>
@@ -319,7 +322,8 @@ object PressRoutes:
                 post:
                   path("unsubscribe"):
                     entity(as[IdRequest]): req =>
-                      completeUnit(FeedService.unsubscribe(ds, auth, req.id)),
+                      withUuid(req.id): sid =>
+                        completeUnit(FeedService.unsubscribe(ds, auth, sid)),
                 get:
                   path("entries"):
                     parameters(
@@ -332,7 +336,7 @@ object PressRoutes:
                       "keywords".?,
                       "includeContent".as[Boolean].?(false)
                     ): (id, readType, newerThan, offset, limit, order, keywords, includeContent) =>
-                      withLongId(id): subId =>
+                      withUuid(id): subId =>
                         completeEither(
                           FeedService.entries(
                             ds,
@@ -358,7 +362,7 @@ object PressRoutes:
                       "order".?,
                       "keywords".?
                     ): (id, readType, newerThan, offset, limit, order, keywords) =>
-                      withLongId(id): subId =>
+                      withUuid(id): subId =>
                         completeEitherWith(
                           FeedService.entriesAsRssXml(
                             ds,
@@ -379,11 +383,11 @@ object PressRoutes:
                 get:
                   path("refresh"):
                     parameters("id"): id =>
-                      withLongId(id): subId =>
+                      withUuid(id): subId =>
                         completeUnit(FeedService.refreshOne(ds, auth, subId, cfg.maxFeedFetchBytes)),
                 get:
                   path("favicon" / Segment): raw =>
-                    withLongId(raw): sid =>
+                    withUuid(raw): sid =>
                       completeEitherWith(FeedService.faviconPng(ds, auth, sid)): bytes =>
                         complete(HttpEntity(MediaTypes.`image/png`, bytes)),
                 get:
@@ -397,7 +401,7 @@ object PressRoutes:
                         completeUnit(OpmlService.importOpml(ds, auth, bs.toArray)),
                 get:
                   path("get" / Segment): raw =>
-                    withLongId(raw): subId =>
+                    withUuid(raw): subId =>
                       completeEither(FeedService.getSubscription(ds, auth, subId)),
                 post:
                   path("modify"):
@@ -445,15 +449,17 @@ object PressRoutes:
                           entity(as[AdminSaveUserRequest]): req =>
                             completeEither(AdminUserService.save(ds, cfg, auth, req)),
                       get:
-                        path("get" / LongNumber): uid =>
-                          completeEither(AdminUserService.getUser(ds, uid)),
+                        path("get" / Segment): raw =>
+                          withUuid(raw): uid =>
+                            completeEither(AdminUserService.getUser(ds, uid)),
                       get:
                         path("getAll"):
                           onSuccess(rb(AdminUserService.listUsers(ds)))(complete(_)),
                       post:
                         path("delete"):
                           entity(as[IdRequest]): req =>
-                            completeUnit(AdminUserService.deleteUser(ds, auth, req.id))
+                            withUuid(req.id): uid =>
+                              completeUnit(AdminUserService.deleteUser(ds, auth, uid))
                     ),
                   get:
                     path("metrics"):

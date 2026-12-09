@@ -10,8 +10,10 @@ import press.backend.api.dto.StarRequest
 import press.backend.api.dto.TagRequest
 import press.backend.repository.jdbc.EntryRef
 import press.backend.repository.jdbc.JdbcFeedEntryRepository
+import press.backend.repository.jdbc.ResourceId
 import press.backend.realtime.UiUpdateNotifier
 
+import java.util.UUID
 import javax.sql.DataSource
 import scala.util.Using
 
@@ -38,36 +40,37 @@ object EntryService:
       case Left(err) => Left(err)
 
   def star(ds: DataSource, auth: AuthUser, req: StarRequest): Either[ApiError, Unit] =
-    if req.feedId <= 0 then Left(ApiError("invalid feedId", Some("BAD_REQUEST")))
-    else
-      Using.resource(ds.getConnection): c =>
-        EntryRef.parse(req.id) match
-          case Some(EntryRef.Synthetic(entryId, subId)) =>
-            if subId != req.feedId then Left(ApiError("feedId mismatch", Some("BAD_REQUEST")))
-            else if JdbcFeedEntryRepository.setStarredForUserSubEntry(
-                c,
-                auth.userId,
-                subId,
-                entryId,
-                req.starred
-              )
-            then
-              UiUpdateNotifier.publishEntries(auth.userId, "entry.star")
-              Right(())
-            else Left(ApiError("entry not found", Some("NOT_FOUND")))
-          case Some(EntryRef.Status(statusId)) =>
-            if JdbcFeedEntryRepository.setStarredByStatusId(
-                c,
-                auth.userId,
-                req.feedId,
-                statusId,
-                req.starred
-              )
-            then
-              UiUpdateNotifier.publishEntries(auth.userId, "entry.star")
-              Right(())
-            else Left(ApiError("entry not found", Some("NOT_FOUND")))
-          case None => Left(ApiError("invalid entry id", Some("BAD_REQUEST")))
+    ResourceId.parse(req.feedId) match
+      case None => Left(ApiError("invalid feedId", Some("BAD_REQUEST")))
+      case Some(parsedFeedId) =>
+        Using.resource(ds.getConnection): c =>
+          EntryRef.parse(req.id) match
+            case Some(EntryRef.Synthetic(entryId, subId)) =>
+              if subId != parsedFeedId then Left(ApiError("feedId mismatch", Some("BAD_REQUEST")))
+              else if JdbcFeedEntryRepository.setStarredForUserSubEntry(
+                  c,
+                  auth.userId,
+                  subId,
+                  entryId,
+                  req.starred
+                )
+              then
+                UiUpdateNotifier.publishEntries(auth.userId, "entry.star")
+                Right(())
+              else Left(ApiError("entry not found", Some("NOT_FOUND")))
+            case Some(EntryRef.Status(statusId)) =>
+              if JdbcFeedEntryRepository.setStarredByStatusId(
+                  c,
+                  auth.userId,
+                  parsedFeedId,
+                  statusId,
+                  req.starred
+                )
+              then
+                UiUpdateNotifier.publishEntries(auth.userId, "entry.star")
+                Right(())
+              else Left(ApiError("entry not found", Some("NOT_FOUND")))
+            case None => Left(ApiError("invalid entry id", Some("BAD_REQUEST")))
 
   def listTags(ds: DataSource, auth: AuthUser): List[String] =
     Using.resource(ds.getConnection): c =>
@@ -90,7 +93,7 @@ object EntryService:
 
   private def resolveEntryIdForTag(
       c: java.sql.Connection,
-      userId: Long,
+      userId: UUID,
       raw: String
   ): Either[ApiError, Long] =
     EntryRef.parse(raw) match

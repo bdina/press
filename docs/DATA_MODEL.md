@@ -1,7 +1,7 @@
 # Data model (H2, MVP)
 
 Schema targets **H2** file-backed storage first. Table and column names are **lowercase** for fewer quoting surprises.
-IDs are **BIGINT** identity keys unless noted.
+Core resource identifiers (`press_user.id`, `feed_category.id`, `feed.id`, `feed_subscription.id`, and all foreign keys referencing them) use native H2 **`UUID`** columns populated with RFC 9562 **UUIDv7** values (migrated in `V010__uuid_resource_ids.sql`). Article/entry rows (`feed_entry.id`, `feed_entry_content.entry_id`) and per-user entry status rows (`feed_entry_status.id`) remain **`BIGINT`** identity keys to preserve 64-bit integer Google Reader / FreshRSS / NetNewsWire `itemRefs` compatibility.
 
 **Canonical DDL**: the same versioned files live in [docs/db/](db/) (for human review) and
 `backend/src/main/resources/db/migration/` (what the app runs); keep them identical per [MIGRATIONS.md](MIGRATIONS.md).
@@ -46,7 +46,7 @@ erDiagram
 
 | Column | Type | Notes |
 |--------|------|-------|
-| id | BIGINT GENERATED ALWAYS AS IDENTITY PK | |
+| id | UUID PK | RFC 9562 UUIDv7 generated in application (`V010`). |
 | name | VARCHAR(255) NOT NULL UNIQUE | Login username (`uq_press_user_name`). |
 | email | VARCHAR(512) | Nullable if allowed. |
 | password_hash | VARBINARY(1024) NOT NULL | PBKDF2 output. |
@@ -65,7 +65,7 @@ erDiagram
 
 | Column | Type | Notes |
 |--------|------|-------|
-| user_id | BIGINT NOT NULL FK press_user(id) ON DELETE CASCADE | |
+| user_id | UUID NOT NULL FK press_user(id) ON DELETE CASCADE | Migrated to `UUID` in `V010`. |
 | role | VARCHAR(32) NOT NULL | `ADMIN`, `USER`. |
 | PK | (user_id, role) | |
 
@@ -73,7 +73,7 @@ erDiagram
 
 | Column | Type | Notes |
 |--------|------|-------|
-| user_id | BIGINT PK FK press_user(id) ON DELETE CASCADE | |
+| user_id | UUID PK FK press_user(id) ON DELETE CASCADE | Migrated to `UUID` in `V010`. |
 | reading_mode | VARCHAR(16) NOT NULL | e.g. `UNREAD`, `ALL`. |
 | reading_order | VARCHAR(16) NOT NULL | `ASC`, `DESC`. |
 | show_read | BOOLEAN NOT NULL DEFAULT TRUE | |
@@ -93,9 +93,9 @@ erDiagram
 
 | Column | Type | Notes |
 |--------|------|-------|
-| id | BIGINT GENERATED ALWAYS AS IDENTITY PK | |
-| user_id | BIGINT NOT NULL FK press_user(id) ON DELETE CASCADE | |
-| parent_id | BIGINT FK feed_category(id) ON DELETE SET NULL | Nullable root. |
+| id | UUID PK | RFC 9562 UUIDv7 generated in application (`V010`). |
+| user_id | UUID NOT NULL FK press_user(id) ON DELETE CASCADE | Migrated to `UUID` in `V010`. |
+| parent_id | UUID FK feed_category(id) ON DELETE SET NULL | Nullable root (`V010`). |
 | name | VARCHAR(512) NOT NULL | Category title. |
 | position | INT NOT NULL DEFAULT 0 | Sibling ordering. |
 | collapsed | BOOLEAN NOT NULL DEFAULT FALSE | UI tree expansion state. |
@@ -106,7 +106,7 @@ Indexes: `(user_id, parent_id, position)` (`idx_feed_category_user_parent_pos`).
 
 | Column | Type | Notes |
 |--------|------|-------|
-| id | BIGINT GENERATED ALWAYS AS IDENTITY PK | |
+| id | UUID PK | RFC 9562 UUIDv7 generated in application (`V010`). |
 | rss_url | VARCHAR(4096) NOT NULL UNIQUE | Canonical URL after redirects (`uq_feed_rss_url`). |
 | link | VARCHAR(4096) | Site link from feed metadata. |
 | title | VARCHAR(1024) | Feed title from metadata. |
@@ -118,10 +118,10 @@ Indexes: `(user_id, parent_id, position)` (`idx_feed_category_user_parent_pos`).
 
 | Column | Type | Notes |
 |--------|------|-------|
-| id | BIGINT GENERATED ALWAYS AS IDENTITY PK | |
-| user_id | BIGINT NOT NULL FK press_user(id) ON DELETE CASCADE | |
-| feed_id | BIGINT NOT NULL FK feed(id) ON DELETE CASCADE | |
-| category_id | BIGINT FK feed_category(id) ON DELETE SET NULL | Nullable uncategorized. |
+| id | UUID PK | RFC 9562 UUIDv7 generated in application (`V010`). |
+| user_id | UUID NOT NULL FK press_user(id) ON DELETE CASCADE | Migrated to `UUID` in `V010`. |
+| feed_id | UUID NOT NULL FK feed(id) ON DELETE CASCADE | Migrated to `UUID` in `V010`. |
+| category_id | UUID FK feed_category(id) ON DELETE SET NULL | Nullable uncategorized (`V010`). |
 | title | VARCHAR(1024) NOT NULL | User-visible custom feed title. |
 | position | INT NOT NULL DEFAULT 0 | Order among siblings. |
 | last_force_refresh | TIMESTAMP | User-driven throttle anchor. |
@@ -133,8 +133,8 @@ Indexes: `(user_id, category_id, position)` (`idx_feed_subscription_user_cat_pos
 
 | Column | Type | Notes |
 |--------|------|-------|
-| id | BIGINT GENERATED ALWAYS AS IDENTITY PK | |
-| feed_id | BIGINT NOT NULL FK feed(id) ON DELETE CASCADE | |
+| id | BIGINT GENERATED ALWAYS AS IDENTITY PK | Retained as `BIGINT` for 64-bit Google Reader item compatibility. |
+| feed_id | UUID NOT NULL FK feed(id) ON DELETE CASCADE | Migrated to `UUID` in `V010`. |
 | guid | VARCHAR(2048) NOT NULL | Normalized id from item. |
 | url | VARCHAR(4096) | Entry link. |
 | author | VARCHAR(1024) | Author name. |
@@ -161,9 +161,9 @@ Per-user read/star state for an entry within a subscription (CommaFeed models li
 
 | Column | Type | Notes |
 |--------|------|-------|
-| id | BIGINT GENERATED ALWAYS AS IDENTITY PK | **Returned as `Entry.id` in API.** |
-| user_id | BIGINT NOT NULL FK press_user(id) ON DELETE CASCADE | |
-| subscription_id | BIGINT NOT NULL FK feed_subscription(id) ON DELETE CASCADE | |
+| id | BIGINT GENERATED ALWAYS AS IDENTITY PK | **Returned as `Entry.id` in API**; retained as `BIGINT` for Google Reader / NetNewsWire `itemRefs` compatibility. |
+| user_id | UUID NOT NULL FK press_user(id) ON DELETE CASCADE | Migrated to `UUID` in `V010`. |
+| subscription_id | UUID NOT NULL FK feed_subscription(id) ON DELETE CASCADE | Migrated to `UUID` in `V010`. |
 | entry_id | BIGINT NOT NULL FK feed_entry(id) ON DELETE CASCADE | |
 | is_read | BOOLEAN NOT NULL DEFAULT FALSE | **DB column**; map to JSON field `read` in API responses. |
 | starred | BOOLEAN NOT NULL DEFAULT FALSE | User starred flag. |
@@ -181,7 +181,7 @@ Indexes:
 
 | Column | Type | Notes |
 |--------|------|-------|
-| user_id | BIGINT NOT NULL FK press_user(id) ON DELETE CASCADE | |
+| user_id | UUID NOT NULL FK press_user(id) ON DELETE CASCADE | Migrated to `UUID` in `V010`. |
 | entry_id | BIGINT NOT NULL FK feed_entry(id) ON DELETE CASCADE | FK `feed_entry(id)`; align joins with CommaFeed tag semantics. |
 | tag | VARCHAR(255) NOT NULL | Normalized tag string. |
 | PK | (user_id, entry_id, tag) | |
@@ -193,7 +193,7 @@ Stores active session tokens for Google Reader API compatibility (e.g. `/account
 | Column | Type | Notes |
 |--------|------|-------|
 | auth_key | VARCHAR(512) NOT NULL PRIMARY KEY | Client session token (`<username>/<random-uuid-hex>`). |
-| user_id | BIGINT NOT NULL FK press_user(id) ON DELETE CASCADE | Authenticated user id. |
+| user_id | UUID NOT NULL FK press_user(id) ON DELETE CASCADE | Authenticated user id (`V010`). |
 | created_at | BIGINT NOT NULL | Millisecond epoch timestamp used for TTL expiration checks. |
 | action_token | VARCHAR(256) | Optional anti-CSRF / action token for POST mutations. |
 

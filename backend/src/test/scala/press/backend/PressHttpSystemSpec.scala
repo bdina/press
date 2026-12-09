@@ -28,6 +28,8 @@ import spray.json.JsObject
 import spray.json.JsString
 import spray.json.enrichString
 
+import java.util.UUID
+
 import scala.concurrent.Await
 import scala.concurrent.duration.*
 import scala.io.Source
@@ -125,8 +127,8 @@ final class PressHttpSystemSpec extends AnyFunSuite, Matchers, ScalatestRouteTes
         val subResp =
           postJsonAuth(s"$base/rest/feed/subscribe", subscribeJson, creds)
         subResp.status shouldBe StatusCodes.OK
-        val subId = strictBody(subResp).parseJson.convertTo[Long]
-        subId should be > 0L
+        val subId = strictBody(subResp).parseJson.convertTo[UUID]
+        subId.version() shouldBe 7
         getAuth(s"$base/rest/feed/get/$subId", creds).status shouldBe StatusCodes.OK
       finally (Await.result(binding.unbind(), 10.seconds): Unit)
     finally mockFeed.shutdown()

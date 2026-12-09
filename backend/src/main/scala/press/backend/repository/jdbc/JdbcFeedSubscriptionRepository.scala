@@ -4,6 +4,7 @@ import java.sql.Connection
 import java.sql.ResultSet
 import java.sql.Timestamp
 import java.time.ZoneOffset
+import java.util.UUID
 import scala.util.Using
 
 object JdbcFeedSubscriptionRepository:
@@ -14,10 +15,10 @@ object JdbcFeedSubscriptionRepository:
       |) """.stripMargin.replace('\n', ' ')
 
   final case class SubscriptionRow(
-    id: Long,
-    userId: Long,
-    feedId: Long,
-    categoryId: Option[Long],
+    id: UUID,
+    userId: UUID,
+    feedId: UUID,
+    categoryId: Option[UUID],
     title: String,
     position: Int,
     lastForceRefresh: Option[Timestamp],
@@ -29,24 +30,22 @@ object JdbcFeedSubscriptionRepository:
   )
 
   private def readSubscriptionRow(rs: ResultSet): SubscriptionRow =
-    val catRaw = rs.getLong(4)
-    val categoryId = if rs.wasNull() then None else Some(catRaw)
     SubscriptionRow(
-      id = rs.getLong(1),
-      userId = rs.getLong(2),
-      feedId = rs.getLong(3),
-      categoryId = categoryId,
+      id = ResourceId.getUuid(rs, 1),
+      userId = ResourceId.getUuid(rs, 2),
+      feedId = ResourceId.getUuid(rs, 3),
+      categoryId = ResourceId.getOptUuid(rs, 4),
       title = rs.getString(5),
       position = rs.getInt(6),
       lastForceRefresh = Option(rs.getTimestamp(7)),
       rssUrl = rs.getString(8),
       feedMessage = Option(rs.getString(9)).filter(_.nonEmpty),
       errorCount = rs.getInt(10),
-      lastRefresh = Option(rs.getTimestamp(11)).filter(_ => !rs.wasNull()),
+      lastRefresh = Option(rs.getTimestamp(11)),
       filter = Option(rs.getString(12)).filter(_.nonEmpty)
     )
 
-  def findByIdForUser(c: Connection, userId: Long, subscriptionId: Long): Option[SubscriptionRow] =
+  def findByIdForUser(c: Connection, userId: UUID, subscriptionId: UUID): Option[SubscriptionRow] =
     Using.resource(
       c.prepareStatement(
         """SELECT fs.id, fs.user_id, fs.feed_id, fs.category_id, fs.title, fs.position,
@@ -56,22 +55,22 @@ object JdbcFeedSubscriptionRepository:
           |WHERE fs.user_id = ? AND fs.id = ?""".stripMargin
       )
     ): st =>
-      st.setLong(1, userId)
-      st.setLong(2, subscriptionId)
+      ResourceId.setUuid(st, 1, userId)
+      ResourceId.setUuid(st, 2, subscriptionId)
       Using.resource(st.executeQuery()): rs =>
         if !rs.next() then None
         else Some(readSubscriptionRow(rs))
 
-  def userHasFeed(c: Connection, userId: Long, feedId: Long): Boolean =
+  def userHasFeed(c: Connection, userId: UUID, feedId: UUID): Boolean =
     Using.resource(
       c.prepareStatement("SELECT 1 FROM feed_subscription WHERE user_id = ? AND feed_id = ?")
     ): st =>
-      st.setLong(1, userId)
-      st.setLong(2, feedId)
+      ResourceId.setUuid(st, 1, userId)
+      ResourceId.setUuid(st, 2, feedId)
       Using.resource(st.executeQuery()): rs =>
         rs.next()
 
-  def nextPosition(c: Connection, userId: Long, categoryId: Option[Long]): Int =
+  def nextPosition(c: Connection, userId: UUID, categoryId: Option[UUID]): Int =
     val sql = categoryId match
       case None =>
         """SELECT COALESCE(MAX(position), -1) + 1 FROM feed_subscription
@@ -80,64 +79,61 @@ object JdbcFeedSubscriptionRepository:
         """SELECT COALESCE(MAX(position), -1) + 1 FROM feed_subscription
           |WHERE user_id = ? AND category_id = ?""".stripMargin
     Using.resource(c.prepareStatement(sql)): st =>
-      st.setLong(1, userId)
-      categoryId.foreach(st.setLong(2, _))
+      ResourceId.setUuid(st, 1, userId)
+      categoryId.foreach(ResourceId.setUuid(st, 2, _))
       Using.resource(st.executeQuery()): rs =>
         rs.next()
         rs.getInt(1)
 
   def insert(
       c: Connection,
-      userId: Long,
-      feedId: Long,
-      categoryId: Option[Long],
+      userId: UUID,
+      feedId: UUID,
+      categoryId: Option[UUID],
       title: String,
       position: Int
-  ): Long =
+  ): UUID =
+    val id = ResourceId.newId()
     Using.resource(
       c.prepareStatement(
-        """INSERT INTO feed_subscription (user_id, feed_id, category_id, title, position)
-          |VALUES (?, ?, ?, ?, ?)""".stripMargin,
-        java.sql.Statement.RETURN_GENERATED_KEYS
+        """INSERT INTO feed_subscription (id, user_id, feed_id, category_id, title, position)
+          |VALUES (?, ?, ?, ?, ?, ?)""".stripMargin
       )
     ): st =>
-      st.setLong(1, userId)
-      st.setLong(2, feedId)
-      categoryId match
-        case None => st.setNull(3, java.sql.Types.BIGINT)
-        case Some(cid) => st.setLong(3, cid)
-      st.setString(4, title)
-      st.setInt(5, position)
-      st.executeUpdate()
-      Using.resource(st.getGeneratedKeys): k =>
-        k.next()
-        k.getLong(1)
+      ResourceId.setUuid(st, 1, id)
+      ResourceId.setUuid(st, 2, userId)
+      ResourceId.setUuid(st, 3, feedId)
+      ResourceId.setOptUuid(st, 4, categoryId)
+      st.setString(5, title)
+      st.setInt(6, position)
+      val _ = st.executeUpdate()
+      id
 
-  def updateFeedId(c: Connection, userId: Long, subscriptionId: Long, newFeedId: Long): Boolean =
+  def updateFeedId(c: Connection, userId: UUID, subscriptionId: UUID, newFeedId: UUID): Boolean =
     Using.resource(
       c.prepareStatement(
         "UPDATE feed_subscription SET feed_id = ? WHERE user_id = ? AND id = ?"
       )
     ): st =>
-      st.setLong(1, newFeedId)
-      st.setLong(2, userId)
-      st.setLong(3, subscriptionId)
+      ResourceId.setUuid(st, 1, newFeedId)
+      ResourceId.setUuid(st, 2, userId)
+      ResourceId.setUuid(st, 3, subscriptionId)
       st.executeUpdate() > 0
 
-  def delete(c: Connection, userId: Long, subscriptionId: Long): Boolean =
+  def delete(c: Connection, userId: UUID, subscriptionId: UUID): Boolean =
     Using.resource(
       c.prepareStatement("DELETE FROM feed_subscription WHERE user_id = ? AND id = ?")
     ): st =>
-      st.setLong(1, userId)
-      st.setLong(2, subscriptionId)
+      ResourceId.setUuid(st, 1, userId)
+      ResourceId.setUuid(st, 2, subscriptionId)
       st.executeUpdate() > 0
 
   def updateModify(
       c: Connection,
-      userId: Long,
-      subscriptionId: Long,
+      userId: UUID,
+      subscriptionId: UUID,
       title: Option[String],
-      categoryId: Option[Option[Long]],
+      categoryId: Option[Option[UUID]],
       position: Option[Int],
       filter: Option[Option[String]]
   ): Boolean =
@@ -165,7 +161,7 @@ object JdbcFeedSubscriptionRepository:
         i += 1
       categoryId match
         case Some(Some(cid)) =>
-          st.setLong(i, cid)
+          ResourceId.setUuid(st, i, cid)
           i += 1
         case _ => ()
       position.foreach: p =>
@@ -176,12 +172,12 @@ object JdbcFeedSubscriptionRepository:
           st.setString(i, fv)
           i += 1
         case _ => ()
-      st.setLong(i, userId)
+      ResourceId.setUuid(st, i, userId)
       i += 1
-      st.setLong(i, subscriptionId)
+      ResourceId.setUuid(st, i, subscriptionId)
       st.executeUpdate() > 0
 
-  def listByUser(c: Connection, userId: Long): List[SubscriptionRow] =
+  def listByUser(c: Connection, userId: UUID): List[SubscriptionRow] =
     Using.resource(
       c.prepareStatement(
         """SELECT fs.id, fs.user_id, fs.feed_id, fs.category_id, fs.title, fs.position,
@@ -192,7 +188,7 @@ object JdbcFeedSubscriptionRepository:
           |ORDER BY fs.category_id NULLS FIRST, fs.position, fs.id""".stripMargin
       )
     ): st =>
-      st.setLong(1, userId)
+      ResourceId.setUuid(st, 1, userId)
       Using.resource(st.executeQuery()): rs =>
         val b = List.newBuilder[SubscriptionRow]
         while rs.next() do b += readSubscriptionRow(rs)
@@ -200,8 +196,8 @@ object JdbcFeedSubscriptionRepository:
 
   def hasAnyFilter(
       c: Connection,
-      userId: Long,
-      subscriptionIds: Option[List[Long]] = None
+      userId: UUID,
+      subscriptionIds: Option[List[UUID]] = None
   ): Boolean =
     subscriptionIds match
       case Some(Nil) => false
@@ -214,10 +210,10 @@ object JdbcFeedSubscriptionRepository:
               |LIMIT 1""".stripMargin
           )
         ): st =>
-          st.setLong(1, userId)
+          ResourceId.setUuid(st, 1, userId)
           var i = 2
           ids.foreach: id =>
-            st.setLong(i, id)
+            ResourceId.setUuid(st, i, id)
             i += 1
           Using.resource(st.executeQuery()): rs =>
             rs.next()
@@ -229,38 +225,38 @@ object JdbcFeedSubscriptionRepository:
               |LIMIT 1""".stripMargin
           )
         ): st =>
-          st.setLong(1, userId)
+          ResourceId.setUuid(st, 1, userId)
           Using.resource(st.executeQuery()): rs =>
             rs.next()
 
-  def listUserIdsByFeed(c: Connection, feedId: Long): List[Long] =
+  def listUserIdsByFeed(c: Connection, feedId: UUID): List[UUID] =
     Using.resource(
       c.prepareStatement("SELECT DISTINCT user_id FROM feed_subscription WHERE feed_id = ?")
     ): st =>
-      st.setLong(1, feedId)
+      ResourceId.setUuid(st, 1, feedId)
       Using.resource(st.executeQuery()): rs =>
-        val b = List.newBuilder[Long]
-        while rs.next() do b += rs.getLong(1)
+        val b = List.newBuilder[UUID]
+        while rs.next() do b += ResourceId.getUuid(rs, 1)
         b.result()
 
-  def listUserSubscriptionsByFeed(c: Connection, feedId: Long): List[(Long, Long)] =
+  def listUserSubscriptionsByFeed(c: Connection, feedId: UUID): List[(UUID, UUID)] =
     Using.resource(
       c.prepareStatement("SELECT user_id, id FROM feed_subscription WHERE feed_id = ?")
     ): st =>
-      st.setLong(1, feedId)
+      ResourceId.setUuid(st, 1, feedId)
       Using.resource(st.executeQuery()): rs =>
-        val b = List.newBuilder[(Long, Long)]
-        while rs.next() do b += (rs.getLong(1) -> rs.getLong(2))
+        val b = List.newBuilder[(UUID, UUID)]
+        while rs.next() do b += (ResourceId.getUuid(rs, 1) -> ResourceId.getUuid(rs, 2))
         b.result()
 
-  def unreadStatsBySubscription(c: Connection, userId: Long): Map[Long, (Int, Option[Long])] =
+  def unreadStatsBySubscription(c: Connection, userId: UUID): Map[UUID, (Int, Option[Long])] =
     unreadStatsBySubscriptions(c, userId, None)
 
   def unreadStatsBySubscriptions(
       c: Connection,
-      userId: Long,
-      subscriptionIds: Option[List[Long]] = None
-  ): Map[Long, (Int, Option[Long])] =
+      userId: UUID,
+      subscriptionIds: Option[List[UUID]] = None
+  ): Map[UUID, (Int, Option[Long])] =
     val distinctIds = subscriptionIds.map(_.distinct)
     if distinctIds.contains(Nil) then return Map.empty
 
@@ -268,22 +264,22 @@ object JdbcFeedSubscriptionRepository:
       case Some(ids) => s" AND fs.id IN (${List.fill(ids.size)("?").mkString(",")})"
       case None => ""
 
-    def runStatsQuery(sql: String): Map[Long, (Int, Option[Long])] =
+    def runStatsQuery(sql: String): Map[UUID, (Int, Option[Long])] =
       Using.resource(c.prepareStatement(sql)): st =>
-        st.setLong(1, userId)
+        ResourceId.setUuid(st, 1, userId)
         var i = 2
         distinctIds.foreach: ids =>
           ids.foreach: sid =>
-            st.setLong(i, sid)
+            ResourceId.setUuid(st, i, sid)
             i += 1
         Using.resource(st.executeQuery()): rs =>
-          val b = Map.newBuilder[Long, (Int, Option[Long])]
+          val b = Map.newBuilder[UUID, (Int, Option[Long])]
           while rs.next() do
             val newestTs = rs.getTimestamp(3)
             val newestMs =
               if rs.wasNull() then None
               else Some(newestTs.toInstant.toEpochMilli)
-            b += rs.getLong(1) -> (rs.getInt(2), newestMs)
+            b += ResourceId.getUuid(rs, 1) -> (rs.getInt(2), newestMs)
           b.result()
 
     val unfilteredSql =
@@ -318,7 +314,7 @@ object JdbcFeedSubscriptionRepository:
           |GROUP BY fs.id""".stripMargin
       unfiltered ++ runStatsQuery(filteredSql)
 
-  def unreadCountBySubscription(c: Connection, userId: Long): Map[Long, Int] =
+  def unreadCountBySubscription(c: Connection, userId: UUID): Map[UUID, Int] =
     unreadStatsBySubscription(c, userId).map { case (k, v) => k -> v._1 }
 
   def tsIso(ts: Timestamp): String =

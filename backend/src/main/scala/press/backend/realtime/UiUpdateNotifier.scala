@@ -9,6 +9,7 @@ import press.backend.metrics.PressMetrics
 import java.security.SecureRandom
 import java.time.Instant
 import java.util.Base64
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import scala.concurrent.ExecutionContext
@@ -23,18 +24,18 @@ final case class UiUpdateEvent(
 )
 
 object UiUpdateNotifier:
-  private final case class TokenState(userId: Long, expiresAtMs: Long)
+  private final case class TokenState(userId: UUID, expiresAtMs: Long)
 
   private val random = SecureRandom()
   private val tokenStore = ConcurrentHashMap[String, TokenState]()
-  private val subscribers = ConcurrentHashMap[Long, ConcurrentHashMap[Long, BoundedSourceQueue[UiUpdateEvent]]]()
+  private val subscribers = ConcurrentHashMap[UUID, ConcurrentHashMap[Long, BoundedSourceQueue[UiUpdateEvent]]]()
   private val subscriberIds = AtomicLong(0L)
 
   private val eventName = "ui-update"
   private val connectedEvent = UiUpdateEvent(treeChanged = false, entriesChanged = false, source = "connected", heartbeat = false)
   private val heartbeatEvent = UiUpdateEvent(treeChanged = false, entriesChanged = false, source = "heartbeat", heartbeat = true)
 
-  def publishTreeAndEntries(userId: Long, source: String): Unit =
+  def publishTreeAndEntries(userId: UUID, source: String): Unit =
     publish(
       userId,
       UiUpdateEvent(
@@ -45,7 +46,7 @@ object UiUpdateNotifier:
       )
     )
 
-  def publishTree(userId: Long, source: String): Unit =
+  def publishTree(userId: UUID, source: String): Unit =
     publish(
       userId,
       UiUpdateEvent(
@@ -56,7 +57,7 @@ object UiUpdateNotifier:
       )
     )
 
-  def publishEntries(userId: Long, source: String): Unit =
+  def publishEntries(userId: UUID, source: String): Unit =
     publish(
       userId,
       UiUpdateEvent(
@@ -68,7 +69,7 @@ object UiUpdateNotifier:
     )
 
   def issueToken(
-      userId: Long,
+      userId: UUID,
       ttlSeconds: Int = 300,
       nowMs: Long = Instant.now().toEpochMilli
   ): (String, Int) =
@@ -80,14 +81,14 @@ object UiUpdateNotifier:
     val _ = tokenStore.put(token, TokenState(userId = userId, expiresAtMs = expiresAtMs))
     (token, ttlSeconds)
 
-  def validateToken(token: String, nowMs: Long = Instant.now().toEpochMilli): Option[Long] =
+  def validateToken(token: String, nowMs: Long = Instant.now().toEpochMilli): Option[UUID] =
     cleanupExpiredTokens(nowMs)
     Option(tokenStore.get(token)).filter(_.expiresAtMs > nowMs).map(_.userId)
 
-  def revokeTokensForUser(userId: Long): Unit =
+  def revokeTokensForUser(userId: UUID): Unit =
     val _ = tokenStore.entrySet().removeIf(_.getValue.userId == userId)
 
-  def subscribe(userId: Long)(using ExecutionContext): Source[UiUpdateEvent, NotUsed] =
+  def subscribe(userId: UUID)(using ExecutionContext): Source[UiUpdateEvent, NotUsed] =
     val sid = subscriberIds.incrementAndGet()
     val queueSource =
       Source
@@ -137,7 +138,7 @@ object UiUpdateNotifier:
   private[backend] def clearTokensForTest(): Unit =
     tokenStore.clear()
 
-  private def publish(userId: Long, event: UiUpdateEvent): Unit =
+  private def publish(userId: UUID, event: UiUpdateEvent): Unit =
     Option(subscribers.get(userId)).foreach: byUser =>
       byUser.values().asScala.foreach: q =>
         val res = q.offer(event)

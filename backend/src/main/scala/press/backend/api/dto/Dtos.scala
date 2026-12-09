@@ -95,7 +95,7 @@ object Settings:
     )
 
 final case class UserModel(
-  id: Long,
+  id: String,
   name: String,
   fullName: Option[String],
   email: Option[String],
@@ -122,7 +122,7 @@ final case class ProfileSaveResponse(readerApiPassword: Option[String] = None)
 
 
 final case class AdminSaveUserRequest(
-  id: Option[Long],
+  id: Option[String],
   name: String,
   email: Option[String],
   password: Option[String],
@@ -137,7 +137,7 @@ final case class AdminMetricsSnapshot(users: Long, feeds: Long)
 final case class RegistrationRequest(name: String, password: String, email: String)
 
 final case class Subscription(
-  id: Option[Long],
+  id: Option[String],
   name: Option[String],
   feedUrl: Option[String],
   message: Option[String],
@@ -161,7 +161,7 @@ final case class Category(
   feeds: List[Subscription]
 )
 
-final case class UnreadCount(id: Long, unreadCount: Int)
+final case class UnreadCount(id: String, unreadCount: Int)
 
 final case class Entry(
   id: String,
@@ -177,7 +177,7 @@ final case class Entry(
   author: Option[String],
   feedName: Option[String],
   feedUrl: Option[String],
-  feedId: Option[Long],
+  feedId: Option[String],
   iconUrl: Option[String]
 )
 
@@ -197,13 +197,13 @@ final case class Entries(
 final case class AddCategoryRequest(name: String, parentId: Option[String])
 
 final case class CategoryModificationRequest(
-  id: Long,
+  id: String,
   name: Option[String],
   parentId: Option[String],
   position: Option[Int]
 )
 
-final case class CollapseRequest(id: Long, collapse: Boolean)
+final case class CollapseRequest(id: String, collapse: Boolean)
 
 final case class MarkRequest(
   id: String,
@@ -211,18 +211,18 @@ final case class MarkRequest(
   olderThan: Option[Long],
   insertedBefore: Option[Long],
   keywords: Option[String],
-  excludedSubscriptions: Option[List[Long]]
+  excludedSubscriptions: Option[List[String]]
 )
 
 final case class EntryMarkItem(id: String, read: Boolean)
 
 final case class MultipleMarkRequest(requests: List[EntryMarkItem])
 
-final case class StarRequest(id: String, feedId: Long, starred: Boolean)
+final case class StarRequest(id: String, feedId: String, starred: Boolean)
 
 final case class TagRequest(entryId: String, tags: List[String])
 
-final case class IdRequest(id: Long)
+final case class IdRequest(id: String)
 
 final case class FeedInfoRequest(url: String)
 
@@ -233,7 +233,7 @@ final case class UiEventsTokenResponse(token: String, expiresInSeconds: Int)
 final case class SubscribeRequest(title: String, url: String, categoryId: Option[String])
 
 final case class FeedModificationRequest(
-    id: Long,
+    id: String,
     name: Option[String],
     categoryId: Option[String],
     position: Option[Int],

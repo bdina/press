@@ -13,6 +13,7 @@ import org.apache.pekko.http.scaladsl.model.headers.HttpChallenges
 import press.backend.greader.GReaderService
 import press.backend.greader.GReaderSessionStore
 import press.backend.metrics.PressMetrics
+import java.util.UUID
 import javax.sql.DataSource
 import org.slf4j.LoggerFactory
 import scala.concurrent.ExecutionContext
@@ -51,7 +52,7 @@ object GReaderRoutes:
   private def itemIs(pairs: List[(String, String)]): List[String] =
     pairs.collect { case ("i", v) => v }
 
-  private def withGReaderUser(sessions: GReaderSessionStore, blockingEc: ExecutionContext): Directive1[(Long, String)] =
+  private def withGReaderUser(sessions: GReaderSessionStore, blockingEc: ExecutionContext): Directive1[(UUID, String)] =
     (extractRequest & optionalHeaderValueByName("Authorization")).tflatMap: (req, optHeader) =>
       optHeader match
         case None =>

@@ -2,6 +2,7 @@ package press.backend.api
 
 import org.apache.pekko.http.scaladsl.marshallers.sprayjson.SprayJsonSupport
 import press.backend.api.dto.*
+import press.backend.repository.jdbc.ResourceId
 import spray.json.DefaultJsonProtocol
 import spray.json.DeserializationException
 import spray.json.JsArray
@@ -12,6 +13,8 @@ import spray.json.JsObject
 import spray.json.JsString
 import spray.json.JsValue
 import spray.json.RootJsonFormat
+
+import java.util.UUID
 
 object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
   private def jsStr(v: Option[String]): JsValue = v.map(JsString(_)).getOrElse(JsNull)
@@ -251,7 +254,7 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
     def read(json: JsValue): UserModel =
       val o = json.asJsObject.fields
       UserModel(
-        id = requiredLongField(o, "id"),
+        id = requiredStringField(o, "id"),
         name = requiredStringField(o, "name"),
         fullName = optStrField(o, "fullName"),
         email = optStrField(o, "email"),
@@ -267,7 +270,7 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
 
     def write(u: UserModel): JsValue =
       JsObject(
-        "id" -> JsNumber(u.id),
+        "id" -> JsString(u.id),
         "name" -> JsString(u.name),
         "fullName" -> jsStr(u.fullName),
         "email" -> jsStr(u.email),
@@ -301,7 +304,7 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
     def read(json: JsValue): AdminSaveUserRequest =
       val o = json.asJsObject.fields
       AdminSaveUserRequest(
-        id = optLongField(o, "id"),
+        id = optStrField(o, "id"),
         name = requiredStringField(o, "name"),
         email = nullableClearableStrField(o, "email"),
         password = optStrField(o, "password"),
@@ -313,7 +316,7 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
 
     def write(r: AdminSaveUserRequest): JsValue =
       JsObject(
-        "id" -> jsLong(r.id),
+        "id" -> jsStr(r.id),
         "name" -> JsString(r.name),
         "email" -> jsStr(r.email),
         "password" -> jsStr(r.password),
@@ -383,7 +386,7 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
     def read(json: JsValue): Subscription =
       val o = json.asJsObject.fields
       Subscription(
-        id = optLongField(o, "id"),
+        id = optStrField(o, "id"),
         name = optStrField(o, "name"),
         feedUrl = optStrField(o, "feedUrl"),
         message = optStrField(o, "message"),
@@ -398,7 +401,7 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
 
     def write(s: Subscription): JsValue =
       JsObject(
-        "id" -> jsLong(s.id),
+        "id" -> jsStr(s.id),
         "name" -> jsStr(s.name),
         "feedUrl" -> jsStr(s.feedUrl),
         "message" -> jsStr(s.message),
@@ -449,13 +452,13 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
     def read(json: JsValue): UnreadCount =
       val o = json.asJsObject.fields
       UnreadCount(
-        id = requiredLongField(o, "id"),
+        id = requiredStringField(o, "id"),
         unreadCount = requiredIntField(o, "unreadCount")
       )
 
     def write(u: UnreadCount): JsValue =
       JsObject(
-        "id" -> JsNumber(u.id),
+        "id" -> JsString(u.id),
         "unreadCount" -> JsNumber(u.unreadCount)
       )
 
@@ -479,7 +482,7 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
         author = optStrField(o, "author"),
         feedName = optStrField(o, "feedName"),
         feedUrl = optStrField(o, "feedUrl"),
-        feedId = optLongField(o, "feedId"),
+        feedId = optStrField(o, "feedId"),
         iconUrl = optStrField(o, "iconUrl")
       )
 
@@ -498,7 +501,7 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
         "author" -> jsStr(e.author),
         "feedName" -> jsStr(e.feedName),
         "feedUrl" -> jsStr(e.feedUrl),
-        "feedId" -> jsLong(e.feedId),
+        "feedId" -> jsStr(e.feedId),
         "iconUrl" -> jsStr(e.iconUrl)
       )
 
@@ -555,7 +558,7 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
     def read(json: JsValue): CategoryModificationRequest =
       val o = json.asJsObject.fields
       CategoryModificationRequest(
-        id = requiredLongField(o, "id"),
+        id = requiredStringField(o, "id"),
         name = optStrField(o, "name"),
         parentId = optStrField(o, "parentId"),
         position = optIntField(o, "position")
@@ -563,7 +566,7 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
 
     def write(r: CategoryModificationRequest): JsValue =
       JsObject(
-        "id" -> JsNumber(r.id),
+        "id" -> JsString(r.id),
         "name" -> jsStr(r.name),
         "parentId" -> jsStr(r.parentId),
         "position" -> jsInt(r.position)
@@ -573,13 +576,13 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
     def read(json: JsValue): CollapseRequest =
       val o = json.asJsObject.fields
       CollapseRequest(
-        id = requiredLongField(o, "id"),
+        id = requiredStringField(o, "id"),
         collapse = requiredBooleanField(o, "collapse")
       )
 
     def write(r: CollapseRequest): JsValue =
       JsObject(
-        "id" -> JsNumber(r.id),
+        "id" -> JsString(r.id),
         "collapse" -> JsBoolean(r.collapse)
       )
 
@@ -618,14 +621,14 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
       val o = json.asJsObject.fields
       StarRequest(
         id = requiredStringField(o, "id"),
-        feedId = requiredLongField(o, "feedId"),
+        feedId = requiredStringField(o, "feedId"),
         starred = requiredBooleanField(o, "starred")
       )
 
     def write(r: StarRequest): JsValue =
       JsObject(
         "id" -> JsString(r.id),
-        "feedId" -> JsNumber(r.feedId),
+        "feedId" -> JsString(r.feedId),
         "starred" -> JsBoolean(r.starred)
       )
 
@@ -653,9 +656,14 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
   given RootJsonFormat[MarkRequest] with
     def read(json: JsValue): MarkRequest =
       val o = json.asJsObject.fields
-      val excl = o.get("excludedSubscriptions").collect:
-        case JsArray(elems) =>
-          elems.toList.collect { case JsNumber(n) if n.isValidLong => n.longValue }
+      val excl = o.get("excludedSubscriptions") match
+        case Some(JsArray(elems)) =>
+          Some(
+            elems.toList.map:
+              case JsString(s) => s
+              case _ => throw DeserializationException("excludedSubscriptions must contain only strings")
+          )
+        case _ => None
       MarkRequest(
         id = requiredStringField(o, "id"),
         read = optBoolField(o, "read"),
@@ -673,17 +681,17 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
         "insertedBefore" -> jsLong(m.insertedBefore),
         "keywords" -> jsStr(m.keywords),
         "excludedSubscriptions" -> m.excludedSubscriptions
-          .map(xs => JsArray(xs.map(JsNumber(_)).toVector))
+          .map(xs => JsArray(xs.map(JsString(_)).toVector))
           .getOrElse(JsNull)
       )
 
   given RootJsonFormat[IdRequest] with
     def read(json: JsValue): IdRequest =
       val o = json.asJsObject.fields
-      IdRequest(requiredLongField(o, "id"))
+      IdRequest(requiredStringField(o, "id"))
 
     def write(r: IdRequest): JsValue =
-      JsObject("id" -> JsNumber(r.id))
+      JsObject("id" -> JsString(r.id))
 
   given RootJsonFormat[FeedInfoRequest] with
     def read(json: JsValue): FeedInfoRequest =
@@ -741,7 +749,7 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
     def read(json: JsValue): FeedModificationRequest =
       val o = json.asJsObject.fields
       FeedModificationRequest(
-        id = requiredLongField(o, "id"),
+        id = requiredStringField(o, "id"),
         name = optStrField(o, "name"),
         categoryId = optStrField(o, "categoryId"),
         position = optIntField(o, "position"),
@@ -753,7 +761,7 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
 
     def write(m: FeedModificationRequest): JsValue =
       JsObject(
-        "id" -> JsNumber(m.id),
+        "id" -> JsString(m.id),
         "name" -> jsStr(m.name),
         "categoryId" -> jsStr(m.categoryId),
         "position" -> jsInt(m.position),
@@ -765,6 +773,15 @@ object JsonFormats extends SprayJsonSupport, DefaultJsonProtocol:
 
   given unreadCountsListJsonFormat: RootJsonFormat[List[UnreadCount]] =
     listFormat[UnreadCount]("array of UnreadCount expected")
+
+  given RootJsonFormat[UUID] with
+    def write(id: UUID): JsValue = JsString(id.toString)
+
+    def read(json: JsValue): UUID =
+      json match
+        case JsString(s) =>
+          ResourceId.parse(s).getOrElse(throw DeserializationException("UUID expected"))
+        case _ => throw DeserializationException("UUID expected")
 
   given RootJsonFormat[Long] with
     def write(n: Long): JsValue = JsNumber(n)

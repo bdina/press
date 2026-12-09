@@ -1,5 +1,6 @@
 package press.backend.cache
 
+import java.util.UUID
 import press.backend.api.AuthUser
 import press.backend.api.dto.Settings
 import press.backend.config.CacheConfig
@@ -31,32 +32,32 @@ final class PressCache(val config: CacheConfig, val metrics: PressMetrics = Pres
       metrics = metrics.cacheEntryContent
     )
 
-  val entryGuid: LruCache[(Long, String), Long] =
-    new LruCache[(Long, String), Long](
+  val entryGuid: LruCache[(UUID, String), Long] =
+    new LruCache[(UUID, String), Long](
       if config.enabled then config.entryGuidMax else 0,
       metrics = metrics.cacheEntryGuid
     )
 
-  val feedHttpState: LruCache[Long, FeedHttpState] =
-    new LruCache[Long, FeedHttpState](
+  val feedHttpState: LruCache[UUID, FeedHttpState] =
+    new LruCache[UUID, FeedHttpState](
       if config.enabled then 10000 else 0,
       metrics = metrics.cacheFeedHttpState
     )
 
-  val userSettings: LruCache[Long, Settings] =
-    new LruCache[Long, Settings](
+  val userSettings: LruCache[UUID, Settings] =
+    new LruCache[UUID, Settings](
       if config.enabled then config.userSettingsMax else 0,
       metrics = metrics.cacheUserSettings
     )
 
-  val categoryTree: LruCache[Long, List[CategoryRow]] =
-    new LruCache[Long, List[CategoryRow]](
+  val categoryTree: LruCache[UUID, List[CategoryRow]] =
+    new LruCache[UUID, List[CategoryRow]](
       if config.enabled then config.categoryTreeMax else 0,
       metrics = metrics.cacheCategoryTree
     )
 
-  val unreadStats: LruCache[(Long, Long), (Int, Option[Long])] =
-    new LruCache[(Long, Long), (Int, Option[Long])](
+  val unreadStats: LruCache[(UUID, UUID), (Int, Option[Long])] =
+    new LruCache[(UUID, UUID), (Int, Option[Long])](
       if config.enabled then config.unreadStatsMax else 0,
       ttl = Option.when(config.unreadStatsTtl.toMillis > 0L)(config.unreadStatsTtl),
       metrics = metrics.cacheUnreadStats
@@ -64,9 +65,9 @@ final class PressCache(val config: CacheConfig, val metrics: PressMetrics = Pres
 
   private val unreadStatsLock = new Object
   private var unreadStatsGlobalVersion: Long = 0L
-  private val unreadStatsUserVersions = new java.util.HashMap[Long, Long]()
-  private val unreadStatsSubVersions = new java.util.HashMap[(Long, Long), Long]()
-  private val feedRefreshTimestamps = new java.util.concurrent.ConcurrentHashMap[Long, FeedRefreshTimestamp]()
+  private val unreadStatsUserVersions = new java.util.HashMap[UUID, Long]()
+  private val unreadStatsSubVersions = new java.util.HashMap[(UUID, UUID), Long]()
+  private val feedRefreshTimestamps = new java.util.concurrent.ConcurrentHashMap[UUID, FeedRefreshTimestamp]()
 
   val userAuthBasic: LruCache[(String, String), AuthUser] =
     new LruCache[(String, String), AuthUser](
@@ -81,20 +82,20 @@ final class PressCache(val config: CacheConfig, val metrics: PressMetrics = Pres
       metrics = metrics.cacheAuthApiKey
     )
 
-  def categoriesForUser(userId: Long)(compute: => List[CategoryRow]): List[CategoryRow] =
+  def categoriesForUser(userId: UUID)(compute: => List[CategoryRow]): List[CategoryRow] =
     categoryTree.getOrElseUpdate(userId)(compute)
 
   def unreadStatsForSubscriptions(
-    userId: Long,
-    subscriptionIds: Seq[Long]
+    userId: UUID,
+    subscriptionIds: Seq[UUID]
   )(
-    computeMissing: List[Long] => Map[Long, (Int, Option[Long])]
-  ): Map[Long, (Int, Option[Long])] =
+    computeMissing: List[UUID] => Map[UUID, (Int, Option[Long])]
+  ): Map[UUID, (Int, Option[Long])] =
     val uniqueIds = subscriptionIds.distinct.toList
     if uniqueIds.isEmpty then Map.empty
     else
-      val hits = Map.newBuilder[Long, (Int, Option[Long])]
-      val missing = List.newBuilder[Long]
+      val hits = Map.newBuilder[UUID, (Int, Option[Long])]
+      val missing = List.newBuilder[UUID]
       uniqueIds.foreach: sid =>
         unreadStats.get((userId, sid)) match
           case Some(v) => hits += (sid -> v)
@@ -117,63 +118,63 @@ final class PressCache(val config: CacheConfig, val metrics: PressMetrics = Pres
           hits += (sid -> computed.getOrElse(sid, (0, None)))
         hits.result()
 
-  def invalidateUnreadStats(userId: Long): Unit =
+  def invalidateUnreadStats(userId: UUID): Unit =
     unreadStatsLock.synchronized:
       val next = unreadStatsUserVersions.getOrDefault(userId, 0L) + 1L
       val _ = unreadStatsUserVersions.put(userId, next)
       unreadStats.invalidateIf((k, _) => k._1 == userId)
 
-  def invalidateUnreadStatsForSubscription(userId: Long, subscriptionId: Long): Unit =
+  def invalidateUnreadStatsForSubscription(userId: UUID, subscriptionId: UUID): Unit =
     unreadStatsLock.synchronized:
       val key = (userId, subscriptionId)
       val next = unreadStatsSubVersions.getOrDefault(key, 0L) + 1L
       val _ = unreadStatsSubVersions.put(key, next)
       unreadStats.invalidate(key)
 
-  def invalidateUnreadStatsForSubscriptions(pairs: Iterable[(Long, Long)]): Unit =
+  def invalidateUnreadStatsForSubscriptions(pairs: Iterable[(UUID, UUID)]): Unit =
     unreadStatsLock.synchronized:
       pairs.foreach: key =>
         val next = unreadStatsSubVersions.getOrDefault(key, 0L) + 1L
         val _ = unreadStatsSubVersions.put(key, next)
         unreadStats.invalidate(key)
 
-  def invalidateUnreadStatsForUsers(userIds: Iterable[Long]): Unit =
+  def invalidateUnreadStatsForUsers(userIds: Iterable[UUID]): Unit =
     unreadStatsLock.synchronized:
       userIds.foreach: uid =>
         val next = unreadStatsUserVersions.getOrDefault(uid, 0L) + 1L
         val _ = unreadStatsUserVersions.put(uid, next)
         unreadStats.invalidateIf((k, _) => k._1 == uid)
 
-  def invalidateUser(userId: Long): Unit =
+  def invalidateUser(userId: UUID): Unit =
     userSettings.invalidate(userId)
     categoryTree.invalidate(userId)
     invalidateUnreadStats(userId)
     invalidateUserAuth(userId)
 
-  def invalidateUserAuth(userId: Long): Unit =
+  def invalidateUserAuth(userId: UUID): Unit =
     userAuthBasic.invalidateIf((_, u) => u.userId == userId)
     userAuthApiKey.invalidateIf((_, u) => u.userId == userId)
 
-  def invalidateUserSettings(userId: Long): Unit =
+  def invalidateUserSettings(userId: UUID): Unit =
     userSettings.invalidate(userId)
 
-  def invalidateCategoryTree(userId: Long): Unit =
+  def invalidateCategoryTree(userId: UUID): Unit =
     categoryTree.invalidate(userId)
 
-  def effectiveLastRefresh(feedId: Long, dbLastRefresh: Option[java.time.Instant]): Option[java.time.Instant] =
+  def effectiveLastRefresh(feedId: UUID, dbLastRefresh: Option[java.time.Instant]): Option[java.time.Instant] =
     val mem = Option(feedRefreshTimestamps.get(feedId)).map(_.lastRefresh)
     (dbLastRefresh, mem) match
       case (Some(a), Some(b)) => Some(if b.isAfter(a) then b else a)
       case (a, b) => a.orElse(b)
 
-  def lastPersistedRefresh(feedId: Long, dbLastRefresh: Option[java.time.Instant]): Option[java.time.Instant] =
+  def lastPersistedRefresh(feedId: UUID, dbLastRefresh: Option[java.time.Instant]): Option[java.time.Instant] =
     val mem = Option(feedRefreshTimestamps.get(feedId)).flatMap(_.lastPersistedAt)
     (dbLastRefresh, mem) match
       case (Some(a), Some(b)) => Some(if b.isAfter(a) then b else a)
       case (a, b) => a.orElse(b)
 
   def recordFeedRefreshInMemory(
-    feedId: Long,
+    feedId: UUID,
     fetchedAt: java.time.Instant,
     persistedToDb: Boolean,
     dbLastRefresh: Option[java.time.Instant]
@@ -186,8 +187,8 @@ final class PressCache(val config: CacheConfig, val metrics: PressMetrics = Pres
         else FeedRefreshTimestamp(fetchedAt, priorPersisted, dirty = true)
     )
 
-  def drainDirtyRefreshTimestamps(): List[(Long, java.time.Instant)] =
-    val out = List.newBuilder[(Long, java.time.Instant)]
+  def drainDirtyRefreshTimestamps(): List[(UUID, java.time.Instant)] =
+    val out = List.newBuilder[(UUID, java.time.Instant)]
     val it = feedRefreshTimestamps.entrySet().iterator()
     while it.hasNext do
       val entry = it.next()

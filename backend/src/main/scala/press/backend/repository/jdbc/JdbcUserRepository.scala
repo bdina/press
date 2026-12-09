@@ -1,16 +1,16 @@
 package press.backend.repository.jdbc
 
 import java.sql.Connection
-import java.sql.Statement
 import java.sql.Timestamp
 import java.sql.Types
 import java.time.ZoneOffset
+import java.util.UUID
 import press.backend.api.dto.UserModel
 import scala.util.Using
 
 object JdbcUserRepository:
   final case class GReaderStoredCredentials(
-    id: Long,
+    id: UUID,
     name: String,
     readerPasswordHash: Array[Byte],
     readerSalt: Array[Byte],
@@ -18,7 +18,7 @@ object JdbcUserRepository:
   )
 
   final case class StoredUserAuth(
-    id: Long,
+    id: UUID,
     name: String,
     email: Option[String],
     passwordHash: Array[Byte],
@@ -41,42 +41,41 @@ object JdbcUserRepository:
       hash: Array[Byte],
       salt: Array[Byte],
       fullName: Option[String] = None
-  ): Long =
+  ): UUID =
+    val id = ResourceId.newId()
     Using.resource(
       c.prepareStatement(
-        """INSERT INTO press_user (name, email, password_hash, salt, full_name)
-          |VALUES (?, ?, ?, ?, ?)""".stripMargin,
-        Statement.RETURN_GENERATED_KEYS
+        """INSERT INTO press_user (id, name, email, password_hash, salt, full_name)
+          |VALUES (?, ?, ?, ?, ?, ?)""".stripMargin
       )
     ): st =>
-      st.setString(1, name)
+      ResourceId.setUuid(st, 1, id)
+      st.setString(2, name)
       email match
-        case Some(e) => st.setString(2, e)
-        case None => st.setNull(2, Types.VARCHAR)
-      st.setBytes(3, hash)
-      st.setBytes(4, salt)
+        case Some(e) => st.setString(3, e)
+        case None => st.setNull(3, Types.VARCHAR)
+      st.setBytes(4, hash)
+      st.setBytes(5, salt)
       fullName match
-        case Some(fn) if fn.trim.nonEmpty => st.setString(5, fn.trim)
-        case _ => st.setNull(5, Types.VARCHAR)
-      st.executeUpdate()
-      Using.resource(st.getGeneratedKeys): keys =>
-        keys.next()
-        keys.getLong(1)
+        case Some(fn) if fn.trim.nonEmpty => st.setString(6, fn.trim)
+        case _ => st.setNull(6, Types.VARCHAR)
+      val _ = st.executeUpdate()
+      id
 
-  def insertRole(c: Connection, userId: Long, role: String): Unit =
+  def insertRole(c: Connection, userId: UUID, role: String): Unit =
     Using.resource(c.prepareStatement("INSERT INTO user_role (user_id, role) VALUES (?, ?)")): st =>
-      st.setLong(1, userId)
+      ResourceId.setUuid(st, 1, userId)
       st.setString(2, role)
       (st.executeUpdate(): Unit)
 
-  def findById(c: Connection, userId: Long): Option[StoredUserAuth] =
+  def findById(c: Connection, userId: UUID): Option[StoredUserAuth] =
     Using.resource(
       c.prepareStatement(
         """SELECT id, name, email, password_hash, salt, api_key, disabled, password_change_required
           |FROM press_user WHERE id = ?""".stripMargin
       )
     ): st =>
-      st.setLong(1, userId)
+      ResourceId.setUuid(st, 1, userId)
       Using.resource(st.executeQuery()): rs =>
         Option.when(rs.next())(readAuthRow(rs))
 
@@ -108,7 +107,7 @@ object JdbcUserRepository:
           else
             Some(
               GReaderStoredCredentials(
-                id = rs.getLong(1),
+                id = ResourceId.getUuid(rs, 1),
                 name = rs.getString(2),
                 readerPasswordHash = rh,
                 readerSalt = rsalt,
@@ -116,7 +115,7 @@ object JdbcUserRepository:
               )
             )
 
-  def setReaderApiPassword(c: Connection, userId: Long, hash: Array[Byte], salt: Array[Byte]): Unit =
+  def setReaderApiPassword(c: Connection, userId: UUID, hash: Array[Byte], salt: Array[Byte]): Unit =
     Using.resource(
       c.prepareStatement(
         """UPDATE press_user SET reader_api_password_hash = ?, reader_api_salt = ? WHERE id = ?"""
@@ -124,16 +123,16 @@ object JdbcUserRepository:
     ): st =>
       st.setBytes(1, hash)
       st.setBytes(2, salt)
-      st.setLong(3, userId)
+      ResourceId.setUuid(st, 3, userId)
       (st.executeUpdate(): Unit)
 
-  def clearReaderApiPassword(c: Connection, userId: Long): Unit =
+  def clearReaderApiPassword(c: Connection, userId: UUID): Unit =
     Using.resource(
       c.prepareStatement(
         """UPDATE press_user SET reader_api_password_hash = NULL, reader_api_salt = NULL WHERE id = ?"""
       )
     ): st =>
-      st.setLong(1, userId)
+      ResourceId.setUuid(st, 1, userId)
       (st.executeUpdate(): Unit)
 
   def findByApiKey(c: Connection, apiKey: String): Option[StoredUserAuth] =
@@ -147,15 +146,15 @@ object JdbcUserRepository:
       Using.resource(st.executeQuery()): rs =>
         Option.when(rs.next())(readAuthRow(rs))
 
-  def isAdmin(c: Connection, userId: Long): Boolean =
+  def isAdmin(c: Connection, userId: UUID): Boolean =
     Using.resource(
       c.prepareStatement("SELECT 1 FROM user_role WHERE user_id = ? AND role = 'ADMIN'")
     ): st =>
-      st.setLong(1, userId)
+      ResourceId.setUuid(st, 1, userId)
       Using.resource(st.executeQuery()): rs =>
         rs.next()
 
-  def loadUserModel(c: Connection, userId: Long): Option[UserModel] =
+  def loadUserModel(c: Connection, userId: UUID): Option[UserModel] =
     Using.resource(
       c.prepareStatement(
         """SELECT id, name, full_name, email, disabled, api_key, last_force_refresh, created, last_login,
@@ -165,13 +164,13 @@ object JdbcUserRepository:
           |FROM press_user WHERE id = ?""".stripMargin
       )
     ): st =>
-      st.setLong(1, userId)
+      ResourceId.setUuid(st, 1, userId)
       Using.resource(st.executeQuery()): rs =>
         if !rs.next() then None
         else
           Some(
             UserModel(
-              id = rs.getLong(1),
+              id = ResourceId.getUuid(rs, 1).toString,
               name = rs.getString(2),
               fullName = Option(rs.getString(3)).filter(_.nonEmpty),
               email = Option(rs.getString(4)).filter(_.nonEmpty),
@@ -186,15 +185,15 @@ object JdbcUserRepository:
             )
           )
 
-  def updateEmail(c: Connection, userId: Long, email: Option[String]): Unit =
+  def updateEmail(c: Connection, userId: UUID, email: Option[String]): Unit =
     Using.resource(c.prepareStatement("UPDATE press_user SET email = ? WHERE id = ?")): st =>
       email match
         case Some(e) => st.setString(1, e)
         case None => st.setNull(1, Types.VARCHAR)
-      st.setLong(2, userId)
+      ResourceId.setUuid(st, 2, userId)
       (st.executeUpdate(): Unit)
 
-  def updatePassword(c: Connection, userId: Long, hash: Array[Byte], salt: Array[Byte]): Unit =
+  def updatePassword(c: Connection, userId: UUID, hash: Array[Byte], salt: Array[Byte]): Unit =
     Using.resource(
       c.prepareStatement(
         """UPDATE press_user SET password_hash = ?, salt = ?, password_change_required = FALSE WHERE id = ?"""
@@ -202,46 +201,45 @@ object JdbcUserRepository:
     ): st =>
       st.setBytes(1, hash)
       st.setBytes(2, salt)
-      st.setLong(3, userId)
+      ResourceId.setUuid(st, 3, userId)
       (st.executeUpdate(): Unit)
 
-  def updateFullName(c: Connection, userId: Long, fullName: Option[String]): Unit =
+  def updateFullName(c: Connection, userId: UUID, fullName: Option[String]): Unit =
     Using.resource(c.prepareStatement("UPDATE press_user SET full_name = ? WHERE id = ?")): st =>
       fullName match
         case Some(s) if s.nonEmpty => st.setString(1, s)
         case _ => st.setNull(1, Types.VARCHAR)
-      st.setLong(2, userId)
+      ResourceId.setUuid(st, 2, userId)
       (st.executeUpdate(): Unit)
 
-  def setPasswordChangeRequired(c: Connection, userId: Long, required: Boolean): Unit =
+  def setPasswordChangeRequired(c: Connection, userId: UUID, required: Boolean): Unit =
     Using.resource(
       c.prepareStatement("UPDATE press_user SET password_change_required = ? WHERE id = ?")
     ): st =>
       st.setBoolean(1, required)
-      st.setLong(2, userId)
+      ResourceId.setUuid(st, 2, userId)
       (st.executeUpdate(): Unit)
 
-  def setApiKey(c: Connection, userId: Long, apiKey: Option[String]): Unit =
+  def setApiKey(c: Connection, userId: UUID, apiKey: Option[String]): Unit =
     Using.resource(c.prepareStatement("UPDATE press_user SET api_key = ? WHERE id = ?")): st =>
       apiKey match
         case Some(k) => st.setString(1, k)
         case None => st.setNull(1, Types.VARCHAR)
-      st.setLong(2, userId)
+      ResourceId.setUuid(st, 2, userId)
       (st.executeUpdate(): Unit)
 
-  def emailTakenByOther(c: Connection, email: String, exceptUserId: Long): Boolean =
-    Using.resource(
-      c.prepareStatement(
-        "SELECT 1 FROM press_user WHERE email IS NOT NULL AND LOWER(email) = LOWER(?) AND id <> ?"
-      )
-    ): st =>
+  def emailTakenByOther(c: Connection, email: String, exceptUserId: Option[UUID]): Boolean =
+    val sql = exceptUserId match
+      case Some(_) => "SELECT 1 FROM press_user WHERE email IS NOT NULL AND LOWER(email) = LOWER(?) AND id <> ?"
+      case None => "SELECT 1 FROM press_user WHERE email IS NOT NULL AND LOWER(email) = LOWER(?)"
+    Using.resource(c.prepareStatement(sql)): st =>
       st.setString(1, email)
-      st.setLong(2, exceptUserId)
+      exceptUserId.foreach(ResourceId.setUuid(st, 2, _))
       Using.resource(st.executeQuery()): rs =>
         rs.next()
 
-  def nameTakenByOther(c: Connection, name: String, exceptUserId: Long): Boolean =
-    findByName(c, name.trim).exists(_.id != exceptUserId)
+  def nameTakenByOther(c: Connection, name: String, exceptUserId: Option[UUID]): Boolean =
+    findByName(c, name.trim).exists(u => !exceptUserId.contains(u.id))
 
   def countAdminUsers(c: Connection): Long =
     Using.resource(c.createStatement()): st =>
@@ -263,7 +261,7 @@ object JdbcUserRepository:
         val b = List.newBuilder[UserModel]
         while rs.next() do
           b += UserModel(
-            id = rs.getLong(1),
+            id = ResourceId.getUuid(rs, 1).toString,
             name = rs.getString(2),
             fullName = Option(rs.getString(3)).filter(_.nonEmpty),
             email = Option(rs.getString(4)).filter(_.nonEmpty),
@@ -280,7 +278,7 @@ object JdbcUserRepository:
 
   def updateUserIdentity(
     c: Connection,
-    userId: Long,
+    userId: UUID,
     name: String,
     email: Option[String],
     disabled: Boolean
@@ -293,22 +291,22 @@ object JdbcUserRepository:
         case Some(e) => st.setString(2, e)
         case None => st.setNull(2, Types.VARCHAR)
       st.setBoolean(3, disabled)
-      st.setLong(4, userId)
+      ResourceId.setUuid(st, 4, userId)
       (st.executeUpdate(): Unit)
 
-  def setUserAdmin(c: Connection, userId: Long, admin: Boolean): Unit =
+  def setUserAdmin(c: Connection, userId: UUID, admin: Boolean): Unit =
     if admin then
       if !isAdmin(c, userId) then insertRole(c, userId, "ADMIN")
     else
       Using.resource(
         c.prepareStatement("DELETE FROM user_role WHERE user_id = ? AND role = 'ADMIN'")
       ): st =>
-        st.setLong(1, userId)
+        ResourceId.setUuid(st, 1, userId)
         (st.executeUpdate(): Unit)
 
-  def deletePressUser(c: Connection, userId: Long): Boolean =
+  def deletePressUser(c: Connection, userId: UUID): Boolean =
     Using.resource(c.prepareStatement("DELETE FROM press_user WHERE id = ?")): st =>
-      st.setLong(1, userId)
+      ResourceId.setUuid(st, 1, userId)
       st.executeUpdate() > 0
 
   def adminMetricCounts(c: Connection): (Long, Long) =
@@ -326,7 +324,7 @@ object JdbcUserRepository:
 
   private def readAuthRow(rs: java.sql.ResultSet): StoredUserAuth =
     StoredUserAuth(
-      id = rs.getLong(1),
+      id = ResourceId.getUuid(rs, 1),
       name = rs.getString(2),
       email = Option(rs.getString(3)).filter(_.nonEmpty),
       passwordHash = rs.getBytes(4),

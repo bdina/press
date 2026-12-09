@@ -30,7 +30,7 @@ object SubscriptionsPage:
       .useState(List.empty[FeedRow])
       .useState(List.empty[(String, String)])
       .useState(false)
-      .useState(Option.empty[Long])
+      .useState(Option.empty[String])
       .useState("")
       .useState("")
       .useState(Option.empty[String])
@@ -154,7 +154,7 @@ object SubscriptionsPage:
           }
         def saveFolder: Callback =
           setErr(None) >> Callback {
-            val idOpt = folderSelId.flatMap(_.trim.toLongOption)
+            val idOpt = folderSelId.map(_.trim).filter(_.nonEmpty)
             val nameTrim = folderName.trim
             if idOpt.isEmpty then
               ctx.hook7.setState.value(Some("Select a folder to edit.")).runNow()
@@ -162,7 +162,7 @@ object SubscriptionsPage:
               ctx.hook7.setState.value(Some("Folder name is required.")).runNow()
             else
               val body = Obj(
-                "id" -> Num(idOpt.get.toDouble),
+                "id" -> Str(idOpt.get),
                 "name" -> Str(nameTrim),
                 "parentId" -> Str(folderParent.trim)
               )
@@ -180,16 +180,15 @@ object SubscriptionsPage:
           }
         def deleteFolder: Callback =
           setErr(None) >> Callback {
-            folderSelId.flatMap(_.trim.toLongOption) match
+            folderSelId.map(_.trim).filter(_.nonEmpty) match
               case None => ctx.hook7.setState.value(Some("Select a folder to delete.")).runNow()
               case Some(fid) =>
-                val fidStr = fid.toString
-                val label = folderOptsOnly.find(_._1 == fidStr).map(_._2).getOrElse("this folder")
+                val label = folderOptsOnly.find(_._1 == fid).map(_._2).getOrElse("this folder")
                 val msg =
                   s"""Delete "$label"? Subscriptions in this folder become uncategorized; subfolders move to the top level."""
                 if !dom.window.confirm(msg) then ()
                 else
-                  val body = Obj("id" -> Num(fid.toDouble))
+                  val body = Obj("id" -> Str(fid))
                   creds match
                     case None => ()
                     case Some(c) =>
@@ -233,7 +232,7 @@ object SubscriptionsPage:
                   val filtField: Value =
                     if editFilter.trim.isEmpty then Null else Str(editFilter.trim)
                   val body = Obj(
-                    "id" -> Num(fid.toDouble),
+                    "id" -> Str(fid),
                     "name" -> Str(nameTrim),
                     "categoryId" -> Str(editCat.trim),
                     "filter" -> filtField,
@@ -256,10 +255,10 @@ object SubscriptionsPage:
             selId match
               case None => ctx.hook7.setState.value(Some("Select a subscription to remove.")).runNow()
               case Some(fid) =>
-                val title = feeds.find(_.id == fid).map(_.title).getOrElse(s"feed $fid")
+                val title = feeds.find(_.id == fid).map(_.title).getOrElse("this subscription")
                 if !dom.window.confirm(s"Unsubscribe from $title?") then ()
                 else
-                  val body = Obj("id" -> Num(fid.toDouble))
+                  val body = Obj("id" -> Str(fid))
                   creds match
                     case None => ()
                     case Some(c) =>
@@ -351,7 +350,6 @@ object SubscriptionsPage:
                     ^.className := "press-table",
                     <.thead(
                       <.tr(
-                        <.th("Id"),
                         <.th("Folder")
                       )
                     ),
@@ -362,7 +360,6 @@ object SubscriptionsPage:
                           ^.key := s"fld-$fid",
                           ^.className := (if selected then "is-selected" else ""),
                           ^.onClick --> selectFolderRow(fid, lab),
-                          <.td(fid),
                           <.td(lab)
                         )
                       .toIndexedSeq*
@@ -423,7 +420,7 @@ object SubscriptionsPage:
                           folderSelId match
                             case Some(id) =>
                               val t = folderOptsOnly.find(_._1 == id).map(_._2).getOrElse("folder")
-                              s"Edit folder ($id): $t"
+                              s"Edit folder: $t"
                             case None => "Edit folder"
                         ),
                         <.div(
@@ -501,7 +498,6 @@ object SubscriptionsPage:
                     ^.className := "press-table",
                     <.thead(
                       <.tr(
-                        <.th("Id"),
                         <.th("Feed"),
                         <.th("URL"),
                         <.th(^.className := "press-table-num", "Unread")
@@ -511,10 +507,9 @@ object SubscriptionsPage:
                       feeds.map: r =>
                         val selected = selId.contains(r.id)
                         <.tr(
-                          ^.key := r.id.toString,
+                          ^.key := r.id,
                           ^.className := (if selected then "is-selected" else ""),
                           ^.onClick --> selectFeed(r),
-                          <.td(r.id.toString),
                           <.td(r.title),
                           <.td(^.className := "press-table-url", r.feedUrl),
                           <.td(^.className := "press-table-num", r.unread.toString)
@@ -545,7 +540,7 @@ object SubscriptionsPage:
                           selId match
                             case Some(id) =>
                               val t = feeds.find(_.id == id).map(_.title).getOrElse("subscription")
-                              s"Edit subscription ($id): $t"
+                              s"Edit subscription: $t"
                             case None => "Edit subscription"
                         ),
                         <.div(

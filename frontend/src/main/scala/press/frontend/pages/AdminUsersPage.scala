@@ -8,13 +8,14 @@ import org.scalajs.dom
 import press.frontend.ApiClient
 import press.frontend.Session
 import scala.scalajs.concurrent.JSExecutionContext.Implicits.queue
+import scala.scalajs.js.URIUtils
 import scala.util.Failure
 import scala.util.Success
 import ujson.*
 
 final case class AdminUsersProps(onUnauthorized: Callback)
 
-private final case class AdminListRow(id: Long, fullName: Option[String], name: String, email: Option[String])
+private final case class AdminListRow(id: String, fullName: Option[String], name: String, email: Option[String])
 
 object AdminUsersPage:
   given Reusability[AdminUsersProps] = Reusability.always
@@ -34,7 +35,7 @@ object AdminUsersPage:
       case a: Arr =>
         a.value.toList.flatMap: e =>
           val o = e.obj
-          o.obj.get("id").collect { case n: Num if n.num == n.num.toLong => n.num.toLong }.map: id =>
+          o.obj.get("id").collect { case Str(s) if s.nonEmpty => s }.map: id =>
             val nm = o.obj.get("name").collect { case Str(s) => s }.getOrElse("?")
             val fn = o.obj.get("fullName").collect { case Str(s) if s.nonEmpty => s }
             val em = o.obj.get("email").collect { case Str(s) if s.nonEmpty => s }
@@ -45,7 +46,7 @@ object AdminUsersPage:
     ScalaFn
       .withHooks[AdminUsersProps]
       .useState(List.empty[AdminListRow])
-      .useState(Option.empty[Long])
+      .useState(Option.empty[String])
       .useState(false)
       .useState("")
       .useState("")
@@ -115,12 +116,12 @@ object AdminUsersPage:
             ctx.hook9.setState.value(false) >>
             ctx.hook10.setState.value(false) >>
             setErr(None)
-        def selectUser(id: Long): Callback =
+        def selectUser(id: String): Callback =
           ctx.hook3.setState.value(true) >> ctx.hook2.setState.value(Some(id)) >> setErr(None) >> Callback {
             creds match
               case None => ()
               case Some(c) =>
-                ApiClient.getJson(s"/rest/admin/user/get/$id", Some(c)).onComplete:
+                ApiClient.getJson(s"/rest/admin/user/get/${URIUtils.encodeURIComponent(id)}", Some(c)).onComplete:
                   case Success(Right(o: Obj)) =>
                     ctx.hook4.setState.value(
                       o.obj.get("fullName").collect { case Str(s) => s }.getOrElse("")
@@ -150,7 +151,7 @@ object AdminUsersPage:
               parts += "email" -> (if emailV.trim.nonEmpty then Str(emailV.trim) else Null)
               parts += "enabled" -> Bool(enabledV)
               parts += "admin" -> Bool(roleAdminV)
-              selId.foreach(id => parts += "id" -> Num(id.toDouble))
+              selId.foreach(id => parts += "id" -> Str(id))
               if passwordV.trim.nonEmpty then parts += "password" -> Str(passwordV.trim)
               selId.foreach(_ => if expirePwdV then parts += "expirePassword" -> Bool(true))
               val body = Obj.from(parts.toSeq)
@@ -172,9 +173,16 @@ object AdminUsersPage:
             selId match
               case None => ctx.hook11.setState.value(Some("Select a user to delete.")).runNow()
               case Some(uid) =>
-                if !dom.window.confirm(s"Delete user $uid?") then ()
+                val label =
+                  rows
+                    .find(_.id == uid)
+                    .map(_.name)
+                    .filter(_.nonEmpty)
+                    .orElse(Option(nameV.trim).filter(_.nonEmpty))
+                val prompt = label.map(n => s"""Delete user "$n"?""").getOrElse("Delete this user?")
+                if !dom.window.confirm(prompt) then ()
                 else
-                  val body = Obj("id" -> Num(uid.toDouble))
+                  val body = Obj("id" -> Str(uid))
                   creds match
                     case None => ()
                     case Some(c) =>
@@ -220,7 +228,6 @@ object AdminUsersPage:
                     ^.className := "press-table",
                     <.thead(
                       <.tr(
-                        <.th("Id"),
                         <.th("Full name"),
                         <.th("Username"),
                         <.th("Email")
@@ -230,10 +237,9 @@ object AdminUsersPage:
                       rows.map: r =>
                         val selected = selId.contains(r.id)
                         <.tr(
-                          ^.key := r.id.toString,
+                          ^.key := r.id,
                           ^.className := (if selected then "is-selected" else ""),
                           ^.onClick --> selectUser(r.id),
-                          <.td(r.id.toString),
                           <.td(r.fullName.getOrElse("")),
                           <.td(r.name),
                           <.td(r.email.getOrElse(""))
@@ -247,7 +253,15 @@ object AdminUsersPage:
                     ^.marginTop := "1rem",
                     <.h3(
                       ^.className := "press-card-title",
-                      if selId.isEmpty then "New user" else s"Edit user ${selId.get}"
+                      selId match
+                        case None => "New user"
+                        case Some(id) =>
+                          rows
+                            .find(_.id == id)
+                            .map(_.name)
+                            .filter(_.nonEmpty)
+                            .map(n => s"Edit user: $n")
+                            .getOrElse("Edit user")
                     ),
                     <.div(
                       ^.className := "press-field",

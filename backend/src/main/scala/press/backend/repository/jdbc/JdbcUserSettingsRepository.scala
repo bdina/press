@@ -2,21 +2,22 @@ package press.backend.repository.jdbc
 
 import java.sql.Connection
 import java.sql.Types
+import java.util.UUID
 import press.backend.api.dto.Settings
 import scala.util.Using
 
 object JdbcUserSettingsRepository:
-  def insertDefaults(c: Connection, userId: Long): Unit =
+  def insertDefaults(c: Connection, userId: UUID): Unit =
     Using.resource(
       c.prepareStatement(
         """INSERT INTO user_settings (user_id, reading_mode, reading_order, show_read, scroll_marks)
           |VALUES (?, 'UNREAD', 'DESC', TRUE, TRUE)""".stripMargin
       )
     ): st =>
-      st.setLong(1, userId)
+      ResourceId.setUuid(st, 1, userId)
       (st.executeUpdate(): Unit)
 
-  def load(c: Connection, userId: Long): Option[Settings] =
+  def load(c: Connection, userId: UUID): Option[Settings] =
     Using.resource(
       c.prepareStatement(
         """SELECT reading_mode, reading_order, show_read, preview_auto_read_delay_seconds,
@@ -24,7 +25,7 @@ object JdbcUserSettingsRepository:
           |custom_css, custom_js, primary_color, tree_root_label FROM user_settings""".stripMargin + " WHERE user_id = ?"
       )
     ): st =>
-      st.setLong(1, userId)
+      ResourceId.setUuid(st, 1, userId)
       Using.resource(st.executeQuery()): rs =>
         Option.when(rs.next()):
           val scrollSpeed =
@@ -59,7 +60,7 @@ object JdbcUserSettingsRepository:
             treeRootLabel = Option(rs.getString(14)).filter(s => s != null && s.nonEmpty)
           )
 
-  def save(c: Connection, s: Settings, userId: Long): Unit =
+  def save(c: Connection, s: Settings, userId: UUID): Unit =
     Using.resource(
       c.prepareStatement(
         """UPDATE user_settings SET reading_mode = ?, reading_order = ?, show_read = ?,
@@ -97,5 +98,5 @@ object JdbcUserSettingsRepository:
       s.treeRootLabel match
         case Some(v) if v.trim.nonEmpty => st.setString(14, v.trim)
         case _ => st.setNull(14, Types.VARCHAR)
-      st.setLong(15, userId)
+      ResourceId.setUuid(st, 15, userId)
       (st.executeUpdate(): Unit)

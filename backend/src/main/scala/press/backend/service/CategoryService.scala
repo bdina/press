@@ -9,15 +9,19 @@ import press.backend.repository.jdbc.JdbcFeedEntryRepository.EntryScope
 import press.backend.feed.RssXmlBuilder
 import press.backend.repository.jdbc.JdbcFeedSubscriptionRepository
 import press.backend.repository.jdbc.JdbcUserSettingsRepository
+import press.backend.repository.jdbc.ResourceId
 import press.backend.realtime.UiUpdateNotifier
 import java.sql.Connection
+import java.util.UUID
 import javax.sql.DataSource
+import org.slf4j.LoggerFactory
 import scala.util.Using
 
 object CategoryService:
+  private val log = LoggerFactory.getLogger(getClass.getName.stripSuffix("$"))
   private val MaxLimit = 1000
 
-  private def resolvedTreeRootLabel(c: Connection, userId: Long): String =
+  private def resolvedTreeRootLabel(c: Connection, userId: UUID): String =
     press.backend.cache.PressCache.current.userSettings.get(userId) match
       case Some(s) =>
         s.treeRootLabel.map(_.trim).filter(_.nonEmpty).getOrElse("Press")
@@ -30,7 +34,7 @@ object CategoryService:
           .filter(_.nonEmpty)
           .getOrElse("Press")
 
-  private def cachedUnreadCounts(c: Connection, userId: Long, subIds: Seq[Long]): Map[Long, Int] =
+  private def cachedUnreadCounts(c: Connection, userId: UUID, subIds: Seq[UUID]): Map[UUID, Int] =
     press.backend.cache.PressCache.current
       .unreadStatsForSubscriptions(userId, subIds)(missing =>
         JdbcFeedSubscriptionRepository.unreadStatsBySubscriptions(c, userId, Some(missing))
@@ -46,16 +50,16 @@ object CategoryService:
       val subs = JdbcFeedSubscriptionRepository.listByUser(c, auth.userId)
       val unread = cachedUnreadCounts(c, auth.userId, subs.map(_.id))
       val catById = cats.map(x => x.id -> x).toMap
-      def parentName(pid: Option[Long]): Option[String] =
+      def parentName(pid: Option[UUID]): Option[String] =
         pid.flatMap(catById.get).map(_.name)
       def toSubscriptionDto(s: JdbcFeedSubscriptionRepository.SubscriptionRow): Subscription =
         FeedService.rowToSubscription(s, unread.getOrElse(s.id, 0))
       def buildNode(row: CategoryRow): Category =
-        val childRows = cats.filter(_.parentId.contains(row.id)).sortBy(r => (r.position, r.id))
+        val childRows = cats.filter(_.parentId.contains(row.id)).sortBy(r => (r.position, r.id.toString))
         val childCats = childRows.map(buildNode)
         val feedsHere = subs
           .filter(_.categoryId.contains(row.id))
-          .sortBy(s => (s.position, s.id))
+          .sortBy(s => (s.position, s.id.toString))
           .map(toSubscriptionDto)
         Category(
           id = row.id.toString,
@@ -67,9 +71,9 @@ object CategoryService:
           children = childCats,
           feeds = feedsHere
         )
-      val roots = cats.filter(_.parentId.isEmpty).sortBy(r => (r.position, r.id))
+      val roots = cats.filter(_.parentId.isEmpty).sortBy(r => (r.position, r.id.toString))
       val rootChildren = roots.map(buildNode)
-      val rootFeeds = subs.filter(_.categoryId.isEmpty).sortBy(s => (s.position, s.id)).map(toSubscriptionDto)
+      val rootFeeds = subs.filter(_.categoryId.isEmpty).sortBy(s => (s.position, s.id.toString)).map(toSubscriptionDto)
       Category(
         id = "all",
         name = rootLabel,
@@ -88,11 +92,11 @@ object CategoryService:
       val cats = press.backend.cache.PressCache.current.categoriesForUser(auth.userId)(
         JdbcFeedCategoryRepository.listByUser(c, auth.userId)
       )
-      def unreadSumForCategoryFolder(catId: Long): Int =
+      def unreadSumForCategoryFolder(catId: UUID): Int =
         val sids = JdbcFeedCategoryRepository.subtreeIdsInMemory(cats, catId)
         subs.filter(s => s.categoryId.exists(sids.contains)).map(s => unread.getOrElse(s.id, 0)).sum
-      val subCounts = subs.map(s => UnreadCount(s.id, unread.getOrElse(s.id, 0)))
-      val catCounts = cats.map(cat => UnreadCount(cat.id, unreadSumForCategoryFolder(cat.id)))
+      val subCounts = subs.map(s => UnreadCount(s.id.toString, unread.getOrElse(s.id, 0)))
+      val catCounts = cats.map(cat => UnreadCount(cat.id.toString, unreadSumForCategoryFolder(cat.id)))
       (subCounts ++ catCounts).sortBy(_.id)
 
   def entries(
@@ -114,7 +118,7 @@ object CategoryService:
     val ord = order.getOrElse("DESC").trim
     val lim = limit.min(MaxLimit).max(0)
     val off = offset.max(0)
-    val excl = parseExcludedLongList(excludedSubscriptionIds)
+    val excl = parseExcludedUuidList(excludedSubscriptionIds)
     Using.resource(ds.getConnection): c =>
       val scope = resolveEntryScope(c, auth.userId, id)
       scope match
@@ -169,7 +173,7 @@ object CategoryService:
     val ord = order.getOrElse("DESC").trim
     val lim = limit.min(MaxLimit).max(1)
     val off = offset.max(0)
-    val excl = parseExcludedLongList(excludedSubscriptionIds)
+    val excl = parseExcludedUuidList(excludedSubscriptionIds)
     Using.resource(ds.getConnection): c =>
       resolveEntryScope(c, auth.userId, id) match
         case Left(err) => Left(err)
@@ -193,7 +197,7 @@ object CategoryService:
               case "all" => s"${resolvedTreeRootLabel(c, auth.userId)} articles"
               case "starred" => "Starred"
               case s =>
-                s.toLongOption match
+                ResourceId.parse(s) match
                   case Some(cid) =>
                     JdbcFeedCategoryRepository
                       .findByIdForUser(c, auth.userId, cid)
@@ -204,33 +208,35 @@ object CategoryService:
 
   def mark(ds: DataSource, auth: AuthUser, req: MarkRequest): Either[ApiError, Unit] =
     val read = req.read.getOrElse(true)
-    Using.resource(ds.getConnection): c =>
-      val scope = resolveMarkScope(c, auth.userId, req.id.trim)
-      scope match
-        case Left(err) => Left(err)
-        case Right(sc) =>
-          val excl = req.excludedSubscriptions.filter(_.nonEmpty)
-          JdbcFeedEntryRepository.markScope(
-            c,
-            auth.userId,
-            sc,
-            read,
-            req.olderThan,
-            req.insertedBefore,
-            req.keywords,
-            excl
-          )
-          sc match
-            case EntryScope.Category(subIds) =>
-              val excludedSet = excl.map(_.toSet).getOrElse(Set.empty)
-              val affected = subIds.filterNot(excludedSet.contains).map(sid => auth.userId -> sid)
-              press.backend.cache.PressCache.current.invalidateUnreadStatsForSubscriptions(affected)
-            case _ =>
-              press.backend.cache.PressCache.current.invalidateUnreadStats(auth.userId)
-          UiUpdateNotifier.publishTreeAndEntries(auth.userId, "category.mark")
-          Right(())
+    parseUuidList(req.excludedSubscriptions) match
+      case Left(err) => Left(err)
+      case Right(excl) =>
+        Using.resource(ds.getConnection): c =>
+          val scope = resolveMarkScope(c, auth.userId, req.id.trim)
+          scope match
+            case Left(err) => Left(err)
+            case Right(sc) =>
+              JdbcFeedEntryRepository.markScope(
+                c,
+                auth.userId,
+                sc,
+                read,
+                req.olderThan,
+                req.insertedBefore,
+                req.keywords,
+                excl
+              )
+              sc match
+                case EntryScope.Category(subIds) =>
+                  val excludedSet = excl.map(_.toSet).getOrElse(Set.empty)
+                  val affected = subIds.filterNot(excludedSet.contains).map(sid => auth.userId -> sid)
+                  press.backend.cache.PressCache.current.invalidateUnreadStatsForSubscriptions(affected)
+                case _ =>
+                  press.backend.cache.PressCache.current.invalidateUnreadStats(auth.userId)
+              UiUpdateNotifier.publishTreeAndEntries(auth.userId, "category.mark")
+              Right(())
 
-  def addCategory(ds: DataSource, auth: AuthUser, body: AddCategoryRequest): Either[ApiError, Long] =
+  def addCategory(ds: DataSource, auth: AuthUser, body: AddCategoryRequest): Either[ApiError, UUID] =
     if body.name.trim.isEmpty then Left(ApiError("name is required", Some("VALIDATION")))
     else
       parseParentRef(body.parentId) match
@@ -244,76 +250,100 @@ object CategoryService:
               val id = JdbcFeedCategoryRepository.insert(c, auth.userId, body.name.trim, pOpt)
               press.backend.cache.PressCache.current.invalidateCategoryTree(auth.userId)
               UiUpdateNotifier.publishTree(auth.userId, "category.add")
+              log.debug(
+                "categoryAdded userId={} categoryId={} parentId={}",
+                auth.userId.toString,
+                id.toString,
+                pOpt.map(_.toString).getOrElse("none")
+              )
               Right(id)
 
-  def deleteCategory(ds: DataSource, auth: AuthUser, id: Long): Either[ApiError, Unit] =
+  def deleteCategory(ds: DataSource, auth: AuthUser, id: UUID): Either[ApiError, Unit] =
     Using.resource(ds.getConnection): c =>
       if JdbcFeedCategoryRepository.delete(c, auth.userId, id) then
         press.backend.cache.PressCache.current.invalidateCategoryTree(auth.userId)
         UiUpdateNotifier.publishTreeAndEntries(auth.userId, "category.delete")
+        log.debug("categoryDeleted userId={} categoryId={}", auth.userId.toString, id.toString)
         Right(())
       else Left(ApiError("category not found", Some("NOT_FOUND")))
 
   def modifyCategory(ds: DataSource, auth: AuthUser, body: CategoryModificationRequest): Either[ApiError, Unit] =
-    Using.resource(ds.getConnection): c =>
-      if JdbcFeedCategoryRepository.findByIdForUser(c, auth.userId, body.id).isEmpty then
-        Left(ApiError("category not found", Some("NOT_FOUND")))
-      else
-        val parentFieldOrErr: Either[ApiError, Option[Option[Long]]] = body.parentId match
-          case None => Right(None)
-          case Some(raw) =>
-            parseParentRef(Some(raw)) match
+    ResourceId.parse(body.id) match
+      case None => Left(ApiError("invalid id", Some("BAD_REQUEST")))
+      case Some(catId) =>
+        Using.resource(ds.getConnection): c =>
+          if JdbcFeedCategoryRepository.findByIdForUser(c, auth.userId, catId).isEmpty then
+            Left(ApiError("category not found", Some("NOT_FOUND")))
+          else
+            val parentFieldOrErr: Either[ApiError, Option[Option[UUID]]] = body.parentId match
+              case None => Right(None)
+              case Some(raw) =>
+                parseParentRef(Some(raw)) match
+                  case Left(e) => Left(e)
+                  case Right(None) => Right(Some(None))
+                  case Right(Some(pid)) =>
+                    if pid == catId then Left(ApiError("invalid parent", Some("BAD_REQUEST")))
+                    else if JdbcFeedCategoryRepository.findByIdForUser(c, auth.userId, pid).isEmpty then
+                      Left(ApiError("parent category not found", Some("NOT_FOUND")))
+                    else if JdbcFeedCategoryRepository.isDescendantOf(c, auth.userId, catId, pid) then
+                      Left(
+                        ApiError("cannot move category under its descendant", Some("BAD_REQUEST"))
+                      )
+                    else Right(Some(Some(pid)))
+            parentFieldOrErr match
               case Left(e) => Left(e)
-              case Right(None) => Right(Some(None))
-              case Right(Some(pid)) =>
-                if pid == body.id then Left(ApiError("invalid parent", Some("BAD_REQUEST")))
-                else if JdbcFeedCategoryRepository.findByIdForUser(c, auth.userId, pid).isEmpty then
-                  Left(ApiError("parent category not found", Some("NOT_FOUND")))
-                else if JdbcFeedCategoryRepository.isDescendantOf(c, auth.userId, body.id, pid) then
-                  Left(
-                    ApiError("cannot move category under its descendant", Some("BAD_REQUEST"))
+              case Right(parentField) =>
+                if !JdbcFeedCategoryRepository.update(
+                    c,
+                    auth.userId,
+                    catId,
+                    body.name.map(_.trim).filter(_.nonEmpty),
+                    parentField,
+                    body.position
                   )
-                else Right(Some(Some(pid)))
-        parentFieldOrErr match
-          case Left(e) => Left(e)
-          case Right(parentField) =>
-            if !JdbcFeedCategoryRepository.update(
-                c,
-                auth.userId,
-                body.id,
-                body.name.map(_.trim).filter(_.nonEmpty),
-                parentField,
-                body.position
-              )
-            then Left(ApiError("category not found", Some("NOT_FOUND")))
-            else
-              press.backend.cache.PressCache.current.invalidateCategoryTree(auth.userId)
-              UiUpdateNotifier.publishTreeAndEntries(auth.userId, "category.modify")
-              Right(())
+                then Left(ApiError("category not found", Some("NOT_FOUND")))
+                else
+                  press.backend.cache.PressCache.current.invalidateCategoryTree(auth.userId)
+                  UiUpdateNotifier.publishTreeAndEntries(auth.userId, "category.modify")
+                  log.debug("categoryModified userId={} categoryId={}", auth.userId.toString, catId.toString)
+                  Right(())
 
   def collapseCategory(ds: DataSource, auth: AuthUser, body: CollapseRequest): Either[ApiError, Unit] =
-    Using.resource(ds.getConnection): c =>
-      if JdbcFeedCategoryRepository.setCollapsed(c, auth.userId, body.id, body.collapse) then
-        press.backend.cache.PressCache.current.invalidateCategoryTree(auth.userId)
-        UiUpdateNotifier.publishTree(auth.userId, "category.collapse")
-        Right(())
-      else Left(ApiError("category not found", Some("NOT_FOUND")))
+    ResourceId.parse(body.id) match
+      case None => Left(ApiError("invalid id", Some("BAD_REQUEST")))
+      case Some(catId) =>
+        Using.resource(ds.getConnection): c =>
+          if JdbcFeedCategoryRepository.setCollapsed(c, auth.userId, catId, body.collapse) then
+            press.backend.cache.PressCache.current.invalidateCategoryTree(auth.userId)
+            UiUpdateNotifier.publishTree(auth.userId, "category.collapse")
+            Right(())
+          else Left(ApiError("category not found", Some("NOT_FOUND")))
 
-  private def parseParentRef(raw: Option[String]): Either[ApiError, Option[Long]] =
-    raw match
+  private def parseParentRef(raw: Option[String]): Either[ApiError, Option[UUID]] =
+    raw.map(_.trim) match
       case None | Some("") | Some("all") => Right(None)
       case Some(s) =>
-        s.toLongOption.toRight(ApiError("invalid parentId", Some("BAD_REQUEST"))).map(Some(_))
+        ResourceId.parse(s).toRight(ApiError("invalid parentId", Some("BAD_REQUEST"))).map(Some(_))
 
-  private def parseExcludedLongList(raw: Option[String]): Option[List[Long]] =
-    raw.map(_.split(',').toList.map(_.trim).filter(_.nonEmpty).flatMap(_.toLongOption)).filter(_.nonEmpty)
+  private def parseExcludedUuidList(raw: Option[String]): Option[List[UUID]] =
+    raw.map(_.split(',').toList.map(_.trim).filter(_.nonEmpty).flatMap(ResourceId.parse)).filter(_.nonEmpty)
 
-  private def resolveEntryScope(c: java.sql.Connection, userId: Long, id: String): Either[ApiError, EntryScope] =
+  private def parseUuidList(raw: Option[List[String]]): Either[ApiError, Option[List[UUID]]] =
+    raw match
+      case None => Right(None)
+      case Some(Nil) => Right(None)
+      case Some(items) =>
+        val parsed = items.map(s => ResourceId.parse(s))
+        if parsed.exists(_.isEmpty) then
+          Left(ApiError("invalid excludedSubscriptions", Some("BAD_REQUEST")))
+        else Right(Some(parsed.flatten))
+
+  private def resolveEntryScope(c: java.sql.Connection, userId: UUID, id: String): Either[ApiError, EntryScope] =
     id match
       case "all" => Right(EntryScope.All)
       case "starred" => Right(EntryScope.Starred)
       case s =>
-        s.toLongOption match
+        ResourceId.parse(s) match
           case None => Left(ApiError("invalid category id", Some("BAD_REQUEST")))
           case Some(cid) =>
             val cats = press.backend.cache.PressCache.current.categoriesForUser(userId)(
@@ -327,5 +357,5 @@ object CategoryService:
               val subIds = subs.filter(sub => sub.categoryId.exists(tree.contains)).map(_.id)
               Right(EntryScope.Category(subIds))
 
-  private def resolveMarkScope(c: java.sql.Connection, userId: Long, id: String): Either[ApiError, EntryScope] =
+  private def resolveMarkScope(c: java.sql.Connection, userId: UUID, id: String): Either[ApiError, EntryScope] =
     resolveEntryScope(c, userId, id)

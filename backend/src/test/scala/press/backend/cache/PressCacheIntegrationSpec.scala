@@ -9,14 +9,19 @@ import press.backend.api.AuthUser
 import press.backend.api.dto.{AddCategoryRequest, FeedModificationRequest, InitialSetupRequest, MarkRequest, ProfileModificationRequest, Settings}
 import press.backend.config.AppConfig
 import press.backend.db.{DataSourceBuilder, SchemaMigrationRunner}
-import press.backend.repository.jdbc.{JdbcFeedCategoryRepository, JdbcFeedEntryRepository, JdbcFeedRepository, JdbcFeedSubscriptionRepository, JdbcUserRepository, JdbcUserSettingsRepository}
+import press.backend.repository.jdbc.{JdbcFeedCategoryRepository, JdbcFeedEntryRepository, JdbcFeedRepository, JdbcFeedSubscriptionRepository, JdbcUserRepository, JdbcUserSettingsRepository, ResourceId}
 import press.backend.service.{CategoryService, EntryService, FeedService, InitialSetupService, UserProfileService, UserSettingsService}
 
 import java.time.Instant
+import java.util.UUID
 import scala.util.Using
 
 @RunWith(classOf[JUnitRunner])
 final class PressCacheIntegrationSpec extends AnyFunSuite, Matchers:
+
+  private def userIdByName(ds: javax.sql.DataSource, name: String): UUID =
+    Using.resource(ds.getConnection): c =>
+      JdbcUserRepository.findByName(c, name).map(_.id).getOrElse(fail(s"user $name missing"))
 
   private def testConfig(memName: String): (AppConfig, javax.sql.DataSource) =
     val cfg = AppConfig(
@@ -52,7 +57,7 @@ final class PressCacheIntegrationSpec extends AnyFunSuite, Matchers:
     val (cfg, ds) = testConfig("press_cache_settings")
     InitialSetupService.run(ds, cfg, InitialSetupRequest("admin", "secret1234", "admin@press.local")) shouldBe Right(())
 
-    val auth = AuthUser(1L, "admin", isAdmin = true, passwordChangeRequired = false)
+    val auth = AuthUser(userIdByName(ds, "admin"), "admin", isAdmin = true, passwordChangeRequired = false)
 
     // First get: loads from DB and caches
     val s1 = UserSettingsService.get(ds, auth)
@@ -61,8 +66,8 @@ final class PressCacheIntegrationSpec extends AnyFunSuite, Matchers:
     // Direct database modification under the hood
     Using.resource(ds.getConnection): c =>
       val st = c.prepareStatement("UPDATE user_settings SET scroll_speed = 999 WHERE user_id = ?")
-      st.setLong(1, auth.userId)
-      st.executeUpdate()
+      ResourceId.setUuid(st, 1, auth.userId)
+      val _ = st.executeUpdate()
 
     // Second get: returns cached value, ignoring out-of-band DB mutation
     val sCached = UserSettingsService.get(ds, auth)
@@ -81,7 +86,7 @@ final class PressCacheIntegrationSpec extends AnyFunSuite, Matchers:
   test("category tree is cached and invalidated on category mutations"):
     val (cfg, ds) = testConfig("press_cache_categories")
     InitialSetupService.run(ds, cfg, InitialSetupRequest("user1", "secret1234", "user1@press.local")) shouldBe Right(())
-    val auth = AuthUser(1L, "user1", isAdmin = true, passwordChangeRequired = false)
+    val auth = AuthUser(userIdByName(ds, "user1"), "user1", isAdmin = true, passwordChangeRequired = false)
 
     // First getTree caches category rows
     val tree1 = CategoryService.getTree(ds, auth)
@@ -151,7 +156,7 @@ final class PressCacheIntegrationSpec extends AnyFunSuite, Matchers:
   test("user auth cache invalidates on password update"):
     val (cfg, ds) = testConfig("press_cache_auth")
     InitialSetupService.run(ds, cfg, InitialSetupRequest("authuser", "oldpassword123", "authuser@press.local")) shouldBe Right(())
-    val auth = AuthUser(1L, "authuser", isAdmin = true, passwordChangeRequired = false)
+    val auth = AuthUser(userIdByName(ds, "authuser"), "authuser", isAdmin = true, passwordChangeRequired = false)
 
     // Pre-populate auth cache entry
     PressCache.current.userAuthBasic.put(("authuser", "oldpassword123"), auth)
@@ -175,7 +180,7 @@ final class PressCacheIntegrationSpec extends AnyFunSuite, Matchers:
 
   test("feedHttpState caches and invalidates etag, last-modified, and content-hash"):
     PressCache.resetForTest()
-    val feedId = 42L
+    val feedId = ResourceId.newId()
     val state = press.backend.cache.FeedHttpState(
       Some("\"etag-abc\""),
       Some("Sun, 04 Oct 2026 12:00:00 GMT"),
@@ -191,7 +196,7 @@ final class PressCacheIntegrationSpec extends AnyFunSuite, Matchers:
     InitialSetupService.run(ds, cfg, InitialSetupRequest("alice", "secret1234", "alice@press.local")) shouldBe Right(())
     val bobId = Using.resource(ds.getConnection): c =>
       JdbcUserRepository.insertUser(c, "bob", Some("bob@press.local"), Array[Byte](1), Array[Byte](2))
-    val alice = AuthUser(1L, "alice", isAdmin = true, passwordChangeRequired = false)
+    val alice = AuthUser(userIdByName(ds, "alice"), "alice", isAdmin = true, passwordChangeRequired = false)
     val bob = AuthUser(bobId, "bob", isAdmin = false, passwordChangeRequired = false)
 
     val (aliceSub, aliceSub2, bobSub) = Using.resource(ds.getConnection): c =>
@@ -226,8 +231,8 @@ final class PressCacheIntegrationSpec extends AnyFunSuite, Matchers:
 
     // Populate cache for both users; verify per-subscription entries & strict user isolation
     val aliceTree1 = CategoryService.getTree(ds, alice)
-    aliceTree1.feeds.find(_.id.contains(aliceSub)).flatMap(_.unread) shouldBe Some(3)
-    aliceTree1.feeds.find(_.id.contains(aliceSub2)).flatMap(_.unread) shouldBe Some(2)
+    aliceTree1.feeds.find(_.id.contains(aliceSub.toString)).flatMap(_.unread) shouldBe Some(3)
+    aliceTree1.feeds.find(_.id.contains(aliceSub2.toString)).flatMap(_.unread) shouldBe Some(2)
     PressCache.current.unreadStats.get((alice.userId, aliceSub)) shouldBe defined
     PressCache.current.unreadStats.get((alice.userId, aliceSub2)) shouldBe defined
     PressCache.current.unreadStats.get((bob.userId, bobSub)) shouldBe None
@@ -246,7 +251,7 @@ final class PressCacheIntegrationSpec extends AnyFunSuite, Matchers:
     PressCache.current.unreadStats.get((alice.userId, aliceSub)) shouldBe None
     PressCache.current.unreadStats.get((alice.userId, aliceSub2)) shouldBe defined
     PressCache.current.unreadStats.get((bob.userId, bobSub)) shouldBe defined
-    CategoryService.getTree(ds, alice).feeds.find(_.id.contains(aliceSub)).flatMap(_.unread) shouldBe Some(2)
+    CategoryService.getTree(ds, alice).feeds.find(_.id.contains(aliceSub.toString)).flatMap(_.unread) shouldBe Some(2)
     CategoryService.getTree(ds, bob).feeds.head.unread shouldBe Some(3)
 
     // Filter modification on aliceSub invalidates ONLY aliceSub; mixed filtered + unfiltered subscriptions stay accurate
@@ -254,7 +259,7 @@ final class PressCacheIntegrationSpec extends AnyFunSuite, Matchers:
       ds,
       alice,
       FeedModificationRequest(
-        id = aliceSub,
+        id = aliceSub.toString,
         name = None,
         categoryId = None,
         position = None,
@@ -268,8 +273,8 @@ final class PressCacheIntegrationSpec extends AnyFunSuite, Matchers:
     PressCache.current.unreadStats.get((alice.userId, aliceSub)) shouldBe None
     PressCache.current.unreadStats.get((alice.userId, aliceSub2)) shouldBe defined
     val aliceMixedTree = CategoryService.getTree(ds, alice)
-    aliceMixedTree.feeds.find(_.id.contains(aliceSub)).flatMap(_.unread) shouldBe Some(1)
-    aliceMixedTree.feeds.find(_.id.contains(aliceSub2)).flatMap(_.unread) shouldBe Some(2)
+    aliceMixedTree.feeds.find(_.id.contains(aliceSub.toString)).flatMap(_.unread) shouldBe Some(1)
+    aliceMixedTree.feeds.find(_.id.contains(aliceSub2.toString)).flatMap(_.unread) shouldBe Some(2)
 
     // Generation guard prevents stale concurrent compute from poisoning cache after per-sub invalidation
     PressCache.current.invalidateUnreadStatsForSubscription(alice.userId, aliceSub)
@@ -287,7 +292,7 @@ final class PressCacheIntegrationSpec extends AnyFunSuite, Matchers:
   test("unfiltered listEntries defers feed_entry_content lookup to page rows and matches filtered behavior"):
     val (cfg, ds) = testConfig("press_cache_explain_list")
     InitialSetupService.run(ds, cfg, InitialSetupRequest("perf", "secret1234", "perf@press.local")) shouldBe Right(())
-    val userId = 1L
+    val userId = userIdByName(ds, "perf")
     val subId = Using.resource(ds.getConnection): c =>
       val fid = JdbcFeedRepository.insertBare(c, "https://example.com/big.xml")
       val items = (1 to 100).map: i =>
@@ -346,7 +351,7 @@ final class PressCacheIntegrationSpec extends AnyFunSuite, Matchers:
             |ORDER BY p.sort_ts DESC, p.entry_id DESC""".stripMargin
         )
       ): st =>
-        st.setLong(1, userId)
+        ResourceId.setUuid(st, 1, userId)
         st.setInt(2, 11)
         st.setInt(3, 0)
         Using.resource(st.executeQuery()): rs =>
@@ -375,26 +380,34 @@ final class PressCacheIntegrationSpec extends AnyFunSuite, Matchers:
       candidates should have length 10
 
   test("subtreeIdsInMemory resolves nested hierarchies and handles cycles safely"):
+    val u = ResourceId.newId()
+    val c1 = ResourceId.newId()
+    val c2 = ResourceId.newId()
+    val c3 = ResourceId.newId()
+    val c4 = ResourceId.newId()
+    val c10 = ResourceId.newId()
+    val c11 = ResourceId.newId()
+    val c99 = ResourceId.newId()
     val cats = List(
-      JdbcFeedCategoryRepository.CategoryRow(1L, 1L, None, "Root", 0, collapsed = false),
-      JdbcFeedCategoryRepository.CategoryRow(2L, 1L, Some(1L), "Child", 0, collapsed = false),
-      JdbcFeedCategoryRepository.CategoryRow(3L, 1L, Some(2L), "Grandchild", 0, collapsed = false),
-      JdbcFeedCategoryRepository.CategoryRow(4L, 1L, None, "Sibling", 1, collapsed = false),
-      JdbcFeedCategoryRepository.CategoryRow(10L, 1L, Some(11L), "CycleA", 0, collapsed = false),
-      JdbcFeedCategoryRepository.CategoryRow(11L, 1L, Some(10L), "CycleB", 0, collapsed = false)
+      JdbcFeedCategoryRepository.CategoryRow(c1, u, None, "Root", 0, collapsed = false),
+      JdbcFeedCategoryRepository.CategoryRow(c2, u, Some(c1), "Child", 0, collapsed = false),
+      JdbcFeedCategoryRepository.CategoryRow(c3, u, Some(c2), "Grandchild", 0, collapsed = false),
+      JdbcFeedCategoryRepository.CategoryRow(c4, u, None, "Sibling", 1, collapsed = false),
+      JdbcFeedCategoryRepository.CategoryRow(c10, u, Some(c11), "CycleA", 0, collapsed = false),
+      JdbcFeedCategoryRepository.CategoryRow(c11, u, Some(c10), "CycleB", 0, collapsed = false)
     )
-    JdbcFeedCategoryRepository.subtreeIdsInMemory(cats, 1L) shouldBe Set(1L, 2L, 3L)
-    JdbcFeedCategoryRepository.subtreeIdsInMemory(cats, 2L) shouldBe Set(2L, 3L)
-    JdbcFeedCategoryRepository.subtreeIdsInMemory(cats, 4L) shouldBe Set(4L)
-    JdbcFeedCategoryRepository.subtreeIdsInMemory(cats, 99L) shouldBe Set.empty
-    JdbcFeedCategoryRepository.subtreeIdsInMemory(cats, 10L) shouldBe Set(10L, 11L)
+    JdbcFeedCategoryRepository.subtreeIdsInMemory(cats, c1) shouldBe Set(c1, c2, c3)
+    JdbcFeedCategoryRepository.subtreeIdsInMemory(cats, c2) shouldBe Set(c2, c3)
+    JdbcFeedCategoryRepository.subtreeIdsInMemory(cats, c4) shouldBe Set(c4)
+    JdbcFeedCategoryRepository.subtreeIdsInMemory(cats, c99) shouldBe Set.empty
+    JdbcFeedCategoryRepository.subtreeIdsInMemory(cats, c10) shouldBe Set(c10, c11)
 
   test("findEntryForUser uses PK-first lookup for statusId, populates and reads entryContent cache, and enforces user isolation"):
     val (cfg, ds) = testConfig("press_cache_find_entry")
     InitialSetupService.run(ds, cfg, InitialSetupRequest("reader1", "secret1234", "r1@press.local")) shouldBe Right(())
     val otherUserId = Using.resource(ds.getConnection): c =>
       JdbcUserRepository.insertUser(c, "reader2", Some("r2@press.local"), Array[Byte](1), Array[Byte](2))
-    val userId = 1L
+    val userId = userIdByName(ds, "reader1")
 
     val (subId, targetEntryId, targetStatusId) = Using.resource(ds.getConnection): c =>
       val fid = JdbcFeedRepository.insertBare(c, "https://example.com/detail.xml")
@@ -458,7 +471,7 @@ final class PressCacheIntegrationSpec extends AnyFunSuite, Matchers:
         )
       ): st =>
         st.setLong(1, targetStatusId)
-        st.setLong(2, userId)
+        ResourceId.setUuid(st, 2, userId)
         Using.resource(st.executeQuery()): rs =>
           val sb = StringBuilder()
           while rs.next() do
@@ -475,7 +488,7 @@ final class PressCacheIntegrationSpec extends AnyFunSuite, Matchers:
   test("starred entry queries drive from idx_fes_user_starred instead of scanning feed_entry"):
     val (cfg, ds) = testConfig("press_cache_starred_idx")
     InitialSetupService.run(ds, cfg, InitialSetupRequest("staruser", "secret1234", "s@press.local")) shouldBe Right(())
-    val userId = 1L
+    val userId = userIdByName(ds, "staruser")
 
     val (subId, starredIds) = Using.resource(ds.getConnection): c =>
       val fid = JdbcFeedRepository.insertBare(c, "https://example.com/starred.xml")
@@ -541,7 +554,7 @@ final class PressCacheIntegrationSpec extends AnyFunSuite, Matchers:
             |LIMIT ? OFFSET ?""".stripMargin
         )
       ): st =>
-        st.setLong(1, userId)
+        ResourceId.setUuid(st, 1, userId)
         st.setInt(2, 50)
         st.setInt(3, 0)
         Using.resource(st.executeQuery()): rs =>
@@ -561,7 +574,7 @@ final class PressCacheIntegrationSpec extends AnyFunSuite, Matchers:
   test("ensureEntryStatusRows batches missing rows idempotently and preserves autoCommit mode"):
     val (cfg, ds) = testConfig("press_cache_batch_status")
     InitialSetupService.run(ds, cfg, InitialSetupRequest("guser", "secret1234", "g@press.local")) shouldBe Right(())
-    val userId = 1L
+    val userId = userIdByName(ds, "guser")
 
     val (subId, entryIds) = Using.resource(ds.getConnection): c =>
       val fid = JdbcFeedRepository.insertBare(c, "https://example.com/batch.xml")

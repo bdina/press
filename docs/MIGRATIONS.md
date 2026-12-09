@@ -5,7 +5,7 @@
 - **Ordered, idempotent** schema setup on application startup implemented via `SchemaMigrationRunner` using versioned SQL scripts.
 - **Version table** `press_schema_version(version INT PRIMARY KEY)` records each successfully applied migration version.
 - All DDL lives under `backend/src/main/resources/db/migration/` as `V001__init.sql`, `V002__subscription_filter.sql`, etc.
-- **`docs/db/` mirror**: the same `V00N__*.sql` filenames are kept under [docs/db/](db/) (V001 through V009 as of this
+- **`docs/db/` mirror**: the same `V00N__*.sql` filenames are kept under [docs/db/](db/) (V001 through V010 as of this
   writing) so documentation and code stay aligned; update both places when adding a migration.
 
 ## Startup sequence
@@ -30,6 +30,7 @@
 | 7 | `V007__greader_session.sql` | Creates `greader_session` table (`auth_key`, `user_id`, `created_at`, `action_token`) and index `idx_greader_session_user` for Google Reader API session authentication. |
 | 8 | `V008__tree_root_label.sql` | Adds `tree_root_label VARCHAR(512)` column to `user_settings` to allow customizing the label of the synthetic root category. |
 | 9 | `V009__entry_listing_indexes.sql` | Adds performance indexes: `idx_feed_entry_feed_inserted_at` on `feed_entry(feed_id, inserted_at)`, `idx_fes_user_entry` on `feed_entry_status(user_id, entry_id)`, and `idx_fes_user_starred` on `feed_entry_status(user_id, starred)`. |
+| 10 | `V010__uuid_resource_ids.sql` | Migrates primary and foreign keys for `press_user`, `feed_category`, `feed`, and `feed_subscription` (and all referencing FK columns across `user_role`, `user_settings`, `greader_session`, `feed_entry`, `feed_entry_status`, `feed_entry_tag`) from `BIGINT` identity keys to native H2 `UUID` (RFC 9562 UUIDv7 via `RANDOM_UUID(7)`), preserving existing configuration, posts, statuses, and tags in-place while keeping `feed_entry.id` and `feed_entry_status.id` as `BIGINT` for Google Reader / NetNewsWire compatibility. |
 
 ## H2 specifics
 

@@ -1,3 +1,5 @@
 package press.backend.api
 
-final case class AuthUser(userId: Long, name: String, isAdmin: Boolean, passwordChangeRequired: Boolean)
+import java.util.UUID
+
+final case class AuthUser(userId: UUID, name: String, isAdmin: Boolean, passwordChangeRequired: Boolean)

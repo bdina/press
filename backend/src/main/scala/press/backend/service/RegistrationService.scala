@@ -9,9 +9,11 @@ import press.backend.repository.jdbc.JdbcUserSettingsRepository
 import press.backend.security.Passwords
 import java.util.UUID
 import javax.sql.DataSource
+import org.slf4j.LoggerFactory
 import scala.util.Using
 
 object RegistrationService:
+  private val log = LoggerFactory.getLogger(getClass.getName.stripSuffix("$"))
   def run(ds: DataSource, cfg: AppConfig, req: RegistrationRequest): Either[ApiError, Unit] =
     if !cfg.allowRegistrations then
       return Left(ApiError("registrations are disabled", Some("REGISTRATIONS_DISABLED")))
@@ -46,6 +48,7 @@ object RegistrationService:
               JdbcUserSettingsRepository.insertDefaults(c, id)
               JdbcUserRepository.setApiKey(c, id, Some(UUID.randomUUID.toString))
               c.commit()
+              log.info("userRegistered userId={}", id.toString)
               Right(())
       catch
         case e: Exception =>

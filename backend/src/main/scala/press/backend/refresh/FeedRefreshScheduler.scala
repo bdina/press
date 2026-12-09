@@ -125,7 +125,7 @@ object FeedRefreshScheduler:
                 val _ = failedCount.incrementAndGet()
                 log.warn(
                   "scheduledFeedRefresh failed feedId={} hostKey={} rssUrl={}",
-                  java.lang.Long.valueOf(row.id),
+                  row.id.toString,
                   hostKey(row.rssUrl),
                   urlForLog(row.rssUrl)
                 )

@@ -23,7 +23,9 @@ import press.backend.config.AppConfig
 import press.backend.db.DataSourceBuilder
 import press.backend.db.SchemaMigrationRunner
 import press.backend.refresh.FeedRefreshScheduler
+import press.backend.repository.jdbc.ResourceId
 
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import scala.io.Source
 
@@ -117,7 +119,7 @@ final class FeedRefreshSchedulerSpec
       ) ~> route ~> check:
         status shouldBe StatusCodes.OK
       val creds = BasicHttpCredentials("admin", "secret12")
-      var subId = 0L
+      var subId = ""
       Post(
         "/rest/feed/subscribe",
         HttpEntity(
@@ -126,7 +128,7 @@ final class FeedRefreshSchedulerSpec
         )
       ) ~> addCredentials(creds) ~> route ~> check:
         status shouldBe StatusCodes.OK
-        subId = responseAs[Long]
+        subId = responseAs[UUID].toString
       server.enqueue(
         MockResponse()
           .setBody(rssWithSecondItem)
@@ -187,7 +189,7 @@ final class FeedRefreshSchedulerSpec
       ) ~> route ~> check:
         status shouldBe StatusCodes.OK
       val creds = BasicHttpCredentials("admin2", "secret12")
-      var subId = 0L
+      var subId = ""
       Post(
         "/rest/feed/subscribe",
         HttpEntity(
@@ -196,7 +198,7 @@ final class FeedRefreshSchedulerSpec
         )
       ) ~> addCredentials(creds) ~> route ~> check:
         status shouldBe StatusCodes.OK
-        subId = responseAs[Long]
+        subId = responseAs[UUID].toString
       var eid = ""
       Get(s"/rest/feed/entries?id=$subId&readType=ALL") ~> addCredentials(creds) ~> route ~> check:
         status shouldBe StatusCodes.OK
@@ -330,13 +332,13 @@ final class FeedRefreshSchedulerSpec
       ) ~> route ~> check:
         status shouldBe StatusCodes.OK
       val creds = BasicHttpCredentials("user304", "secret12")
-      var subId = 0L
+      var subId = ""
       Post(
         "/rest/feed/subscribe",
         HttpEntity(ContentTypes.`application/json`, s"""{"title":"Feed 304","url":"$feedUrl"}""")
       ) ~> addCredentials(creds) ~> route ~> check:
         status shouldBe StatusCodes.OK
-        subId = responseAs[Long]
+        subId = responseAs[UUID].toString
 
       // Initial subscribe request was consumed from server.takeRequest
       val subReq = server.takeRequest(1, TimeUnit.SECONDS)
@@ -407,13 +409,13 @@ final class FeedRefreshSchedulerSpec
       ) ~> route ~> check:
         status shouldBe StatusCodes.OK
       val creds = BasicHttpCredentials("userhash", "secret12")
-      var subId = 0L
+      var subId = ""
       Post(
         "/rest/feed/subscribe",
         HttpEntity(ContentTypes.`application/json`, s"""{"title":"Feed Hash","url":"$feedUrl"}""")
       ) ~> addCredentials(creds) ~> route ~> check:
         status shouldBe StatusCodes.OK
-        subId = responseAs[Long]
+        subId = responseAs[UUID].toString
 
       // Initial subscribe request was consumed from server.takeRequest
       val subReq = server.takeRequest(1, TimeUnit.SECONDS)
@@ -485,13 +487,13 @@ final class FeedRefreshSchedulerSpec
       ) ~> route ~> check:
         status shouldBe StatusCodes.OK
       val creds = BasicHttpCredentials("deferuser", "secret12")
-      var subId = 0L
+      var subId = ""
       Post(
         "/rest/feed/subscribe",
         HttpEntity(ContentTypes.`application/json`, s"""{"title":"Defer Feed","url":"$feedUrl"}""")
       ) ~> addCredentials(creds) ~> route ~> check:
         status shouldBe StatusCodes.OK
-        subId = responseAs[Long]
+        subId = responseAs[UUID].toString
       val _ = server.takeRequest(1, TimeUnit.SECONDS)
 
       val (feedId, initialDbTs) = scala.util.Using.resource(ds.getConnection): c =>
@@ -615,17 +617,17 @@ final class FeedRefreshSchedulerSpec
       ) ~> route ~> check:
         status shouldBe StatusCodes.OK
       val creds = BasicHttpCredentials("sseuser", "secret12")
-      var userId = 0L
+      var userId: UUID = ResourceId.newId()
       Get("/rest/user/profile") ~> addCredentials(creds) ~> route ~> check:
         status shouldBe StatusCodes.OK
-        userId = responseAs[press.backend.api.dto.UserModel].id
-      var subId = 0L
+        userId = UUID.fromString(responseAs[press.backend.api.dto.UserModel].id)
+      var subId = ""
       Post(
         "/rest/feed/subscribe",
         HttpEntity(ContentTypes.`application/json`, s"""{"title":"SSE Feed","url":"$feedUrl"}""")
       ) ~> addCredentials(creds) ~> route ~> check:
         status shouldBe StatusCodes.OK
-        subId = responseAs[Long]
+        subId = responseAs[UUID].toString
       val _ = server.takeRequest(1, TimeUnit.SECONDS)
 
       val eventsF =

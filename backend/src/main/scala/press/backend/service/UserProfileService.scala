@@ -12,11 +12,13 @@ import press.backend.repository.jdbc.JdbcUserRepository
 import press.backend.security.Passwords
 import press.backend.security.Secrets
 import javax.sql.DataSource
+import org.slf4j.LoggerFactory
 import scala.util.Using
 import scala.util.boundary
 import scala.util.boundary.break
 
 object UserProfileService:
+  private val log = LoggerFactory.getLogger(getClass.getName.stripSuffix("$"))
   def get(ds: DataSource, auth: AuthUser): Option[UserModel] =
     Using.resource(ds.getConnection): c =>
       JdbcUserRepository.loadUserModel(c, auth.userId).map: m =>
@@ -71,7 +73,7 @@ object UserProfileService:
                 req.email match
                   case Some(em) =>
                     val trimmed = em.trim
-                    if trimmed.nonEmpty && JdbcUserRepository.emailTakenByOther(c, trimmed, auth.userId) then
+                    if trimmed.nonEmpty && JdbcUserRepository.emailTakenByOther(c, trimmed, Some(auth.userId)) then
                       c.rollback()
                       break(Left(ApiError("email already in use", Some("VALIDATION"))))
                     JdbcUserRepository.updateEmail(c, auth.userId, Option.when(trimmed.nonEmpty)(trimmed))
@@ -111,5 +113,6 @@ object UserProfileService:
               else if JdbcUserRepository.deletePressUser(c, auth.userId) then
                 press.backend.cache.PressCache.current.invalidateUser(auth.userId)
                 UiUpdateNotifier.revokeTokensForUser(auth.userId)
+                log.info("userDeletedOwnAccount userId={}", auth.userId.toString)
                 Right(())
               else Left(ApiError("user not found", Some("NOT_FOUND")))

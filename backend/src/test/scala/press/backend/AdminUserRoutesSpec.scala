@@ -19,7 +19,10 @@ import press.backend.api.dto.UserModel
 import press.backend.config.AppConfig
 import press.backend.db.DataSourceBuilder
 import press.backend.db.SchemaMigrationRunner
+import press.backend.repository.jdbc.ResourceId
 import spray.json.*
+
+import java.util.UUID
 
 @RunWith(classOf[JUnitRunner])
 final class AdminUserRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
@@ -63,11 +66,16 @@ final class AdminUserRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTes
     Get("/rest/admin/user/getAll") ~> addCredentials(plainCreds) ~> route ~> check:
       status shouldBe StatusCodes.Forbidden
     val adminCreds = BasicHttpCredentials("admin", "secret12")
+    var adminId = ""
     Get("/rest/admin/user/getAll") ~> addCredentials(adminCreds) ~> route ~> check:
       status shouldBe StatusCodes.OK
-      val arr = responseAs[String].parseJson.asInstanceOf[JsArray]
-      arr.elements.size shouldBe 2
-    var bobId = 0L
+      val users = responseAs[List[UserModel]]
+      users.size shouldBe 2
+      adminId = users.find(_.name == "admin").map(_.id).getOrElse(fail("admin missing"))
+      val parsedAdmin = ResourceId.parse(adminId).getOrElse(fail("expected UUID for admin"))
+      parsedAdmin.version() shouldBe 7
+      parsedAdmin.variant() shouldBe 2
+    var bobId = ""
     Post(
       "/rest/admin/user/save",
       HttpEntity(
@@ -76,10 +84,15 @@ final class AdminUserRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTes
       )
     ) ~> addCredentials(adminCreds) ~> route ~> check:
       status shouldBe StatusCodes.OK
-      bobId = responseAs[Long]
+      val bobUuid = responseAs[UUID]
+      bobUuid.version() shouldBe 7
+      bobUuid.variant() shouldBe 2
+      bobId = bobUuid.toString
     Get(s"/rest/admin/user/get/$bobId") ~> addCredentials(adminCreds) ~> route ~> check:
       status shouldBe StatusCodes.OK
       responseAs[UserModel].name shouldBe "bob"
+    Get("/rest/admin/user/get/not-a-uuid") ~> addCredentials(adminCreds) ~> route ~> check:
+      status shouldBe StatusCodes.BadRequest
     Get("/rest/admin/metrics") ~> addCredentials(adminCreds) ~> route ~> check:
       status shouldBe StatusCodes.OK
       responseAs[AdminMetricsSnapshot].users should be >= 3L
@@ -87,13 +100,26 @@ final class AdminUserRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTes
       "/rest/admin/user/save",
       HttpEntity(
         ContentTypes.`application/json`,
-        """{"id":1,"name":"admin","email":"a@b.c","enabled":true,"admin":false}"""
+        s"""{"id":"$adminId","name":"admin","email":"a@b.c","enabled":true,"admin":false}"""
       )
     ) ~> addCredentials(adminCreds) ~> route ~> check:
       status shouldBe StatusCodes.Forbidden
     Post(
+      "/rest/admin/user/save",
+      HttpEntity(
+        ContentTypes.`application/json`,
+        """{"id":"not-a-uuid","name":"bad","email":"bad@b.c","enabled":true,"admin":false}"""
+      )
+    ) ~> addCredentials(adminCreds) ~> route ~> check:
+      status shouldBe StatusCodes.BadRequest
+    Post(
       "/rest/admin/user/delete",
-      HttpEntity(ContentTypes.`application/json`, s"""{"id":$bobId}""")
+      HttpEntity(ContentTypes.`application/json`, """{"id":"123"}""")
+    ) ~> addCredentials(adminCreds) ~> route ~> check:
+      status shouldBe StatusCodes.BadRequest
+    Post(
+      "/rest/admin/user/delete",
+      HttpEntity(ContentTypes.`application/json`, s"""{"id":"$bobId"}""")
     ) ~> addCredentials(adminCreds) ~> route ~> check:
       status shouldBe StatusCodes.OK
 
@@ -110,7 +136,7 @@ final class AdminUserRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTes
     ) ~> route ~> check:
       status shouldBe StatusCodes.OK
     val adminCreds = BasicHttpCredentials("adm2", "secret12")
-    var patId = 0L
+    var patId = ""
     Get("/rest/admin/user/getAll") ~> addCredentials(adminCreds) ~> route ~> check:
       status shouldBe StatusCodes.OK
       val users = responseAs[List[UserModel]]
@@ -119,7 +145,7 @@ final class AdminUserRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTes
       "/rest/admin/user/save",
       HttpEntity(
         ContentTypes.`application/json`,
-        s"""{"id":$patId,"name":"pat","email":"pat@b.c","password":"freshpass99","enabled":true,"admin":false}"""
+        s"""{"id":"$patId","name":"pat","email":"pat@b.c","password":"freshpass99","enabled":true,"admin":false}"""
       )
     ) ~> addCredentials(adminCreds) ~> route ~> check:
       status shouldBe StatusCodes.OK
@@ -141,7 +167,7 @@ final class AdminUserRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTes
     ) ~> route ~> check:
       status shouldBe StatusCodes.OK
     val adminCreds = BasicHttpCredentials("root", "secret12")
-    var leoId = 0L
+    var leoId = ""
     Get("/rest/admin/user/getAll") ~> addCredentials(adminCreds) ~> route ~> check:
       status shouldBe StatusCodes.OK
       val users = responseAs[List[UserModel]]
@@ -150,7 +176,7 @@ final class AdminUserRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTes
       "/rest/admin/user/save",
       HttpEntity(
         ContentTypes.`application/json`,
-        s"""{"id":$leoId,"name":"leo","email":"leo@b.c","enabled":true,"admin":false,"expirePassword":true}"""
+        s"""{"id":"$leoId","name":"leo","email":"leo@b.c","enabled":true,"admin":false,"expirePassword":true}"""
       )
     ) ~> addCredentials(adminCreds) ~> route ~> check:
       status shouldBe StatusCodes.OK

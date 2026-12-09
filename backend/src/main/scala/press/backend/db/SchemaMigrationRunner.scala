@@ -25,6 +25,7 @@ object SchemaMigrationRunner:
         applyV007IfNeeded(c)
         applyV008IfNeeded(c)
         applyV009IfNeeded(c)
+        applyV010IfNeeded(c)
         c.commit()
       catch
         case e: Exception =>
@@ -80,6 +81,12 @@ object SchemaMigrationRunner:
       runScript(c, "/db/migration/V009__entry_listing_indexes.sql")
     if !hasVersionRow(c, 9) then insertVersionRow(c, 9)
 
+  private def applyV010IfNeeded(c: java.sql.Connection): Unit =
+    if hasVersionRow(c, 10) then return ()
+    if tableExists(c, "PRESS_USER") && !columnHasType(c, "PRESS_USER", "ID", "UUID") then
+      runScript(c, "/db/migration/V010__uuid_resource_ids.sql")
+    if !hasVersionRow(c, 10) then insertVersionRow(c, 10)
+
   private def runScript(c: java.sql.Connection, classpath: String): Unit =
     val stream = Option(getClass.getResourceAsStream(classpath))
       .getOrElse(throw new IllegalStateException(s"missing classpath $classpath"))
@@ -126,3 +133,20 @@ object SchemaMigrationRunner:
       st.setString(2, column)
       Using.resource(st.executeQuery()): rs =>
         rs.next() && rs.getLong(1) > 0
+
+  private def columnHasType(
+      c: java.sql.Connection,
+      table: String,
+      column: String,
+      expectedType: String
+  ): Boolean =
+    Using.resource(
+      c.prepareStatement(
+        """SELECT DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS
+          |WHERE UPPER(TABLE_NAME) = ? AND UPPER(COLUMN_NAME) = ? AND TABLE_SCHEMA = 'PUBLIC'""".stripMargin
+      )
+    ): st =>
+      st.setString(1, table)
+      st.setString(2, column)
+      Using.resource(st.executeQuery()): rs =>
+        rs.next() && Option(rs.getString(1)).exists(_.equalsIgnoreCase(expectedType))

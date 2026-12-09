@@ -138,7 +138,7 @@ components:
     UserModel:
       type: object
       properties:
-        id: { type: integer, format: int64 }
+        id: { type: string, format: uuid }
         name: { type: string }
         email: { type: string, nullable: true }
         enabled: { type: boolean }
@@ -166,7 +166,7 @@ components:
       type: object
       required: [name]
       properties:
-        id: { type: integer, format: int64, nullable: true }
+        id: { type: string, format: uuid, nullable: true }
         name: { type: string }
         email: { type: string, nullable: true }
         password: { type: string, nullable: true }
@@ -176,18 +176,18 @@ components:
       type: object
       required: [id]
       properties:
-        id: { type: integer, format: int64 }
+        id: { type: string, format: uuid }
     AddCategoryRequest:
       type: object
       required: [name]
       properties:
         name: { type: string }
-        parentId: { type: string, nullable: true, description: Parent id or 'all' for root }
+        parentId: { type: string, nullable: true, description: Parent category UUID or 'all' for root }
     CategoryModificationRequest:
       type: object
       required: [id]
       properties:
-        id: { type: integer, format: int64 }
+        id: { type: string, format: uuid }
         name: { type: string, nullable: true }
         parentId: { type: string, nullable: true }
         position: { type: integer, nullable: true }
@@ -195,7 +195,7 @@ components:
       type: object
       required: [id, collapse]
       properties:
-        id: { type: integer, format: int64 }
+        id: { type: string, format: uuid }
         collapse: { type: boolean }
     MarkRequest:
       type: object
@@ -203,7 +203,7 @@ components:
       properties:
         id:
           type: string
-          description: Subscription id, category id, 'all', or 'starred' depending on route
+          description: Subscription UUID, category UUID, 'all', 'starred', or entry id depending on route
         read:
           type: boolean
           nullable: true
@@ -213,12 +213,12 @@ components:
         keywords: { type: string, nullable: true }
         excludedSubscriptions:
           type: array
-          items: { type: integer, format: int64 }
+          items: { type: string, format: uuid }
           nullable: true
     Subscription:
       type: object
       properties:
-        id: { type: integer, format: int64 }
+        id: { type: string, format: uuid }
         name: { type: string }
         feedUrl: { type: string }
         message: { type: string, nullable: true }
@@ -226,17 +226,17 @@ components:
         lastRefresh: { type: string, format: date-time, nullable: true }
         lastForceRefresh: { type: string, format: date-time, nullable: true }
         unread: { type: integer }
-        categoryId: { type: string, nullable: true }
+        categoryId: { type: string, format: uuid, nullable: true }
         position: { type: integer, nullable: true }
         filter: { type: string, nullable: true }
     Category:
       type: object
       properties:
-        id: { type: string }
+        id: { type: string, description: Category UUID or synthetic 'all' }
         name: { type: string }
         expanded: { type: boolean }
         position: { type: integer, nullable: true }
-        parentId: { type: string, nullable: true }
+        parentId: { type: string, format: uuid, nullable: true }
         parentName: { type: string, nullable: true }
         children:
           type: array
@@ -247,7 +247,7 @@ components:
     UnreadCount:
       type: object
       properties:
-        id: { type: integer, format: int64 }
+        id: { type: string, format: uuid }
         unreadCount: { type: integer }
     Entry:
       type: object
@@ -267,7 +267,7 @@ components:
         author: { type: string, nullable: true }
         feedName: { type: string, nullable: true }
         feedUrl: { type: string, nullable: true }
-        feedId: { type: integer, format: int64, description: Subscription id }
+        feedId: { type: string, format: uuid, description: Subscription id }
         iconUrl: { type: string, nullable: true }
     Entries:
       type: object
@@ -311,7 +311,7 @@ components:
       type: object
       required: [id]
       properties:
-        id: { type: integer, format: int64 }
+        id: { type: string, format: uuid }
         name: { type: string, nullable: true }
         categoryId: { type: string, nullable: true }
         position: { type: integer, nullable: true }
@@ -342,7 +342,7 @@ components:
       required: [id, feedId, starred]
       properties:
         id: { type: string, description: Entry status id }
-        feedId: { type: integer, format: int64, description: Subscription id }
+        feedId: { type: string, format: uuid, description: Subscription id }
         starred: { type: boolean }
     TagRequest:
       type: object
@@ -507,7 +507,7 @@ paths:
           description: User id
           content:
             application/json:
-              schema: { type: integer, format: int64 }
+              schema: { type: string, format: uuid }
         '403':
           description: Forbidden role change
         '409':
@@ -519,7 +519,7 @@ paths:
         - name: id
           in: path
           required: true
-          schema: { type: integer, format: int64 }
+          schema: { type: string, format: uuid }
       responses:
         '200':
           content:
@@ -678,7 +678,7 @@ paths:
           description: New category id
           content:
             application/json:
-              schema: { type: integer, format: int64 }
+              schema: { type: string, format: uuid }
   /rest/category/delete:
     post:
       operationId: deleteCategory
@@ -728,7 +728,7 @@ paths:
         - name: id
           in: query
           required: true
-          schema: { type: string }
+          schema: { type: string, format: uuid }
         - name: readType
           in: query
           schema: { type: string, enum: [ALL, UNREAD, READ] }
@@ -763,7 +763,7 @@ paths:
         - name: id
           in: query
           required: true
-          schema: { type: string }
+          schema: { type: string, format: uuid }
         - name: readType
           in: query
           schema: { type: string, enum: [ALL, UNREAD, READ] }
@@ -813,7 +813,7 @@ paths:
         '200':
           content:
             application/json:
-              schema: { type: integer, format: int64, description: Subscription id }
+              schema: { type: string, format: uuid, description: Subscription id }
         '503': { description: Subscribe failed }
   /rest/feed/unsubscribe:
     post:
@@ -833,7 +833,7 @@ paths:
         - name: id
           in: path
           required: true
-          schema: { type: integer, format: int64 }
+          schema: { type: string, format: uuid }
       responses:
         '200':
           content:
@@ -848,7 +848,7 @@ paths:
         - name: id
           in: path
           required: true
-          schema: { type: integer, format: int64 }
+          schema: { type: string, format: uuid }
       responses:
         '200':
           description: PNG icon bytes
@@ -864,7 +864,7 @@ paths:
         - name: id
           in: query
           required: true
-          schema: { type: integer, format: int64 }
+          schema: { type: string, format: uuid }
           description: Subscription id
       responses:
         '200': { description: OK }
@@ -929,7 +929,7 @@ paths:
           in: query
           required: true
           schema: { type: string }
-          description: Entry status id (numeric) or synthetic e-{entryId}-{subscriptionId}
+          description: Entry status id (numeric) or synthetic e-{entryId}-{subscriptionUuid}
       responses:
         '200':
           content:

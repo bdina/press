@@ -1,6 +1,7 @@
 package press.backend.greader
 
 import press.backend.api.dto.ApiError
+import press.backend.repository.jdbc.ResourceId
 
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
@@ -10,7 +11,7 @@ import scala.util.Using
 
 final class GReaderSessionStore(ds: DataSource, ttlMs: Long):
 
-  def createSession(userId: Long, username: String): String =
+  def createSession(userId: UUID, username: String): String =
     val secret = UUID.randomUUID().toString.replace("-", "")
     val key = s"${username.trim}${GReaderSessionStore.AuthKeyPartSeparator}$secret"
     val now = System.currentTimeMillis
@@ -22,7 +23,7 @@ final class GReaderSessionStore(ds: DataSource, ttlMs: Long):
             "DELETE FROM greader_session WHERE user_id = ? AND ? - created_at > ?"
           )
         ): st =>
-          st.setLong(1, userId)
+          ResourceId.setUuid(st, 1, userId)
           st.setLong(2, now)
           st.setLong(3, ttlMs)
           (st.executeUpdate(): Unit)
@@ -32,7 +33,7 @@ final class GReaderSessionStore(ds: DataSource, ttlMs: Long):
           )
         ): st =>
           st.setString(1, key)
-          st.setLong(2, userId)
+          ResourceId.setUuid(st, 2, userId)
           st.setLong(3, now)
           (st.executeUpdate(): Unit)
         c.commit()
@@ -42,14 +43,14 @@ final class GReaderSessionStore(ds: DataSource, ttlMs: Long):
           c.rollback()
           throw e
 
-  def userIdForAuth(headerValue: String): Option[(Long, String)] =
+  def userIdForAuth(headerValue: String): Option[(UUID, String)] =
     val v0 = headerValue.trim
     val v =
       val low = v0.toLowerCase
       val p = "googlelogin auth="
       if low.startsWith(p) then v0.substring(p.length).trim
       else v0
-    def lookupKey(lookup: String): Option[(Long, String)] =
+    def lookupKey(lookup: String): Option[(UUID, String)] =
       Using.resource(ds.getConnection): c =>
         Using.resource(
           c.prepareStatement("SELECT user_id, created_at, auth_key FROM greader_session WHERE auth_key = ?")
@@ -58,7 +59,7 @@ final class GReaderSessionStore(ds: DataSource, ttlMs: Long):
           Using.resource(st.executeQuery()): rs =>
             if !rs.next() then None
             else
-              val uid = rs.getLong(1)
+              val uid = ResourceId.getUuid(rs, 1)
               val created = rs.getLong(2)
               val canonicalKey = rs.getString(3)
               val now = System.currentTimeMillis

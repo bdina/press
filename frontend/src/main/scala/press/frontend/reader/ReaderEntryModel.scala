@@ -44,9 +44,9 @@ object ReaderEntryModel:
       .map(_.value.count(ev => !ev.obj.get("read").exists(_.bool)))
       .getOrElse(0)
 
-  def entryLogicalKey(entryJson: Value): Option[(Long, String)] =
+  def entryLogicalKey(entryJson: Value): Option[(String, String)] =
     for
-      fid <- entryJson.obj.get("feedId").collect { case Num(n) => n.toLong }
+      fid <- entryJson.obj.get("feedId").collect { case Str(s) if s.nonEmpty => s }
       guid <- entryJson.obj.get("guid").collect { case Str(s) if s.nonEmpty => s }
     yield (fid, guid)
 
@@ -67,7 +67,7 @@ object ReaderEntryModel:
     val incomingRows =
       incomingPage.obj.get("entries").collect { case arr: Arr => arr.value.toVector }.getOrElse(Vector.empty)
     val seenIds = scala.collection.mutable.HashSet.empty[String]
-    val seenLogical = scala.collection.mutable.HashSet.empty[(Long, String)]
+    val seenLogical = scala.collection.mutable.HashSet.empty[(String, String)]
     val merged =
       (existingRows ++ incomingRows).flatMap: row =>
         val id = entryIdString(row)
@@ -198,7 +198,7 @@ object ReaderEntryModel:
         cp.obj.get("entries") match
           case Some(arr: Arr) =>
             val seenIds = scala.collection.mutable.HashSet.empty[String]
-            val seenLogical = scala.collection.mutable.HashSet.empty[(Long, String)]
+            val seenLogical = scala.collection.mutable.HashSet.empty[(String, String)]
             val updated = arr.value.flatMap: ev =>
               val matches =
                 entryIdString(ev) == oldId || sameLogicalEntry(ev, canonicalEntry)
@@ -264,7 +264,7 @@ object ReaderEntryModel:
     else
       val canonicalRead = canonicalEntry.obj.get("read").exists(_.bool)
       val seenIds = scala.collection.mutable.HashSet.empty[String]
-      val seenLogical = scala.collection.mutable.HashSet.empty[(Long, String)]
+      val seenLogical = scala.collection.mutable.HashSet.empty[(String, String)]
       retained.flatMap: row =>
         val matches = entryIdString(row) == oldId || sameLogicalEntry(row, canonicalEntry)
         if matches && !canonicalRead then None
