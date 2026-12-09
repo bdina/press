@@ -252,3 +252,23 @@ final class RssHttpFetchSpec extends AnyFunSuite, Matchers:
       val req = server.takeRequest()
       req.getHeader("If-None-Match") shouldBe "\"cached\""
     finally server.shutdown()
+
+  test("fetch rejects empty HTTP 200 response body"):
+    val server = MockWebServer()
+    server.enqueue(MockResponse().setResponseCode(200).setBody(""))
+    server.start()
+    try
+      RssHttpFetch.fetch(server.url("/rss.aspx").toString) shouldBe Left(
+        "empty response body (not an RSS or Atom feed)"
+      )
+    finally server.shutdown()
+
+  test("fetch rejects whitespace-only HTTP 200 response body"):
+    val server = MockWebServer()
+    server.enqueue(MockResponse().setResponseCode(200).setBody("  \r\n\t "))
+    server.start()
+    try
+      RssHttpFetch.fetchOrDiscover(server.url("/rss.aspx").toString) shouldBe Left(
+        "empty response body (not an RSS or Atom feed)"
+      )
+    finally server.shutdown()

@@ -53,16 +53,47 @@ object FeedService:
       bodyHash: String
   )
 
+  private[backend] def sanitizeForLog(raw: String, maxLen: Int = 200): String =
+    val cleaned = raw.map(ch => if ch < ' ' || ch == 127 then ' ' else ch).trim
+    if cleaned.length <= maxLen then cleaned
+    else cleaned.take(maxLen - 3) + "..."
+
+  private[backend] def urlForLog(rawUrl: String): String =
+    val trimmed = rawUrl.trim
+    val withoutUserInfo =
+      try
+        val uri = java.net.URI.create(trimmed)
+        if uri.getRawUserInfo != null then
+          val portPart = if uri.getPort >= 0 then s":${uri.getPort}" else ""
+          val pathPart = Option(uri.getRawPath).getOrElse("")
+          val queryPart = Option(uri.getRawQuery).map("?" + _).getOrElse("")
+          s"${Option(uri.getScheme).getOrElse("")}://${Option(uri.getHost).getOrElse("")}$portPart$pathPart$queryPart"
+        else trimmed
+      catch case _: Exception => trimmed
+    sanitizeForLog(withoutUserInfo, maxLen = 160)
+
   private def fetchAndParseFeed(url: String, maxFeedBytes: Int): Either[ApiError, ParsedFeedFetch] =
     RssHttpFetch.fetchOrDiscover(url, maxFeedBytes) match
-      case Left(msg) => Left(ApiError(msg, Some("FETCH_FAILED")))
+      case Left(msg) =>
+        log.warn("feedFetch failed url={} code={} reason={}", urlForLog(url), "FETCH_FAILED", sanitizeForLog(msg))
+        Left(ApiError(msg, Some("FETCH_FAILED")))
       case Right(RssHttpFetch.FetchResult.NotModified) =>
+        log.warn("feedFetch failed url={} code={} reason={}", urlForLog(url), "FETCH_FAILED", "unexpected 304 not modified")
         Left(ApiError("unexpected 304 not modified", Some("FETCH_FAILED")))
       case Right(RssHttpFetch.FetchResult.Modified(result)) =>
         val fetchedAt = Instant.now()
         val bodyHash = sha256Hex(result.bytes)
         RssParser.parse(result.bytes) match
-          case Left(msg) => Left(ApiError(msg, Some("PARSE_FAILED")))
+          case Left(msg) =>
+            log.warn(
+              "feedParse failed url={} resolvedUrl={} bytes={} code={} reason={}",
+              urlForLog(url),
+              urlForLog(result.resolvedUrl),
+              java.lang.Integer.valueOf(result.bytes.length),
+              "PARSE_FAILED",
+              sanitizeForLog(msg)
+            )
+            Left(ApiError(msg, Some("PARSE_FAILED")))
           case Right((title, link, items)) =>
             Right(
               ParsedFeedFetch(
@@ -342,6 +373,12 @@ object FeedService:
     RssHttpFetch.fetch(rssUrl, maxFeedBytes, cachedEtag, cachedLastMod) match
       case Left(msg) =>
         val failedAt = Instant.now()
+        log.warn(
+          "refreshSingleFeed fetchFailed feedId={} url={} reason={}",
+          java.lang.Long.valueOf(feedId),
+          urlForLog(rssUrl),
+          sanitizeForLog(msg)
+        )
         Using.resource(ds.getConnection): c =>
           JdbcFeedRepository.recordFetchFailure(c, feedId, msg)
         cache.recordFeedRefreshInMemory(feedId, failedAt, persistedToDb = true, Some(failedAt))
@@ -384,6 +421,13 @@ object FeedService:
           RssParser.parse(fetched.bytes) match
             case Left(msg) =>
               val failedAt = Instant.now()
+              log.warn(
+                "refreshSingleFeed parseFailed feedId={} url={} bytes={} reason={}",
+                java.lang.Long.valueOf(feedId),
+                urlForLog(rssUrl),
+                java.lang.Long.valueOf(fetchedBytes),
+                sanitizeForLog(msg)
+              )
               Using.resource(ds.getConnection): c =>
                 JdbcFeedRepository.recordFetchFailure(c, feedId, msg)
               cache.recordFeedRefreshInMemory(feedId, failedAt, persistedToDb = true, Some(failedAt))

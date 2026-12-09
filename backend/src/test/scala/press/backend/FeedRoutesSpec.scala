@@ -154,6 +154,34 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
         info.title shouldBe Some("Test Feed")
     finally server.shutdown()
 
+  test("feed fetch reports FETCH_FAILED when upstream returns empty HTTP 200 body"):
+    val server = MockWebServer()
+    server.enqueue(MockResponse().setResponseCode(200).setBody(""))
+    server.start()
+    try
+      val feedUrl = server.url("/rss.aspx").toString
+      val (route, _, _) = routeWithDs("press_feed_routes_empty_body")
+      Post(
+        "/rest/user/initialSetup",
+        HttpEntity(ContentTypes.`application/json`, """{"name":"u_empty","password":"secret12","email":"a@b.c"}""")
+      ) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      val creds = BasicHttpCredentials("u_empty", "secret12")
+      Post(
+        "/rest/feed/fetch",
+        HttpEntity(ContentTypes.`application/json`, s"""{"url":"$feedUrl"}""")
+      ) ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.InternalServerError
+        val err = responseAs[ApiError]
+        err.code shouldBe Some("FETCH_FAILED")
+        err.error shouldBe "empty response body (not an RSS or Atom feed)"
+    finally server.shutdown()
+
+  test("feed log URL sanitizer strips credentials and control characters"):
+    press.backend.service.FeedService.urlForLog("https://alice:s3cr3t@example.com/rss?a=1") shouldBe
+      "https://example.com/rss?a=1"
+    press.backend.service.FeedService.sanitizeForLog("bad\r\nline\tmsg") shouldBe "bad  line msg"
+
   test("subscribe follows redirect then succeeds when final response is RSS"):
     val server = MockWebServer()
     server.start()

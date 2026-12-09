@@ -32,9 +32,16 @@ object RssHttpFetch:
     else 5_242_880
 
   private def urlForLog(uri: URI): String =
-    val s = uri.toString
-    if s.length <= 96 then s
-    else s.take(93) + "..."
+    val base =
+      if uri.getRawUserInfo != null then
+        val portPart = if uri.getPort >= 0 then s":${uri.getPort}" else ""
+        val pathPart = Option(uri.getRawPath).getOrElse("")
+        val queryPart = Option(uri.getRawQuery).map("?" + _).getOrElse("")
+        s"${Option(uri.getScheme).getOrElse("")}://${Option(uri.getHost).getOrElse("")}$portPart$pathPart$queryPart"
+      else uri.toString
+    val cleaned = base.map(ch => if ch < ' ' || ch == 127 then ' ' else ch)
+    if cleaned.length <= 96 then cleaned
+    else cleaned.take(93) + "..."
 
   private val client =
     HttpClient
@@ -134,7 +141,10 @@ object RssHttpFetch:
             log.debug("rssFetch tooLarge url={} message={}", urlForLog(uri), msg)
             Left(msg)
           case Right(body) =>
-            if responseAppearsHtml(resp, body) then
+            if isBlankBody(body) then
+              log.debug("rssFetch emptyBody status={} url={}", java.lang.Integer.valueOf(code), urlForLog(uri))
+              Left("empty response body (not an RSS or Atom feed)")
+            else if responseAppearsHtml(resp, body) then
               if allowDiscovery then
                 val discovered = FeedDiscovery.discoverFeedUrls(uri, body)
                 discovered.headOption match
@@ -224,6 +234,9 @@ object RssHttpFetch:
           case None => Right(resolved)
       catch case _: IllegalArgumentException =>
         Left("bad redirect target: could not parse Location URL")
+
+  private def isBlankBody(body: Array[Byte]): Boolean =
+    body.forall(b => b == ' ' || b == '\t' || b == '\r' || b == '\n')
 
   private def responseAppearsHtml(resp: HttpResponse[?], body: Array[Byte]): Boolean =
     val ct =
