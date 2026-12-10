@@ -1030,3 +1030,81 @@ final class GReaderRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
     Get("/api/greader.php/reader/api/0/unread-count?output=json") ~> addHeader(authH) ~> route ~> check:
       status shouldBe StatusCodes.OK
       responseAs[String].parseJson.asJsObject.fields("max").asInstanceOf[JsNumber].value.toInt shouldBe 0
+
+  test("subscription list normalizes feed-only or missing htmlUrl to site origin root for favicon discovery"):
+    GReaderService.resolveHtmlUrl(
+      Some("https://unhwildcats.com/rss/"),
+      "https://unhwildcats.com/api/v2/rss/xml"
+    ) shouldBe "https://unhwildcats.com/"
+    GReaderService.resolveHtmlUrl(
+      Some("https://example.com/feed.xml"),
+      "https://example.com/feed.xml"
+    ) shouldBe "https://example.com/"
+    GReaderService.resolveHtmlUrl(
+      None,
+      "https://example.com/api/v2/rss/xml"
+    ) shouldBe "https://example.com/"
+    GReaderService.resolveHtmlUrl(
+      Some("https://www.nhpr.org/latest-from-nhpr-rss"),
+      "https://www.nhpr.org/latest-from-nhpr-rss.rss"
+    ) shouldBe "https://www.nhpr.org/latest-from-nhpr-rss"
+    GReaderService.resolveHtmlUrl(
+      Some("https://example.com/blog"),
+      "https://example.com/blog/feed"
+    ) shouldBe "https://example.com/blog"
+
+    val (route, ds) = routeWithDataSource("greader_html_url_norm")
+    Post(
+      "/rest/user/initialSetup",
+      HttpEntity(ContentTypes.`application/json`, """{"name":"hnorm","password":"webpass123","email":"h@ex"}""")
+    ) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+    val web = BasicHttpCredentials("hnorm", "webpass123")
+    var apiPass = ""
+    Post(
+      "/rest/user/profile",
+      HttpEntity(
+        ContentTypes.`application/json`,
+        """{"currentPassword":"webpass123","generateReaderApiPassword":true}"""
+      )
+    ) ~> addCredentials(web) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      apiPass = responseAs[String].parseJson.convertTo[ProfileSaveResponse].readerApiPassword.getOrElse(
+        fail("expected generated reader API password")
+      )
+    var authVal = ""
+    Get(s"/api/greader.php/accounts/ClientLogin?Email=hnorm&Passwd=$apiPass") ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      authVal = responseAs[String].linesIterator.find(_.startsWith("Auth=")).getOrElse(fail("no Auth")).stripPrefix("Auth=").trim
+    val authH = RawHeader("Authorization", s"GoogleLogin auth=$authVal")
+
+    val userId = userIdByName(ds, "hnorm")
+    Using.resource(ds.getConnection): c =>
+      val feedId = ResourceId.newId()
+      Using.resource(
+        c.prepareStatement("INSERT INTO feed (id, rss_url, title, link, error_count) VALUES (?, ?, ?, ?, 0)")
+      ): st =>
+        ResourceId.setUuid(st, 1, feedId)
+        st.setString(2, "https://unhwildcats.com/api/v2/rss/xml")
+        st.setString(3, "UNH Athletics")
+        st.setString(4, "https://unhwildcats.com/rss/")
+        val _ = st.executeUpdate()
+      Using.resource(
+        c.prepareStatement(
+          """INSERT INTO feed_subscription (id, user_id, feed_id, category_id, title, position)
+            |VALUES (?, ?, ?, NULL, ?, 0)""".stripMargin
+        )
+      ): st =>
+        ResourceId.setUuid(st, 1, ResourceId.newId())
+        ResourceId.setUuid(st, 2, userId)
+        ResourceId.setUuid(st, 3, feedId)
+        st.setString(4, "UNH Athletics")
+        val _ = st.executeUpdate()
+      c.commit()
+
+    Get("/api/greader.php/reader/api/0/subscription/list?output=json") ~>
+      addHeader(authH) ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      val subs = responseAs[String].parseJson.asJsObject.fields("subscriptions").asInstanceOf[JsArray].elements
+      subs should have length 1
+      subs.head.asJsObject.fields("htmlUrl").asInstanceOf[JsString].value shouldBe "https://unhwildcats.com/"

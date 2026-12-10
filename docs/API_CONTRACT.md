@@ -26,7 +26,8 @@ response—copy it into NetNewsWire. You can **Clear** the password there as wel
   wire; the server still stores sessions with an internal separator). Use the **Auth** value in the `Authorization`
   header.
 - **Reader routes** (after `ClientLogin`, with `Authorization: GoogleLogin auth=…`): include `user-info`, `tag/list`
-  (starred, reading-list, Uncategorized, then user folders), `subscription/list`, `unread-count` (optional query
+  (starred, reading-list, Uncategorized, then user folders), `subscription/list` (normalizing feed-only or missing
+  `<link>` values to the site origin root for `htmlUrl` so clients resolve favicons cleanly), `unread-count` (optional query
   `all=true` to include zero-count rows), `stream/items/ids`, `stream/items/contents` (including read/starred state
   tags in `categories`), `edit-tag` (supports multiple `i`, `a`, and `r` form fields in one transaction), `mark-all-as-read`
   (supports `s` stream ID and optional `ts` cutoff), subscription `quickadd` (URL may be in the **query** `quickadd=` as

@@ -122,7 +122,7 @@ object GReaderService:
           "title" -> JsString(s.title),
           "categories" -> JsArray(catJs),
           "url" -> JsString(s.rssUrl),
-          "htmlUrl" -> JsString(feedLinkForFeed(c, s.feedId).getOrElse(s.rssUrl))
+          "htmlUrl" -> JsString(resolveHtmlUrl(feedLinkForFeed(c, s.feedId), s.rssUrl))
         )
       .toVector)
       JsObject("subscriptions" -> arr).compactPrint
@@ -133,6 +133,53 @@ object GReaderService:
       Using.resource(st.executeQuery()): rs =>
         if !rs.next() then None
         else Option(rs.getString(1)).filter(_.nonEmpty)
+
+  private[backend] def resolveHtmlUrl(feedLink: Option[String], rssUrl: String): String =
+    val rssTrim = rssUrl.trim
+    val candidateOpt = feedLink.map(_.trim).filter(_.nonEmpty)
+    candidateOpt match
+      case Some(link) if link != rssTrim =>
+        parseHttpUri(link) match
+          case Some(uri) if !looksLikeFeedUrl(uri) => link
+          case Some(uri) => originRootOf(uri).orElse(parseHttpUri(rssTrim).flatMap(originRootOf)).getOrElse(rssTrim)
+          case None => parseHttpUri(rssTrim).flatMap(originRootOf).getOrElse(rssTrim)
+      case _ =>
+        parseHttpUri(rssTrim).flatMap(originRootOf).getOrElse(rssTrim)
+
+  private def parseHttpUri(raw: String): Option[java.net.URI] =
+    scala.util.Try(java.net.URI.create(raw)).toOption.filter: uri =>
+      val scheme = Option(uri.getScheme).map(_.toLowerCase(java.util.Locale.ROOT)).getOrElse("")
+      (scheme == "http" || scheme == "https") && Option(uri.getHost).exists(_.trim.nonEmpty)
+
+  private def originRootOf(uri: java.net.URI): Option[String] =
+    scala.util.Try(
+      new java.net.URI(
+        uri.getScheme.toLowerCase(java.util.Locale.ROOT),
+        null,
+        uri.getHost,
+        uri.getPort,
+        "/",
+        null,
+        null
+      ).toString
+    ).toOption
+
+  private def looksLikeFeedUrl(uri: java.net.URI): Boolean =
+    val normPath = Option(uri.getRawPath).getOrElse("").toLowerCase(java.util.Locale.ROOT).stripSuffix("/")
+    normPath == "/rss" ||
+      normPath == "/feed" ||
+      normPath == "/feeds" ||
+      normPath == "/atom" ||
+      normPath == "/rss2" ||
+      normPath == "/rss.aspx" ||
+      normPath == "/feed.aspx" ||
+      normPath.endsWith(".xml") ||
+      normPath.endsWith(".rss") ||
+      normPath.endsWith(".atom") ||
+      normPath.endsWith("/rss") ||
+      normPath.endsWith("/feed") ||
+      normPath.endsWith("/atom") ||
+      normPath.contains("/rss/")
 
   def tagListJson(ds: DataSource, userId: UUID): String =
     Using.resource(ds.getConnection): c =>
