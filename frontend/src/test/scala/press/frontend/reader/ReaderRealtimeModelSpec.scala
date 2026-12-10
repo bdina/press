@@ -15,3 +15,16 @@ final class ReaderRealtimeModelSpec extends AnyFunSuite, Matchers:
     ReaderRealtimeModel.parseUiUpdateSignal(
       """{"treeChanged":false,"entriesChanged":true,"source":"greader.editTag","heartbeat":false}"""
     ) shouldBe Some((false, true))
+
+  test("shouldSyncOnFocus allows first sync and respects cooldown window"):
+    ReaderRealtimeModel.shouldSyncOnFocus(None, 10000.0) shouldBe true
+    ReaderRealtimeModel.shouldSyncOnFocus(Some(10000.0), 14999.0) shouldBe false
+    ReaderRealtimeModel.shouldSyncOnFocus(Some(10000.0), 15000.0) shouldBe true
+    ReaderRealtimeModel.shouldSyncOnFocus(Some(10000.0), 9000.0) shouldBe true
+
+  test("shouldReconnectSse triggers when handle is missing, closed, or stale past heartbeat window"):
+    ReaderRealtimeModel.shouldReconnectSse(hasHandle = false, isClosed = false, Some(10000.0), 11000.0) shouldBe true
+    ReaderRealtimeModel.shouldReconnectSse(hasHandle = true, isClosed = true, Some(10000.0), 11000.0) shouldBe true
+    ReaderRealtimeModel.shouldReconnectSse(hasHandle = true, isClosed = false, Some(10000.0), 69999.0) shouldBe false
+    ReaderRealtimeModel.shouldReconnectSse(hasHandle = true, isClosed = false, Some(10000.0), 70000.0) shouldBe true
+    ReaderRealtimeModel.shouldReconnectSse(hasHandle = true, isClosed = false, None, 10000.0) shouldBe false

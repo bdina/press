@@ -137,6 +137,11 @@ object ReaderPage:
     @volatile var closeHandle: Option[ApiClient.EventSourceHandle] = None
     @volatile var reconnectHandle: Option[Int] = None
     @volatile var eventDebounceHandle: Option[Int] = None
+    @volatile var lastEventAtMs: Option[Double] = None
+    @volatile var lastSyncAtMs: Option[Double] = None
+    @volatile var visListener: Option[js.Function1[dom.Event, Unit]] = None
+    @volatile var focusListener: Option[js.Function1[dom.Event, Unit]] = None
+    @volatile var onlineListener: Option[js.Function1[dom.Event, Unit]] = None
     def clearReconnect(): Unit =
       reconnectHandle.foreach(dom.window.clearTimeout)
       reconnectHandle = None
@@ -146,7 +151,16 @@ object ReaderPage:
     def closeEventSource(): Unit =
       closeHandle.foreach(_.close())
       closeHandle = None
+      lastEventAtMs = None
+    def clearListeners(): Unit =
+      visListener.foreach(fn => dom.document.removeEventListener("visibilitychange", fn))
+      visListener = None
+      focusListener.foreach(fn => dom.window.removeEventListener("focus", fn))
+      focusListener = None
+      onlineListener.foreach(fn => dom.window.removeEventListener("online", fn))
+      onlineListener = None
     def clearAll(): Unit =
+      clearListeners()
       closeEventSource()
       clearReconnect()
       clearDebounce()
@@ -262,6 +276,7 @@ object ReaderPage:
           val intervalMs = ctx.props.treeReloadIntervalMs
           val onLogoutCb = ctx.props.onLogout
           def runSync(): Unit =
+            ReaderRealtimeSync.lastSyncAtMs = Some(js.Date.now())
             Session.load() match
               case None => ()
               case Some(c) =>
@@ -329,6 +344,8 @@ object ReaderPage:
               )
             ReaderRealtimeSync.eventDebounceHandle = Some(h)
           def connectSse(): Unit =
+            ReaderRealtimeSync.closeEventSource()
+            ReaderRealtimeSync.clearReconnect()
             Session.load() match
               case None => ()
               case Some(c) =>
@@ -337,6 +354,7 @@ object ReaderPage:
                     ApiClient.openUiEvents(
                       token,
                       onMessage = raw =>
+                        ReaderRealtimeSync.lastEventAtMs = Some(js.Date.now())
                         ReaderRealtimeModel.parseUiUpdateSignal(raw).foreach: (treeChanged, entriesChanged) =>
                           if treeChanged || entriesChanged then runSyncDebounced(),
                       onError = () =>
@@ -350,7 +368,9 @@ object ReaderPage:
                         val rh = dom.window.setTimeout(() => connectSse(), ReaderRealtimeModel.sseReconnectAfterOpenMs)
                         ReaderRealtimeSync.reconnectHandle = Some(rh)
                       case Right(handle) =>
+                        ReaderRealtimeSync.closeEventSource()
                         ReaderRealtimeSync.closeHandle = Some(handle)
+                        ReaderRealtimeSync.lastEventAtMs = Some(js.Date.now())
                   case Success(Left(_)) =>
                     ReaderRealtimeSync.clearReconnect()
                     val rh = dom.window.setTimeout(() => connectSse(), ReaderRealtimeModel.sseReconnectAfterTokenMs)
@@ -359,12 +379,35 @@ object ReaderPage:
                     ReaderRealtimeSync.clearReconnect()
                     val rh = dom.window.setTimeout(() => connectSse(), ReaderRealtimeModel.sseReconnectAfterTokenMs)
                     ReaderRealtimeSync.reconnectHandle = Some(rh)
+          def ensureSseHealthy(nowMs: Double): Unit =
+            val handleOpt = ReaderRealtimeSync.closeHandle
+            val closed = handleOpt.exists(_.isClosed())
+            if ReaderRealtimeModel.shouldReconnectSse(handleOpt.isDefined, closed, ReaderRealtimeSync.lastEventAtMs, nowMs)
+            then connectSse()
           val visHandler: js.Function1[dom.Event, Unit] =
             (_: dom.Event) =>
+              if dom.document.visibilityState == "visible" then
+                val now = js.Date.now()
+                runSync()
+                ensureSseHealthy(now)
+          val focusHandler: js.Function1[dom.Event, Unit] =
+            (_: dom.Event) =>
+              if dom.document.visibilityState == "visible" then
+                val now = js.Date.now()
+                if ReaderRealtimeModel.shouldSyncOnFocus(ReaderRealtimeSync.lastSyncAtMs, now) then runSync()
+                ensureSseHealthy(now)
+          val onlineHandler: js.Function1[dom.Event, Unit] =
+            (_: dom.Event) =>
               if dom.document.visibilityState == "visible" then runSync()
-          dom.document.addEventListener("visibilitychange", visHandler)
+              connectSse()
           ReaderPageSync.clearPoll()
           ReaderRealtimeSync.clearAll()
+          dom.document.addEventListener("visibilitychange", visHandler)
+          dom.window.addEventListener("focus", focusHandler)
+          dom.window.addEventListener("online", onlineHandler)
+          ReaderRealtimeSync.visListener = Some(visHandler)
+          ReaderRealtimeSync.focusListener = Some(focusHandler)
+          ReaderRealtimeSync.onlineListener = Some(onlineHandler)
           connectSse()
           if intervalMs > 0 then
             val h = dom.window.setInterval(

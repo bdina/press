@@ -17,7 +17,7 @@ enum AuthHeaderChoice:
   case Anonymous
 
 object ApiClient:
-  final case class EventSourceHandle(close: () => Unit)
+  final case class EventSourceHandle(close: () => Unit, isClosed: () => Boolean = () => false)
 
   private val uiEventsSseEventName = "ui-update"
 
@@ -297,10 +297,13 @@ object ApiClient:
         es.addEventListener(uiEventsSseEventName, onUiUpdate)
         es.onerror = (_: dom.Event) => onError()
         Right(
-          EventSourceHandle(() =>
-            es.removeEventListener(uiEventsSseEventName, onUiUpdate)
-            es.close()
-            ()
+          EventSourceHandle(
+            close = () =>
+              es.removeEventListener(uiEventsSseEventName, onUiUpdate)
+              es.close()
+              ()
+            ,
+            isClosed = () => es.readyState == dom.EventSource.CLOSED
           )
         )
     catch
