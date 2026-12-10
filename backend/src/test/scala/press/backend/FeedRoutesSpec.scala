@@ -1,8 +1,10 @@
 package press.backend
 
 import com.typesafe.config.ConfigFactory
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.apache.pekko.http.scaladsl.model.ContentTypes
 import org.apache.pekko.http.scaladsl.model.HttpCharsets
 import org.apache.pekko.http.scaladsl.model.HttpEntity
@@ -161,8 +163,12 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
 
   test("feed fetch reports FETCH_FAILED when upstream returns empty HTTP 200 body"):
     val server = MockWebServer()
-    server.enqueue(MockResponse().setResponseCode(200).setBody(""))
-    server.start()
+    server.setDispatcher(new Dispatcher:
+      override def dispatch(request: RecordedRequest): MockResponse =
+        if request.getPath == "/rss.aspx" then MockResponse().setResponseCode(200).setBody("")
+        else MockResponse().setResponseCode(404)
+    )
+    server.start(java.net.InetAddress.getLoopbackAddress, 0)
     try
       val feedUrl = server.url("/rss.aspx").toString
       val (route, _, _) = routeWithDs("press_feed_routes_empty_body")
@@ -273,12 +279,15 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
 
   test("subscribe returns service unavailable when response is HTML not a feed"):
     val server = MockWebServer()
-    server.enqueue(
-      MockResponse()
-        .setBody("<html><body>home</body></html>")
-        .addHeader("Content-Type", "text/html; charset=utf-8")
+    server.setDispatcher(new Dispatcher:
+      override def dispatch(request: RecordedRequest): MockResponse =
+        if request.getPath == "/page" then
+          MockResponse()
+            .setBody("<html><body>home</body></html>")
+            .addHeader("Content-Type", "text/html; charset=utf-8")
+        else MockResponse().setResponseCode(404)
     )
-    server.start()
+    server.start(java.net.InetAddress.getLoopbackAddress, 0)
     try
       val feedUrl = server.url("/page").toString
       val (route, _, _) = routeWithDs("press_feed_routes_html")
@@ -808,4 +817,56 @@ final class FeedRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
         HttpEntity(ContentTypes.`application/json`, s"""{"id":"$subId"}""")
       ) ~> addCredentials(intruder) ~> route ~> check:
         status shouldBe StatusCodes.NotFound
+    finally server.shutdown()
+
+  test("feed fetch discovers /rss fallback from empty /rss.aspx and uses homepage title when feed title is empty"):
+    val untitledRss =
+      """<?xml version="1.0" encoding="UTF-8"?>
+        |<rss version="2.0"><channel><title /><link>https://unhwildcats.com/rss/</link><description />
+        |<item><title>Game Day</title><link>https://unhwildcats.com/story/1</link><guid>s1</guid></item>
+        |</channel></rss>""".stripMargin
+    val server = MockWebServer()
+    server.setDispatcher(new Dispatcher:
+      override def dispatch(request: RecordedRequest): MockResponse =
+        request.getPath match
+          case "/rss.aspx" => MockResponse().setResponseCode(200).setBody("")
+          case "/" =>
+            MockResponse()
+              .setResponseCode(200)
+              .addHeader("Content-Type", "text/html; charset=utf-8")
+              .setBody("<html><head><title>UNH Athletics</title></head><body>Home</body></html>")
+          case "/rss" => MockResponse().setResponseCode(302).addHeader("Location", "/api/v2/rss/xml")
+          case "/api/v2/rss/xml" =>
+            MockResponse()
+              .setResponseCode(200)
+              .addHeader("Content-Type", "application/xml; charset=utf-8")
+              .setBody(untitledRss)
+          case _ => MockResponse().setResponseCode(404)
+    )
+    server.start(java.net.InetAddress.getLoopbackAddress, 0)
+    try
+      val (route, _, _) = routeWithDs("press_feed_unh_discovery")
+      Post(
+        "/rest/user/initialSetup",
+        HttpEntity(ContentTypes.`application/json`, """{"name":"unh","password":"secret12","email":"u@b.c"}""")
+      ) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+      val creds = BasicHttpCredentials("unh", "secret12")
+      Post(
+        "/rest/feed/fetch",
+        HttpEntity(ContentTypes.`application/json`, s"""{"url":"${server.url("/rss.aspx")}"}""")
+      ) ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+        val info = responseAs[FeedInfo]
+        info.url shouldBe server.url("/api/v2/rss/xml").toString
+        info.title shouldBe Some("UNH Athletics")
+      // Direct fetch of untitled feed falls back to hostname rather than raw feed link URL
+      Post(
+        "/rest/feed/fetch",
+        HttpEntity(ContentTypes.`application/json`, s"""{"url":"${server.url("/api/v2/rss/xml")}"}""")
+      ) ~> addCredentials(creds) ~> route ~> check:
+        status shouldBe StatusCodes.OK
+        val info = responseAs[FeedInfo]
+        info.url shouldBe server.url("/api/v2/rss/xml").toString
+        info.title shouldBe Some(server.getHostName.stripPrefix("www."))
     finally server.shutdown()

@@ -32,6 +32,10 @@
 | 9 | `V009__entry_listing_indexes.sql` | Adds performance indexes: `idx_feed_entry_feed_inserted_at` on `feed_entry(feed_id, inserted_at)`, `idx_fes_user_entry` on `feed_entry_status(user_id, entry_id)`, and `idx_fes_user_starred` on `feed_entry_status(user_id, starred)`. |
 | 10 | `V010__uuid_resource_ids.sql` | Migrates primary and foreign keys for `press_user`, `feed_category`, `feed`, and `feed_subscription` (and all referencing FK columns across `user_role`, `user_settings`, `greader_session`, `feed_entry`, `feed_entry_status`, `feed_entry_tag`) from `BIGINT` identity keys to native H2 `UUID` (RFC 9562 UUIDv7 via `RANDOM_UUID(7)`), preserving existing configuration, posts, statuses, and tags in-place while keeping `feed_entry.id` and `feed_entry_status.id` as `BIGINT` for Google Reader / NetNewsWire compatibility. |
 
+### Post-V010 note for Google Reader / NetNewsWire clients
+
+Because `V010` changes subscription stream identifiers from integer `feed/<id>` values to UUIDv7 `feed/<uuid>` values while preserving `feed_entry_status.id`, existing Google Reader / FreshRSS clients (such as NetNewsWire) may retain locally cached articles tied to removed integer `feed/<id>` keys. If unread counts appear out of sync after upgrading an existing database through `V010`, remove and re-add the FreshRSS account in the client once to rebuild its local feed-to-article mapping cleanly (or click **Mark all as read** in the Press web UI for older items; all newly synced articles use the new `feed/<uuid>` identifiers automatically).
+
 ## H2 specifics
 
 - Use **FILE** database for persistence: `jdbc:h2:./data/press` (relative to working directory).

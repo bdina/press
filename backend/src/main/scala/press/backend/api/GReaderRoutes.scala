@@ -49,8 +49,8 @@ object GReaderRoutes:
   private def foldFormMap(pairs: List[(String, String)]): Map[String, String] =
     pairs.foldLeft(Map.empty[String, String])((acc, kv) => acc.updated(kv._1, kv._2))
 
-  private def itemIs(pairs: List[(String, String)]): List[String] =
-    pairs.collect { case ("i", v) => v }
+  private def formValues(pairs: List[(String, String)], key: String): List[String] =
+    pairs.collect { case (k, v) if k == key => v }
 
   private def withGReaderUser(sessions: GReaderSessionStore, blockingEc: ExecutionContext): Directive1[(UUID, String)] =
     (extractRequest & optionalHeaderValueByName("Authorization")).tflatMap: (req, optHeader) =>
@@ -92,7 +92,8 @@ object GReaderRoutes:
 
   private def completeBool(blockingEc: ExecutionContext)(work: => Boolean): Route =
     onSuccess(RouteBlocking.run(work)(using blockingEc)): ok =>
-      if ok then complete(StatusCodes.OK) else complete(StatusCodes.BadRequest)
+      if ok then complete(StatusCodes.OK, HttpEntity(ContentTypes.`text/plain(UTF-8)`, "OK"))
+      else complete(StatusCodes.BadRequest)
 
   def build(ds: DataSource, sessions: GReaderSessionStore, blockingEc: ExecutionContext): Route =
     def rb[A](body: => A) = RouteBlocking.run(body)(using blockingEc)
@@ -163,11 +164,26 @@ object GReaderRoutes:
               path("reader" / "api" / "0" / "stream" / "items" / "contents"):
                 post:
                   withValidActionTokenForm(sessions, authKey, blockingEc): (pairs, _) =>
-                    completeJson(blockingEc)(GReaderService.streamItemsContentsJson(ds, userId, itemIs(pairs))),
+                    completeJson(blockingEc)(GReaderService.streamItemsContentsJson(ds, userId, formValues(pairs, "i"))),
               path("reader" / "api" / "0" / "edit-tag"):
                 post:
-                  withValidActionTokenForm(sessions, authKey, blockingEc): (pairs, m) =>
-                    completeBool(blockingEc)(GReaderService.editTag(ds, userId, itemIs(pairs), m)),
+                  withValidActionTokenForm(sessions, authKey, blockingEc): (pairs, _) =>
+                    completeBool(blockingEc)(
+                      GReaderService.editTag(
+                        ds,
+                        userId,
+                        formValues(pairs, "i"),
+                        formValues(pairs, "a").toSet,
+                        formValues(pairs, "r").toSet
+                      )
+                    ),
+              path("reader" / "api" / "0" / "mark-all-as-read"):
+                post:
+                  withValidActionTokenForm(sessions, authKey, blockingEc): (_, m) =>
+                    val tsOpt = m.get("ts").map(_.trim).filter(_.nonEmpty).flatMap(_.toLongOption)
+                    completeBool(blockingEc)(
+                      GReaderService.markAllAsRead(ds, userId, m.getOrElse("s", ""), tsOpt)
+                    ),
               path("reader" / "api" / "0" / "subscription" / "quickadd"):
                 post:
                   parameters("quickadd".?): quickQuery =>

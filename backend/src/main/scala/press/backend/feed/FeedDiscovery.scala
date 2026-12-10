@@ -8,8 +8,56 @@ import scala.util.matching.Regex
 object FeedDiscovery:
   private val LinkTagPattern: Regex = """(?is)<link\b([^>]+)>""".r
   private val AttrPattern: Regex = """(?is)\b([a-zA-Z0-9_\-:]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""".r
+  private val TitleTagPattern: Regex = """(?is)<title\b[^>]*>(.*?)</title>""".r
+  private val NumericEntityPattern: Regex = """&#(?:x([0-9a-fA-F]+)|(\d+));""".r
+  private val MaxPageTitleLength = 200
+
+  val WellKnownFeedPaths: List[String] =
+    List("/feed", "/rss", "/rss.xml", "/atom.xml", "/feed.xml", "/index.xml")
 
   final case class DiscoveredFeed(url: String, title: Option[String], mimeType: String)
+
+  def extractPageTitle(htmlBytes: Array[Byte]): Option[String] =
+    extractPageTitle(String(htmlBytes, StandardCharsets.UTF_8))
+
+  def extractPageTitle(html: String): Option[String] =
+    TitleTagPattern.findFirstMatchIn(html).flatMap: m =>
+      val decoded = decodeHtmlEntities(m.group(1))
+      val collapsed = decoded.replaceAll("""\s+""", " ").trim
+      if collapsed.isEmpty then None
+      else if collapsed.length <= MaxPageTitleLength then Some(collapsed)
+      else Some(collapsed.take(MaxPageTitleLength).trim)
+
+  def looksLikeFeedXml(bytes: Array[Byte]): Boolean =
+    if bytes.isEmpty then false
+    else
+      val n = bytes.length.min(2048)
+      val raw = String(bytes, 0, n, StandardCharsets.UTF_8)
+      val stripped = raw.stripPrefix("\uFEFF").trim.toLowerCase(Locale.ROOT)
+      if stripped.isEmpty || stripped.startsWith("<!doctype html") || stripped.startsWith("<html") then false
+      else
+        stripped.contains("<rss") ||
+        stripped.contains("<feed") ||
+        stripped.contains("<rdf:rdf")
+
+  private def decodeHtmlEntities(raw: String): String =
+    val numericDecoded = NumericEntityPattern.replaceAllIn(
+      raw,
+      m =>
+        val codeOpt =
+          Option(m.group(1)).flatMap(h => scala.util.Try(Integer.parseInt(h, 16)).toOption)
+            .orElse(Option(m.group(2)).flatMap(d => scala.util.Try(Integer.parseInt(d, 10)).toOption))
+        codeOpt.filter(cp => cp >= 0x20 && cp <= 0x10ffff && Character.isValidCodePoint(cp)) match
+          case Some(cp) => Regex.quoteReplacement(new String(Character.toChars(cp)))
+          case None => Regex.quoteReplacement(m.matched)
+    )
+    numericDecoded
+      .replace("&amp;", "&")
+      .replace("&lt;", "<")
+      .replace("&gt;", ">")
+      .replace("&quot;", "\"")
+      .replace("&apos;", "'")
+      .replace("&nbsp;", " ")
 
   def discoverFeedUrls(baseUri: URI, htmlBytes: Array[Byte]): List[DiscoveredFeed] =
     val html = String(htmlBytes, StandardCharsets.UTF_8)
@@ -28,7 +76,7 @@ object FeedDiscovery:
         if isFeedContentType(ctype)
         resolvedUrl <- resolveUrl(baseUri, href)
       yield
-        val title = attrs.get("title").map(_.trim).filter(_.nonEmpty)
+        val title = attrs.get("title").map(decodeHtmlEntities).map(_.replaceAll("""\s+""", " ").trim).filter(_.nonEmpty)
         DiscoveredFeed(resolvedUrl, title, ctype)
     }.toList
 

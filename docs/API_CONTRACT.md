@@ -27,10 +27,13 @@ response—copy it into NetNewsWire. You can **Clear** the password there as wel
   header.
 - **Reader routes** (after `ClientLogin`, with `Authorization: GoogleLogin auth=…`): include `user-info`, `tag/list`
   (starred, reading-list, Uncategorized, then user folders), `subscription/list`, `unread-count` (optional query
-  `all=true` to include zero-count rows), `stream/items/ids`, `stream/items/contents`, `edit-tag`, subscription
-  `quickadd` (URL may be in the **query** `quickadd=` as in NetNewsWire, or in the form body) / `edit` / `import`,
-  `rename-tag`, `disable-tag`, and `token` for mutating requests (57-character FreshRSS-shaped action token).
-- **Resource & item identifiers in Reader API:** Subscription stream IDs use `feed/<subscription-uuid>` (opaque per the Google Reader / FreshRSS specification). Article `itemRefs[].id` and `tag:google.com,2005:reader/item/<hex>` retain 64-bit integer `feed_entry_status.id` values for full NetNewsWire compatibility.
+  `all=true` to include zero-count rows), `stream/items/ids`, `stream/items/contents` (including read/starred state
+  tags in `categories`), `edit-tag` (supports multiple `i`, `a`, and `r` form fields in one transaction), `mark-all-as-read`
+  (supports `s` stream ID and optional `ts` cutoff), subscription `quickadd` (URL may be in the **query** `quickadd=` as
+  in NetNewsWire, or in the form body; stores the discovered feed title) / `edit` / `import`, `rename-tag`, `disable-tag`,
+  and `token` for mutating requests (57-character FreshRSS-shaped action token). Mutating endpoints return `200 OK` with
+  plain-text body `OK`.
+- **Resource & item identifiers in Reader API:** Subscription stream IDs use `feed/<subscription-uuid>` (opaque per the Google Reader / FreshRSS specification). Article `itemRefs[].id` retains 64-bit integer `feed_entry_status.id` values and `stream/items/contents` formats item IDs as 16-digit zero-padded lowercase hex `tag:google.com,2005:reader/item/<hex16>` for full NetNewsWire and FreshRSS compatibility.
 - **Stream order and `ot`:** `stream/items/ids` sorts and applies incremental `ot` (seconds, like Google Reader) using the same effective time as the web UI: `COALESCE(entry.published, entry.inserted_at)`. Item JSON still exposes feed `published`, and `crawlTimeMsec` / `timestampUsec` from first-seen `inserted_at`. Unread-count `newestItemTimestampUsec` per feed uses that same effective time for unread rows.
 
 ## Error representation
@@ -96,8 +99,8 @@ Password reset endpoints are **optional** for MVP; include in OpenAPI only when 
 |--------|------|------|-------|
 | GET | `/rest/feed/entries` | user | Subscription UUID as query `id`. |
 | GET | `/rest/feed/entriesAsFeed` | user | RSS XML. |
-| POST | `/rest/feed/fetch` | user | `FeedInfoRequest` → `FeedInfo`. Supports feed auto-discovery from HTML pages (`<link rel="alternate" type="application/rss+xml"|"application/atom+xml">`), returning canonical feed URL and title. |
-| POST | `/rest/feed/subscribe` | user | JSON body only; returns new subscription **UUID** (JSON string); **initial feed fetch is synchronous** before response. Supports feed auto-discovery when provided an HTML webpage URL, persisting the canonical feed URL. |
+| POST | `/rest/feed/fetch` | user | `FeedInfoRequest` → `FeedInfo`. Normalizes scheme-less URLs to `https://`, supports feed auto-discovery from HTML `<link rel="alternate">` and bounded same-origin well-known fallback paths (`/feed`, `/rss`, `/rss.xml`, `/atom.xml`, `/feed.xml`, `/index.xml`) on HTML/empty/404/410 responses, and falls back to discovered page title or hostname when the feed `<title>` is empty. |
+| POST | `/rest/feed/subscribe` | user | JSON body only; returns new subscription **UUID** (JSON string); **initial feed fetch is synchronous** before response. Uses the same URL normalization and feed auto-discovery as `/rest/feed/fetch`, persisting the canonical feed URL. |
 | POST | `/rest/feed/unsubscribe` | user | `IdRequest`. |
 | GET | `/rest/feed/get/{id}` | user | `Subscription`. |
 | GET | `/rest/feed/favicon/{id}` | user | PNG icon (resolved via public favicon service from feed URL host). |

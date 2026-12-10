@@ -960,7 +960,9 @@ object JdbcFeedEntryRepository:
       feedLink: Option[String],
       rssUrl: String,
       content: Option[String],
-      categoryLabel: Option[String]
+      categoryLabel: Option[String],
+      isRead: Boolean,
+      starred: Boolean
   )
 
   def greaderEntriesByStatusIds(c: Connection, userId: UUID, statusIds: Seq[Long]): List[GreaderEntryRow] =
@@ -971,7 +973,7 @@ object JdbcFeedEntryRepository:
       Using.resource(
         c.prepareStatement(
           s"""SELECT fes.id, fe.id, fs.id, fec.title, fe.url, fe.author, fe.published, fe.inserted_at, fs.title, f.link, f.rss_url,
-            |fec.content, fc.name
+            |fec.content, fc.name, fes.is_read, fes.starred
             |FROM feed_entry_status fes
             |JOIN feed_entry fe ON fe.id = fes.entry_id
             |JOIN feed_subscription fs ON fs.id = fes.subscription_id AND fs.user_id = fes.user_id
@@ -1002,6 +1004,8 @@ object JdbcFeedEntryRepository:
               feedLink = Option(rs.getString(10)).filter(_.nonEmpty),
               rssUrl = rs.getString(11),
               content = Option(rs.getString(12)).filter(_.nonEmpty),
-              categoryLabel = Option(rs.getString(13)).filter(_.nonEmpty)
+              categoryLabel = Option(rs.getString(13)).filter(_.nonEmpty),
+              isRead = rs.getBoolean(14),
+              starred = rs.getBoolean(15)
             )
           b.result()

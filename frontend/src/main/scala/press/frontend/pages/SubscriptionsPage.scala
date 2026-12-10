@@ -580,6 +580,8 @@ object SubscriptionsPage:
                             ^.id := "sub-url",
                             ^.className := "press-input",
                             ^.value := editUrl,
+                            ^.autoComplete := "off",
+                            ^.spellCheck := false,
                             ^.onChange ==> ((e: japgolly.scalajs.react.ReactEventFromInput) =>
                               ctx.hook16.setState.value(e.target.value)
                             )

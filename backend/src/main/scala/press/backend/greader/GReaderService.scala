@@ -1,9 +1,9 @@
 package press.backend.greader
 
 import press.backend.api.AuthUser
-import press.backend.api.dto.SubscribeRequest
 import press.backend.repository.jdbc.JdbcFeedCategoryRepository
 import press.backend.repository.jdbc.JdbcFeedEntryRepository
+import press.backend.repository.jdbc.JdbcFeedEntryRepository.EntryScope
 import press.backend.repository.jdbc.JdbcFeedSubscriptionRepository
 import press.backend.repository.jdbc.JdbcUserRepository
 import press.backend.repository.jdbc.ResourceId
@@ -295,6 +295,16 @@ object GReaderService:
                 else JdbcFeedEntryRepository.ensureEntryStatusRows(c, userId, missingPairs)
               val statusIds = page.map: row =>
                 row.statusIdOpt.getOrElse(ensured((row.subscriptionId, row.entryId)))
+              log.debug(
+                "greaderStreamItemIds userId={} stream={} excludeRead={} ot={} returned={} ensured={} hasMore={}",
+                userId.toString,
+                FeedService.sanitizeForLog(stream, maxLen = 96),
+                java.lang.Boolean.valueOf(excludeRead),
+                ot.map(_.toString).getOrElse("none"),
+                java.lang.Integer.valueOf(statusIds.size),
+                java.lang.Integer.valueOf(ensured.size),
+                java.lang.Boolean.valueOf(hasMore)
+              )
               val refs = statusIds.map(id => JsObject("id" -> JsString(id.toString)))
               val base = JsObject("itemRefs" -> JsArray(refs.toVector))
               if hasMore then
@@ -334,7 +344,7 @@ object GReaderService:
       case _ => None
 
   private def entryToJson(r: JdbcFeedEntryRepository.GreaderEntryRow): JsObject =
-    val hex = java.lang.Long.toHexString(r.statusId)
+    val hex = f"${r.statusId}%016x"
     val tagId = s"tag:google.com,2005:reader/item/$hex"
     val pubSec = r.published.getOrElse(r.insertedAt).toInstant.getEpochSecond.toDouble
     val crawlMs = r.insertedAt.toInstant.toEpochMilli
@@ -343,7 +353,10 @@ object GReaderService:
     val folderVec: Vector[JsValue] = r.categoryLabel match
       case Some(n) => Vector(JsString(labelStreamId(n)))
       case None => Vector(JsString(labelStreamId(UncategorizedFolderStreamName)))
-    val catVec: Vector[JsValue] = Vector(JsString(ReadingListStream)) ++ folderVec
+    val stateVec: Vector[JsValue] =
+      (if r.isRead then Vector(JsString(ReadStateStream)) else Vector.empty) ++
+        (if r.starred then Vector(JsString(StarredStream)) else Vector.empty)
+    val catVec: Vector[JsValue] = Vector(JsString(ReadingListStream)) ++ stateVec ++ folderVec
     JsObject(
       "id" -> JsString(tagId),
       "title" -> JsString(r.title.getOrElse("")),
@@ -360,32 +373,116 @@ object GReaderService:
       )
     )
 
-  def editTag(ds: DataSource, userId: UUID, itemTags: List[String], postFields: Map[String, String]): Boolean =
+  def editTag(
+      ds: DataSource,
+      userId: UUID,
+      itemTags: List[String],
+      addTags: Set[String],
+      remTags: Set[String]
+  ): Boolean =
     val statusIds = itemTags.flatMap(parseItemHexToStatusId).distinct
-    val markRead = postFields.get("a").contains(ReadStateStream)
-    val markUnread = postFields.get("r").contains(ReadStateStream)
-    val addStar = postFields.get("a").contains(StarredStream)
-    val remStar = postFields.get("r").contains(StarredStream)
+    val markRead = addTags.contains(ReadStateStream)
+    val markUnread = remTags.contains(ReadStateStream)
+    val addStar = addTags.contains(StarredStream)
+    val remStar = remTags.contains(StarredStream)
     if statusIds.isEmpty || (!markRead && !markUnread && !addStar && !remStar) then false
     else
       Using.resource(ds.getConnection): c =>
-        var ok = false
-        statusIds.foreach: sid =>
-          if markRead && JdbcFeedEntryRepository.markEntryByStatusId(c, userId, sid, true) then ok = true
-          if markUnread && JdbcFeedEntryRepository.markEntryByStatusId(c, userId, sid, false) then ok = true
-          if addStar then
-            markStarForStatus(c, userId, sid, starred = true)
-            ok = true
-          if remStar then
-            markStarForStatus(c, userId, sid, starred = false)
-            ok = true
-        if ok then
+        val prevAutoCommit = c.getAutoCommit
+        if prevAutoCommit then c.setAutoCommit(false)
+        var updated = 0
+        try
+          statusIds.foreach: sid =>
+            var rowTouched = false
+            if markRead && JdbcFeedEntryRepository.markEntryByStatusId(c, userId, sid, true) then rowTouched = true
+            if markUnread && JdbcFeedEntryRepository.markEntryByStatusId(c, userId, sid, false) then rowTouched = true
+            if addStar && markStarForStatus(c, userId, sid, starred = true) then rowTouched = true
+            if remStar && markStarForStatus(c, userId, sid, starred = false) then rowTouched = true
+            if rowTouched then updated += 1
+          if prevAutoCommit then c.commit()
+        catch
+          case e: Exception =>
+            if prevAutoCommit then c.rollback()
+            throw e
+        finally
+          if prevAutoCommit then c.setAutoCommit(true)
+        if updated > 0 then
           if markRead || markUnread then
             press.backend.cache.PressCache.current.invalidateUnreadStats(userId)
           UiUpdateNotifier.publishTreeAndEntries(userId, "greader.editTag")
-        ok
+          log.debug(
+            "greaderEditTag userId={} requested={} updated={} markRead={} markUnread={} addStar={} remStar={}",
+            userId.toString,
+            java.lang.Integer.valueOf(statusIds.size),
+            java.lang.Integer.valueOf(updated),
+            java.lang.Boolean.valueOf(markRead),
+            java.lang.Boolean.valueOf(markUnread),
+            java.lang.Boolean.valueOf(addStar),
+            java.lang.Boolean.valueOf(remStar)
+          )
+        else
+          log.warn(
+            "greaderEditTag unmatched userId={} requested={} markRead={} markUnread={} addStar={} remStar={}",
+            userId.toString,
+            java.lang.Integer.valueOf(statusIds.size),
+            java.lang.Boolean.valueOf(markRead),
+            java.lang.Boolean.valueOf(markUnread),
+            java.lang.Boolean.valueOf(addStar),
+            java.lang.Boolean.valueOf(remStar)
+          )
+        true
 
-  private def markStarForStatus(c: java.sql.Connection, userId: UUID, statusId: Long, starred: Boolean): Unit =
+  private[greader] def tsToOlderThanMillis(rawTs: Long): Long =
+    if rawTs > 10_000_000_000_000L then rawTs / 1000L + 1L
+    else if rawTs > 10_000_000_000L then rawTs + 1L
+    else rawTs * 1000L + 1000L
+
+  def markAllAsRead(ds: DataSource, userId: UUID, stream: String, tsOpt: Option[Long]): Boolean =
+    val s = stream.trim
+    if s.isEmpty then false
+    else
+      Using.resource(ds.getConnection): c =>
+        restrictSubsForStream(c, userId, s) match
+          case Left(_) => false
+          case Right(restr) =>
+            val scopeOpt: Option[EntryScope] = restr match
+              case None if s == StarredStream => Some(EntryScope.Starred)
+              case None => Some(EntryScope.All)
+              case Some(Nil) => None
+              case Some(ids) => Some(EntryScope.Category(ids))
+            val olderThanMs = tsOpt.filter(_ > 0L).map(tsToOlderThanMillis)
+            scopeOpt.foreach: scope =>
+              val prevAutoCommit = c.getAutoCommit
+              if prevAutoCommit then c.setAutoCommit(false)
+              try
+                JdbcFeedEntryRepository.markScope(
+                  c,
+                  userId,
+                  scope,
+                  read = true,
+                  olderThan = olderThanMs,
+                  insertedBefore = None,
+                  keywords = None,
+                  excludedSubscriptionIds = None
+                )
+                if prevAutoCommit then c.commit()
+              catch
+                case e: Exception =>
+                  if prevAutoCommit then c.rollback()
+                  throw e
+              finally
+                if prevAutoCommit then c.setAutoCommit(true)
+              press.backend.cache.PressCache.current.invalidateUnreadStats(userId)
+              UiUpdateNotifier.publishTreeAndEntries(userId, "greader.markAllAsRead")
+            log.debug(
+              "greaderMarkAllAsRead userId={} stream={} ts={}",
+              userId.toString,
+              FeedService.sanitizeForLog(s, maxLen = 96),
+              tsOpt.map(_.toString).getOrElse("none")
+            )
+            true
+
+  private def markStarForStatus(c: java.sql.Connection, userId: UUID, statusId: Long, starred: Boolean): Boolean =
     Using.resource(
       c.prepareStatement(
         """SELECT subscription_id FROM feed_entry_status WHERE user_id = ? AND id = ?"""
@@ -396,8 +493,8 @@ object GReaderService:
       Using.resource(st.executeQuery()): rs =>
         if rs.next() then
           val subId = ResourceId.getUuid(rs, 1)
-          val _ = JdbcFeedEntryRepository.setStarredByStatusId(c, userId, subId, statusId, starred)
-          ()
+          JdbcFeedEntryRepository.setStarredByStatusId(c, userId, subId, statusId, starred)
+        else false
 
   def quickAdd(ds: DataSource, userId: UUID, quickaddUrl: String): String =
     val url = quickaddUrl.trim
@@ -406,7 +503,7 @@ object GReaderService:
       authUser(ds, userId) match
         case None => """{"numResults":0,"error":"user"}"""
         case Some(auth) =>
-          FeedService.subscribe(ds, auth, SubscribeRequest(title = url, url = url, categoryId = None)) match
+          FeedService.subscribeWithDiscoveredTitle(ds, auth, url, categoryId = None) match
             case Left(e) =>
               JsObject("numResults" -> JsNumber(0), "error" -> JsString(e.error)).compactPrint
             case Right(subId) =>

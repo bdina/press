@@ -92,3 +92,25 @@ final class FeedDiscoverySpec extends AnyFunSuite, Matchers:
         |</head></html>""".stripMargin
     val discovered = FeedDiscovery.discoverFeedUrls(URI.create("https://example.com/"), html)
     discovered shouldBe empty
+
+  test("extractPageTitle decodes HTML entities and collapses whitespace"):
+    val html =
+      """<!DOCTYPE html>
+        |<html><head>
+        |  <title>
+        |    University of New Hampshire &amp; Athletics &#8211; Men&#39;s Sports
+        |  </title>
+        |</head><body></body></html>""".stripMargin
+    FeedDiscovery.extractPageTitle(html) shouldBe Some("University of New Hampshire & Athletics \u2013 Men's Sports")
+
+  test("extractPageTitle returns None when title tag is absent or blank"):
+    FeedDiscovery.extractPageTitle("<html><head></head><body>Hi</body></html>") shouldBe None
+    FeedDiscovery.extractPageTitle("<html><head><title>   \n\t </title></head></html>") shouldBe None
+
+  test("looksLikeFeedXml distinguishes RSS/Atom/RDF from HTML and plain text"):
+    FeedDiscovery.looksLikeFeedXml("""<?xml version="1.0"?><rss version="2.0"><channel/></rss>""".getBytes) shouldBe true
+    FeedDiscovery.looksLikeFeedXml("""<feed xmlns="http://www.w3.org/2005/Atom"></feed>""".getBytes) shouldBe true
+    FeedDiscovery.looksLikeFeedXml("\uFEFF<rdf:RDF></rdf:RDF>".getBytes("UTF-8")) shouldBe true
+    FeedDiscovery.looksLikeFeedXml("<!DOCTYPE html><html><body><rss/></body></html>".getBytes) shouldBe false
+    FeedDiscovery.looksLikeFeedXml("""{"error":"not found"}""".getBytes) shouldBe false
+    FeedDiscovery.looksLikeFeedXml(Array.emptyByteArray) shouldBe false
