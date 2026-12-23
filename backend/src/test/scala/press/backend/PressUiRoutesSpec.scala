@@ -48,11 +48,22 @@ final class PressUiRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
       status shouldBe StatusCodes.OK
       val html = responseAs[String]
       html should include("""<meta name="color-scheme" content="light dark"/>""")
+      html should include("""<link rel="icon" href="/favicon.ico" sizes="any"/>""")
+      html should include("""<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml"/>""")
       html should include("""<script src="/assets/theme-init.js"></script>""")
       html should include("""<link rel="stylesheet" href="/assets/press.css"/>""")
       html should include("""<script type="module" src="/assets/press-frontend.js"></script>""")
       html should include(""""react": "https://esm.sh/react@19.3.1"""")
       html should include(""""react-dom/client": "https://esm.sh/react-dom@19.3.1/client"""")
+
+    Get("/assets/favicon.svg") ~> route ~> check:
+      status shouldBe StatusCodes.OK
+      contentType.mediaType.value shouldBe "image/svg+xml"
+      val svg = responseAs[String]
+      svg should include("<svg")
+      svg should include("""viewBox="0 0 32 32"""")
+      svg.toLowerCase should not include "<script"
+      """(?i)\son[a-z]+\s*=""".r.findFirstIn(svg) shouldBe None
 
     Get("/assets/press.css") ~> route ~> check:
       status shouldBe StatusCodes.OK
@@ -76,4 +87,13 @@ final class PressUiRoutesSpec extends AnyFunSuite, Matchers, ScalatestRouteTest:
 
     Get("/favicon.ico") ~> route ~> check:
       status shouldBe StatusCodes.OK
-      Await.result(responseEntity.toStrict(3.seconds), 5.seconds).data.size should be > 0
+      val bytes = Await.result(responseEntity.toStrict(3.seconds), 5.seconds).data.toArray
+      bytes.length should be > 38
+      bytes.take(6) shouldBe Array[Byte](0, 0, 1, 0, 2, 0)
+      bytes(6) shouldBe 16.toByte
+      bytes(7) shouldBe 16.toByte
+      bytes(12) shouldBe 32.toByte
+      bytes(22) shouldBe 32.toByte
+      bytes(23) shouldBe 32.toByte
+      bytes(28) shouldBe 32.toByte
+      bytes.drop(38 + 40).take(16 * 16 * 4).grouped(4).map(_.toSeq).toSet.size should be > 2

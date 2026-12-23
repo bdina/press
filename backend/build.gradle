@@ -73,55 +73,152 @@ tasks.named('run', JavaExec).configure {
 def pressAppVersionForResources = version.toString()
 
 tasks.register('generateFavicon') {
-  description = 'Writes a solid-color favicon.ico under build/tmp (not versioned) for packaging into the jar'
+  description = 'Writes a multi-size newspaper front-page favicon.ico under build/tmp (not versioned) for packaging into the jar'
   def out = layout.buildDirectory.file('tmp/press-favicon/public/favicon.ico')
+  inputs.property('faviconDesignVersion', 'newspaper-v1')
   outputs.file(out)
   doLast {
     out.get().asFile.parentFile.mkdirs()
-    int w = 16
-    int h = 16
-    int xorSize = w * h * 4
-    int andRowBytes = ((w + 31) / 32) * 4
-    int andSize = andRowBytes * h
-    int dibSize = 40 + xorSize + andSize
-    ByteBuffer bb = ByteBuffer.allocate(22 + dibSize).order(ByteOrder.LITTLE_ENDIAN)
-    bb.putShort((short) 0)
-    bb.putShort((short) 1)
-    bb.putShort((short) 1)
-    bb.put((byte) w)
-    bb.put((byte) h)
-    bb.put((byte) 0)
-    bb.put((byte) 0)
-    bb.putShort((short) 1)
-    bb.putShort((short) 32)
-    bb.putInt(dibSize)
-    bb.putInt(22)
-    bb.putInt(40)
-    bb.putInt(w)
-    bb.putInt(h * 2)
-    bb.putShort((short) 1)
-    bb.putShort((short) 32)
-    bb.putInt(0)
-    bb.putInt(xorSize + andSize)
-    bb.putInt(0)
-    bb.putInt(0)
-    bb.putInt(0)
-    bb.putInt(0)
-    int blue = 45
-    int green = 62
-    int red = 80
-    int alpha = 255
-    int n = w * h
-    for (int i = 0; i < n; i++) {
-      bb.put((byte) blue)
-      bb.put((byte) green)
-      bb.put((byte) red)
-      bb.put((byte) alpha)
+
+    int transparent = 0x00000000
+    int ink = 0xff1d1d1f
+    int paper = 0xfffaf8f3
+    int fold = 0xffe5e2da
+    int accent = 0xff007aff
+    int text = 0xff636366
+
+    def grid16 = [
+      '................',
+      '..###########...',
+      '.#PPPPPPPPPPP#..',
+      '.#P#########P#..',
+      '.#P#########P##.',
+      '.#PPPPPPPPPPP#F#',
+      '.#PAAAAP####P#F#',
+      '.#PAAAAPPPPPP#F#',
+      '.#PAAAAPTTTTP#F#',
+      '.#PAAAAPPPPPP#F#',
+      '.#PPPPPPPPPPP#F#',
+      '.#PTTTTPTTTTP#F#',
+      '.#PPPPPPPPPPP#F#',
+      '.#PTTTTTTTTTP#F#',
+      '.#PPPPPPPPPPP#F#',
+      '..#############.'
+    ]
+    int[] p16 = new int[16 * 16]
+    for (int y = 0; y < 16; y++) {
+      String row = grid16[y]
+      for (int x = 0; x < 16; x++) {
+        char ch = row.charAt(x)
+        int c = transparent
+        if (ch == ('#' as char)) c = ink
+        else if (ch == ('P' as char)) c = paper
+        else if (ch == ('F' as char)) c = fold
+        else if (ch == ('A' as char)) c = accent
+        else if (ch == ('T' as char)) c = text
+        p16[y * 16 + x] = c
+      }
     }
-    for (int i = 0; i < andSize; i++) {
-      bb.put((byte) 0)
+
+    def fillRect = { int[] buf, int stride, int rx, int ry, int rw, int rh, int argb ->
+      for (int yy = ry; yy < ry + rh; yy++) {
+        for (int xx = rx; xx < rx + rw; xx++) {
+          buf[yy * stride + xx] = argb
+        }
+      }
     }
-    out.get().asFile.bytes = bb.array()
+    def setPixel = { int[] buf, int stride, int px, int py, int argb ->
+      buf[py * stride + px] = argb
+    }
+
+    int[] p32 = new int[32 * 32]
+    fillRect(p32, 32, 24, 8, 7, 22, ink)
+    fillRect(p32, 32, 24, 10, 5, 18, fold)
+    setPixel(p32, 32, 30, 8, transparent)
+    setPixel(p32, 32, 30, 29, transparent)
+
+    fillRect(p32, 32, 2, 3, 24, 27, ink)
+    fillRect(p32, 32, 4, 5, 20, 23, paper)
+    setPixel(p32, 32, 2, 3, transparent)
+    setPixel(p32, 32, 25, 3, transparent)
+    setPixel(p32, 32, 2, 29, transparent)
+
+    fillRect(p32, 32, 6, 6, 15, 4, ink)
+    fillRect(p32, 32, 6, 12, 7, 7, accent)
+    fillRect(p32, 32, 15, 12, 6, 2, ink)
+    fillRect(p32, 32, 15, 15, 6, 2, text)
+    fillRect(p32, 32, 15, 18, 5, 2, text)
+    fillRect(p32, 32, 6, 21, 7, 2, text)
+    fillRect(p32, 32, 15, 21, 6, 2, text)
+    fillRect(p32, 32, 6, 24, 15, 2, text)
+
+    def encodeDib = { int size, int[] pixels ->
+      int xorSize = size * size * 4
+      int andRowBytes = ((int) ((size + 31) / 32)) * 4
+      int andSize = andRowBytes * size
+      int dibSize = 40 + xorSize + andSize
+      ByteBuffer dib = ByteBuffer.allocate(dibSize).order(ByteOrder.LITTLE_ENDIAN)
+      dib.putInt(40)
+      dib.putInt(size)
+      dib.putInt(size * 2)
+      dib.putShort((short) 1)
+      dib.putShort((short) 32)
+      dib.putInt(0)
+      dib.putInt(xorSize + andSize)
+      dib.putInt(0)
+      dib.putInt(0)
+      dib.putInt(0)
+      dib.putInt(0)
+      for (int y = size - 1; y >= 0; y--) {
+        for (int x = 0; x < size; x++) {
+          int argb = pixels[y * size + x]
+          dib.put((byte) (argb & 0xff))
+          dib.put((byte) ((argb >> 8) & 0xff))
+          dib.put((byte) ((argb >> 16) & 0xff))
+          dib.put((byte) ((argb >> 24) & 0xff))
+        }
+      }
+      for (int y = size - 1; y >= 0; y--) {
+        byte[] maskRow = new byte[andRowBytes]
+        for (int x = 0; x < size; x++) {
+          int alpha = (pixels[y * size + x] >>> 24) & 0xff
+          if (alpha == 0) {
+            int byteIdx = x >> 3
+            maskRow[byteIdx] = (byte) (maskRow[byteIdx] | (1 << (7 - (x & 7))))
+          }
+        }
+        dib.put(maskRow)
+      }
+      dib.array()
+    }
+
+    byte[] dib16 = encodeDib(16, p16)
+    byte[] dib32 = encodeDib(32, p32)
+    def entries = [[16, dib16], [32, dib32]]
+    int headerSize = 6 + entries.size() * 16
+    int totalSize = headerSize + dib16.length + dib32.length
+    ByteBuffer ico = ByteBuffer.allocate(totalSize).order(ByteOrder.LITTLE_ENDIAN)
+    ico.putShort((short) 0)
+    ico.putShort((short) 1)
+    ico.putShort((short) entries.size())
+    int offset = headerSize
+    for (def entry : entries) {
+      int sz = entry[0] as int
+      byte[] dib = entry[1] as byte[]
+      ico.put((byte) sz)
+      ico.put((byte) sz)
+      ico.put((byte) 0)
+      ico.put((byte) 0)
+      ico.putShort((short) 1)
+      ico.putShort((short) 32)
+      ico.putInt(dib.length)
+      ico.putInt(offset)
+      offset += dib.length
+    }
+    for (def entry : entries) {
+      ico.put(entry[1] as byte[])
+    }
+    out.get().asFile.bytes = ico.array()
   }
 }
 
