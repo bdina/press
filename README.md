@@ -108,7 +108,7 @@ docker compose --profile native build
 docker compose --profile native up
 ```
 
-The native stage builds with GraalVM Community Edition (CE) 25.6.5.1 (`25i6-25.0.5.1`), Gradle 9.9.2, musl 11.2.1, and
+The native stage builds with GraalVM Community Edition (CE) 25.6.5.1 (`25i6-25.0.5.1`), Gradle 9.9.2, musl 1.2.6, and
 static zlib 1.4 on Ubuntu 26.04 (see root [`Dockerfile`](Dockerfile) modeled after `tablo2hdhomerun`, plus
 [`Dockerfile.native`](Dockerfile.native) and [`Dockerfile.jvm`](Dockerfile.jvm); `98307f4`) and needs substantial RAM
 (for example 8GB+ Docker memory limit). By default (`fbe39eb`), `:backend:nativeImage` produces a fully static `musl`

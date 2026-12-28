@@ -97,7 +97,7 @@ For repo-local binaries use `./scripts/press-run native`.
 ## CI
 
 Workflow [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) builds `docker/press-ci-toolchain.Dockerfile` as
-`graalvm-dev:latest` (Ubuntu 26.04 + GraalVM CE 25.6.5.1 / `25i6` + Gradle 9.9.2 + musl 11.2.1 + static zlib 1.4), then
+`graalvm-dev:latest` (Ubuntu 26.04 + GraalVM CE 25.6.5.1 / `25i6` + Gradle 9.9.2 + musl 1.2.6 + static zlib 1.4), then
 runs the same commands as local validation:
 
 - **PR / push**: `./scripts/docker-build gradle verifyDockerIgnore verifyCleanVersion test ...`
